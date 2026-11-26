@@ -1,0 +1,46 @@
+default_language_version:
+    python: python3.14
+
+exclude: |
+  (?x)(
+    .*uv.lock |
+    .*_static |
+    .*ipynb |
+    ^data/
+  )
+
+repos:
+- repo: https://github.com/pre-commit/pre-commit-hooks
+  rev: v6.0.0
+  hooks:
+    - id: check-yaml
+    - id: end-of-file-fixer
+      exclude: ^web_app/frontend/reflex\.lock/package\.json$
+    - id: trailing-whitespace
+    - id: detect-aws-credentials
+      args: [--allow-missing-credentials]
+    - id: detect-private-key
+    - id: name-tests-test
+      args: ['--pytest-test-first']
+    - id: check-merge-conflict
+    - id: check-added-large-files
+      args: ['--maxkb=50000']
+- repo: https://github.com/astral-sh/ruff-pre-commit
+  rev: v0.15.5
+  hooks:
+    - id: ruff-check
+      args: [ --fix ]
+      # Imported design skills retain their upstream Python conventions and dependencies.
+      exclude: &design_skills ^\.agents/skills/(banner-design|brand|design|design-system|slides|ui-styling|ui-ux-pro-max)/
+    - id: ruff-format
+      exclude: *design_skills
+- repo: https://github.com/astral-sh/ty-pre-commit
+  rev: v0.0.78
+  hooks:
+    - id: ty
+      always_run: false
+      exclude: *design_skills
+- repo: https://github.com/pappasam/toml-sort
+  rev: v0.24.2
+  hooks:
+    - id: toml-sort-fix
