@@ -3,36 +3,36 @@
 Nov 25, 2026 · @Yuyu
 
 角色、元件與任務識別碼的定義見[專案術語表](./Glossary.md)。
-v1 的元件契約、任務恢復與待驗證決策見[系統設計草案](./System-Design.md)。
+v1 的元件契約、任務生命週期與待驗證決策見[系統設計草案](./System-Design.md)。
 
 ## 核心原則
 
 在這個 agentic workflow 裡，main agent 把一段話交給另一個 LLM 處理。**Worker as a pure agent** 指的是 worker 直接根據這段話與已有的對話脈絡理解任務，自行選擇做法。派工時，一句問題就足夠。
 
-Dry mode 透過各家原生 harness 呼叫模型，保留模型熟悉的工具與原生 session，停用 CLI 自動載入的 MCP、plugins、skills 和 memory。這讓 worker 把注意力放在眼前的工作。早期一組 Codex 對照測試中，dry mode 少用約 42% 輸入 token、快約 46%，兩組得到相同結果。每種模式只跑兩次，這些數字僅供後續量測參考。
+Dry mode 透過各家原生 harness 呼叫模型，保留模型熟悉的工具與原生 session，由 adapter 請求精簡工具與上下文。使用者已設定的原生權限、sandbox 與 hooks 繼續生效。早期一組 Codex 對照測試中，dry mode 少用約 42% 輸入 token、快約 46%，兩組得到相同結果。每種模式只跑兩次，這些數字僅供後續量測參考。
 
 ## 角色與工作流程
 
-例如 main agent 問「社區想讓新搬來的人認識鄰居，有哪些做法？」。Worker 用文字提出幾個想法。Main agent 讀完，接著問「第二個做法如果遇到下雨，可以怎麼調整？」。Runner 用同一個 task ID 找回原生 session，讓 worker 依上一輪提出的做法回答。兩輪都可以在隔離的工作目錄完成，整段對話無須 Git repo。
+例如 main agent 問「社區想讓新搬來的人認識鄰居，有哪些做法？」。Worker 用文字提出幾個想法。Main agent 讀完，接著問「第二個做法如果遇到下雨，可以怎麼調整？」。Runner 依 main agent 提供的續接資訊接回原生 session，讓 worker 依上一輪提出的做法回答。兩輪都可以在私有工作目錄完成，整段對話無須 Git repo。
 
 - **Main agent** 提出問題，視需要附上資料或限制，讀取完整回覆，決定是否追問、結束或換人。
 - **Worker** 在授權範圍內回答或採取行動。它可以沿著同一段對話從發想到規劃，再動手實作。
-- **Runner 與 adapter** 把訊息送入正確的 harness 與 session，落實工具、檔案及網路權限，帶回 worker 的回覆與執行狀態。任務的角色、成果形式與品質判斷留在對話中。
+- **Runner 與 adapter** 把訊息送入正確的 harness 與 session，建立私有 cwd，管理程序並帶回 worker 的回覆與執行狀態。檔案及網路權限由原生 harness 和外層 host 負責。任務的角色、成果形式與品質判斷留在對話中。
 
-第一個 PoC 用上述問題取得首輪完整回答，第二個切片再驗證追問。兩階段共用同一個隔離派工入口。[開發階段](./System-Design.md#vertical-slices-與驗收)
+第一個 PoC 用上述問題取得首輪完整回答，第二個切片再驗證追問。兩階段共用同一個派工入口。[開發階段](./System-Design.md#vertical-slices-與驗收)
 
 ## Worker 的工具範圍
 
-Worker 只用各家原生的基本工具，工具組由專案統一決定，不跟著各家 CLI 原本的設定走。
+Adapter 請求下表的基本工具。實際可使用的工具受到原生權限及外層 host 限制。
 
 | 能力 | 預設 | Claude Code | Codex | Antigravity CLI |
 | --- | --- | --- | --- | --- |
 | 讀檔、搜尋 codebase | 開 | Read、Grep、Glob | shell | read\_file |
 | 寫檔、改檔 | 開 | Edit、Write | apply\_patch | write\_file |
-| shell（在 sandbox 裡執行） | 開 | Bash | shell | command |
-| 上網搜尋、抓網頁 | 依任務用 `--web` 開啟 | WebFetch、WebSearch | `web_search` 設定 | 拿掉 `read_url` 的 deny |
+| shell（依原生權限與 sandbox） | 請求 | Bash | shell | command |
+| 上網搜尋、抓網頁 | 依任務用 `--web` 請求 | WebFetch、WebSearch、Bash 的 curl／wget | `web_search` 設定 | 拿掉 `read_url` 的 deny |
 
-**拿掉的**：MCP servers、plugins、apps 和 connectors、skills、memory、browser 自動化、computer use、image generation。
+Dry 的目標包含停用會注入上下文的本機 plugins、指令檔與其他自訂內容。Claude 的 dry 參數限制請求的內建工具、MCP 與 slash commands，並透過 `managed-only` 和原生 `claudeMdExcludes` 排除一般指令檔與規則。Claude 仍保留原生登入、sandbox、權限與可能執行政策檢查的 hooks。任務標示 `permissions.context_filter=partial`，本機 plugins、hooks 與其他注入來源的完整 dry 驗收仍待確認。指定 `--web` 會在本次非互動呼叫用 `--allowedTools` 預先允許 WebFetch、WebSearch 與 Bash 的 `curl`、`wget`。Worker 可以在 workspace 下載原始檔案。原生 ask／deny 規則與 sandbox、host 的連線及檔案限制仍適用。[Phase 1 取捨與驗收](../changes/20261126_phase_01_isolated_response/ACCEPTANCE.md#本輪-crash等待與-dry-回歸)
 
 **不做的**：
 
@@ -82,42 +82,38 @@ flowchart TD
 
 ### 任務時序圖
 
-以 MCP 入口為例，首次派工和追問都先回傳已受理的 task ID，main agent 再用 `get` 等待該輪結果。
+以支援背景 Tasks 的 MCP host 為例。Main agent 發出一次派工後可繼續其他工作，host 跟進協定任務並交付回覆。
 
 ```mermaid
 sequenceDiagram
     participant M as Main agent
-    participant S as MCP server
+    participant H as Host
+    participant S as MCP Tasks server
     participant R as Runner
-    participant W as Dry worker
-    M->>S: 傳入問題，選擇 backend
-    S->>R: 受理並保存 task
-    S-->>M: task ID
-    R->>W: 套用 dry 設定與權限，送入問題
-    W-->>R: 完整回覆與原生 session ID
-    M->>S: get(task_id)
-    S->>R: 讀取本輪結果
-    S-->>M: worker 的完整回覆
-    M->>S: 同一個 task ID，加上一句追問
-    S->>R: 受理下一輪
-    S-->>M: 同一個 task ID
-    R->>W: 續接原 session，送入追問
-    W-->>R: 根據先前對話回答
-    M->>S: get(task_id)
-    S->>R: 讀取新一輪結果
-    S-->>M: worker 的完整回覆
+    participant W as Worker
+    M->>H: 派出任務
+    H->>S: tools/call start（支援 Tasks）
+    S-->>H: 協定 task handle
+    S->>R: 執行本輪
+    R->>W: 啟動 harness 並傳入任務
+    Note over M,H: Main agent 可繼續處理其他事
+    W-->>R: 回覆與退出狀態
+    R-->>S: 完整結果
+    H->>S: 跟進標準 task
+    S-->>H: 終態與結果
+    H-->>M: 將結果送回原對話
 ```
 
-- **現成的 agent host 優先用 MCP**：只開一個工具，不用給 shell 權限，也避開 sandbox 疊加的問題。Host 可以執行 shell 時也能用 CLI。
+- **現成的 agent host 優先用 MCP**：只開一個工具，main agent 可透過 host 的 MCP 權限派工。Worker 仍受 host 的執行限制。Host 可以執行 shell 時也能用 CLI。
 - **CLI 同時給腳本、CI 和 debug 用**，不用起 server 就能測試。
 - **Skill 只寫派工方法論**：工具怎麼呼叫，寫在 MCP 工具描述和 `dry-worker --help`。
-- 本機 host 透過 STDIO 啟動 MCP server。Runner 在實際啟動環境確認 backend 可見性、模型連線與有效權限，再交付任務。[FastMCP 與 host 的分工](./System-Design.md#fastmcp-4-與本機-host)
+- 本機 host 透過 STDIO 啟動 MCP server。Runner 從實際啟動環境的 PATH 找到 backend，再交付任務。模型連線與有效權限由原生 harness 與 host 決定。[FastMCP 與 host 的分工](./System-Design.md#fastmcp-4-與本機-host)
 
 ### 在 main agent 安裝派工 skill
 
 派工指引只維護一份 `skills/dry-worker/SKILL.md`。只用 shell 的 main agent 在命令已安裝且有執行權限時，即可呼叫 `dry-worker`。希望新 session 能自行發現派工方法時，可用該 host 的原生 plugin 安裝這份指引。例如在 agy 安裝 plugin 的 main agent 可以指派任務給 Codex worker。安裝、更新與移除都交由 host 管理，worker adapter 只處理 worker 的啟動與續接。
 
-Phase 4 另評估經 MCP 提供同一份派工 skill。已註冊本機 server 且能啟用 MCP skill 的 host，可省去安裝本機 skill 副本。Server 註冊可由 plugin 提供，或由使用者在 host 設定。各 host 分別記錄能否發現、讀取，以及是否會在新 session 實際使用；資源可讀只是其中一項證據。[Phase 4 驗收](../changes/20261126_phase_04_host_backend_dispatch/request.md)
+Phase 4 另評估經 MCP 提供同一份派工 skill。已註冊本機 server 且能啟用 MCP skill 的 host，可省去安裝本機 skill 副本。Server 註冊可由 plugin 提供，或由使用者在 host 設定。各 host 分別記錄能否發現、讀取，以及是否會在新 session 實際使用；資源可讀只是其中一項證據。[Phase 4 驗收](../changes/20261126_phase_04_host_backend_dispatch/README.md)
 
 | Main-agent host | 發行後的原生安裝步驟（尖括號為發行時填入的值） |
 | --- | --- |
@@ -134,34 +130,26 @@ CLI 與 MCP 共用以下操作語意。一般續接與結束的對外命名留�
 | 操作 | 呼叫端提供 | Runner 的責任 |
 | --- | --- | --- |
 | 查詢 backend | `list_backends()` | 回報可用的 harness、版本與限制。 |
-| 開始一輪 | 任務文字、選用的 backend，以及需要覆寫的執行設定 | 保存 task，在授權的 workspace 送出文字。未指定 repo 時使用隔離的工作目錄。 |
-| 取得結果 | `get(task_id, wait_s)` | 執行中回報進度，完成時帶回 worker 對本輪的完整回覆，失敗時附原因。 |
-| 續接 | 同一個 task ID 與下一則自然語言訊息 | 查回原生 session 和 workspace，沿用執行權限，將訊息送進原對話。 |
-| 結束 | 已完成該輪的 task ID | 依 main agent 的決定結束任務，清理該 task 擁有的執行資源。 |
+| 開始一輪 | 任務文字、選用的 backend，以及需要覆寫的執行設定 | 啟動 worker，在授權的 workspace 送出文字。未指定 repo 時使用隔離的工作目錄。 |
+| 收取完成結果 | CLI 背景工作或 MCP 協定 task | Runner 回傳完整結果。Host 從程序或標準 Tasks 取回，再交給 main agent。 |
+| 續接 | 上輪回傳的原生 session 資訊與下一則訊息 | 續接原生 session 和 workspace，沿用執行權限，將訊息送進原對話。 |
+| 結束 | 已完成該輪的對話 | 依 main agent 的決定結束任務，清理該 task 擁有的執行資源。 |
 
-一輪完成只表示 worker 已回覆。Main agent 可以直接使用回覆，也可以繼續同一個 task。CLI 可等待一輪完成。MCP 受理並保存任務後先回傳 task ID；`get` 預設等 300 秒，結果提早備妥就回傳。查詢到期時該輪繼續執行。[等待與執行時限](./System-Design.md#等待與執行時限)
+一輪完成表示 worker 已回覆。Main agent 可以使用這份回答，或帶入原生 session 資訊繼續追問。CLI 的 host 可以將命令放到背景。支援 Tasks 的 MCP host 取得協定 handle 後可繼續其他工作，並在任務完成時收取結果。[等待與執行時限](./System-Design.md#等待與執行時限)
 
-每輪結果保留 task ID、輪次、執行狀態、worker 對呼叫端的完整回覆，以及可取得的用量、耗時或錯誤。回覆可以只是文字。Adapter 從原生 harness 輸出分別取回回覆與執行資訊，讓 main agent 能直接讀到模型的回答。
+每輪結果回傳輪次、執行狀態、worker 對呼叫端的完整回覆，以及可取得的用量、耗時或錯誤。回覆可以只是文字。Adapter 從原生 harness 輸出分別取回回覆與執行資訊，讓 main agent 能直接讀到模型的回答。
 
 ### Worker 模型與 reasoning level
 
-建議在 runner 的設定檔按 backend 設定預設值，例如以下 TOML 範本。尖括號內容由使用者換成可用的值。
+CLI 與 MCP 的 `start` 都可省略 `model` 與 `effort`。每個省略的欄位由使用者本機的原生 harness 套用預設。只指定其中一個時，adapter 只傳該參數。舊 runner 設定檔中的 `[backends.<name>]` 仍可保留，派工時會忽略這個區塊。
 
-```toml
-[backends.codex]
-model = "<model-id>"
-effort = "<reasoning-level>"
-```
+結果優先顯示原生輸出可辨識的模型，其次為本次明確指定的模型；兩者皆無時回傳 `null`。省略 effort 時結果標示 `backend_default`。
 
-`start` 對每個欄位依序取用任務指定值、該 backend 的預設值。兩處都沒有 `model` 時回報缺少設定。兩處都沒有 `effort` 時沿用模型原生預設，並在結果標示 `backend_default`。如果模型不提供可調的 reasoning，省略 `effort` 即可。任務覆寫模型時，仍須用**最後選定的模型**驗證繼承的 effort。
-
-Adapter 按 CLI 版本、模型和可取得的能力資訊驗證這組設定。可事先判定的錯誤在啟動 worker 前回報。只有供應商能確認的模型存取權或設定錯誤，在 CLI 回應後轉成相同格式。設定遭拒就結束該次請求，不自動換模型或降低 effort。首次啟動成功後保存這組設定，後續對話沿用。
+Runner 驗證輸入格式與工作期限。Claude 原生決定模型的存取、effort 是否接受及實際套用值。Runner 於回覆附上要求的 effort 與原生結果可知的模型，並把原生拒絕與診斷交回呼叫端。
 
 #### 各 harness 的模型與 effort 對照
 
-每個 worker adapter 隨套件附一份 `adapters/<backend>/models.toml`，納入版本控制。檔案以原生 model ID 為鍵，記錄各模型支援的 `efforts`，並註明快照來源、查核日期與適用的 CLI 版本。省略 `efforts` 表示來源沒有提供等級資訊，空陣列表示已確認該模型不接受自訂 effort。使用者選用哪個模型與預設 effort，仍由 runner 設定檔決定。
-
-列出選項與驗證設定時，adapter 優先使用目前 provider 或帳號回傳的資料。無法查詢時，才讀取隨附快照並標示來源。快照可用來提示已知組合與做離線測試；遇到未收錄的模型交回 harness 確認，避免新模型一推出就被舊版本 runner 擋住。發行時從各 adapter 的快照產生文件對照表，模型異動只需更新該 backend 的資料檔。
+隨套件發行的 `adapters/models.toml` 按 harness 集中管理。`[provider.<backend>]` 記錄來源、查核日期與 CLI 版本。`[provider.<backend>.models]` 每行用原生 model ID 對應一個 effort 陣列。讀取 `provider[backend]["models"].get(model)` 時，缺少 model ID 代表能力未知，空陣列代表已知模型無可調 effort。快照供參考與離線查閱，派工交由原生 harness 決定。
 
 以下是 2026-11-25 的快照，供設定與 adapter 測試使用。Claude Code 的資料取自官方模型文件，Codex 的資料取自本機 0.172.0 的 `codex debug models --bundled`（僅列 `visibility=list`），agy 的資料取自本機 1.5.16 的 `agy models` 帳號查詢。三者分別代表文件支援範圍、CLI 內建目錄和帳號當下可見選項。
 
@@ -189,15 +177,15 @@ Adapter 按 CLI 版本、模型和可取得的能力資訊驗證這組設定。�
 | GPT-OSS 120B | medium |
 | Orchestrator（Neon、Carbon、Argon） | 輸出只列模型 ID，未標示可調等級 |
 
-同一份 adapter 查詢結果供使用者列出選項與 `start` 驗證使用。建議 CLI 提供 `dry-worker models --backend <backend>`，列出原生 ID、各模型的 effort、來源、CLI 版本與查詢時間。Pi、OpenCode 接入時也由各自的 adapter 提供這份資料。
+未來可用原生查詢的結果列出選項。建議 CLI 提供 `dry-worker models --backend <backend>`，列出原生 ID、各模型的 effort、來源、CLI 版本與查詢時間。Pi、OpenCode 接入時也由各自的 adapter 提供這份資料。
 
-- **Claude Code** 可從官方 Agent SDK 的 `ModelInfo` 取得 alias 解析後的 `resolvedModel` 與選填的 `supportedEffortLevels`。PoC 需確認 CLI adapter 在相同登入與 dry 設定下可取得哪些欄位。CLI 遇到不支援的 effort 可能自行降級，例如 Opus 4.6 的 `xhigh` 會降到 `high`。對明確指定的 effort，adapter 應在派工前確認能按指定值執行，無法確認時回報 `effort_unverified`。[模型設定](https://code.claude.com/docs/en/model-config) · [ModelInfo](https://code.claude.com/docs/en/agent-sdk/typescript#modelinfo)
+- **Claude Code** 可從官方 Agent SDK 的 `ModelInfo` 取得 alias 解析後的 `resolvedModel` 與選填的 `supportedEffortLevels`。PoC 需確認 CLI adapter 在相同登入與 dry 設定下可取得哪些欄位。CLI 可能自行調整不支援的 effort，例如 Opus 4.6 的 `xhigh` 可能調為 `high`。Phase 1 的 `effort` 欄位記錄請求值。[模型設定](https://code.claude.com/docs/en/model-config) · [ModelInfo](https://code.claude.com/docs/en/agent-sdk/typescript#modelinfo)
 - **Codex** 優先讀取當前 provider 的模型目錄與逐模型的 `supported_reasoning_levels`。內建目錄可離線測試解析邏輯；帳號能否使用該模型仍以實際 provider 回應為準。
 - **agy** 以 `agy models` 列出的原生 ID 為準。它可將等級編進 ID，例如 `gemini-4-neon-xhigh`。如果任務同時指定了帶等級的 ID 與相衝突的 `effort`，啟動前回報兩者的值。沒有標示等級的 ID 應保留「未知」，供使用者只指定模型。[CLI 參考](https://antigravity.google/docs/cli/reference)
 
-只有當前 harness 有足夠資訊確認組合無效時，才回報 `unsupported_effort` 並列出該模型可用值。查詢失敗或舊快照缺少某個 ID 時，標示能力未知，保留供應商回報新模型或自訂模型可用性的機會。若 CLI 可能靜默降級而使用者明訂 effort，依上面的 `effort_unverified` 規則處理。
+Phase 1 以 Claude 原生拒絕回報 `unsupported_effort` 或 `model_unavailable`。未收錄的設定也會傳入原生命令，由使用者的安裝與帳號決定是否支援。
 
-CLI 以非零退出碼和 stderr 回報設定錯誤，MCP 回傳同一組結構化錯誤欄位。MCP 已回傳 task ID 時，由 `get` 回傳錯誤。訊息應指出 backend、欄位、收到的值、原因和修正方式。例如：
+CLI 以非零退出碼和 stderr 回報設定錯誤，MCP 回傳同一組結構化錯誤欄位。MCP 已受理派工時，錯誤經協定任務結果交回。可辨識的原生拒絕會保留 backend、欄位、收到的值及原始原因。以下以 Claude 拒絕 effort 參數為例。
 
 ```json
 {
@@ -205,17 +193,19 @@ CLI 以非零退出碼和 stderr 回報設定錯誤，MCP 回傳同一組結構�
   "backend": "claude",
   "model": "claude-opus-4-6",
   "field": "effort",
-  "value": "xhigh",
-  "supported": ["low", "medium", "high", "max"],
-  "message": "claude-opus-4-6 不支援 xhigh。請從此模型可用的等級選擇，或清除任務與 backends.claude 的 effort 設定以使用模型預設值。"
+  "value": "extreme",
+  "severity": "error",
+  "message": "claude rejected the requested reasoning effort for claude-opus-4-6.",
+  "remedy": "Select an effort supported by this model and retry.",
+  "detail": "Invalid effort level: extreme"
 }
 ```
 
-若能取得該模型支援的等級，一併列在錯誤中。未知 backend、缺少 model、模型不存在與帳號無權使用模型，應依實際可判定的原因回報。
+若能取得該模型支援的等級，一併列在錯誤中。未知 backend、模型不存在與帳號無權使用模型，應依實際可判定的原因回報。
 
 ## 工程任務範例
 
-「解釋這個 parser 的行為」與「依剛才的建議修正它」可以是同一段對話。工作需要專案內容時，由工程呼叫端準備隔離副本。每一輪都先取得 worker 的完整回覆，呼叫端需要可審查的修改時才明確發起快照與測試。工程操作與版本審查各有獨立驗收。[選用的 patch 工作流程](../changes/20261126_optional_patch_workflow/request.md)
+「解釋這個 parser 的行為」與「依剛才的建議修正它」可以是同一段對話。工作需要專案內容時，由工程呼叫端準備隔離副本。每一輪都先取得 worker 的完整回覆，呼叫端需要可審查的修改時才明確發起快照與測試。工程操作與版本審查各有獨立驗收。[選用的 patch 工作流程](../changes/20261126_optional_patch_workflow/README.md)
 
 ## Runner 機制
 
@@ -223,9 +213,9 @@ Runner 管理 worker 的執行環境、程序與 session。它可以確認訊息
 
 ### 本機 backend 偵測
 
-Runner 初始化時先逐項偵測 Codex（`codex`）、Claude Code（`claude`）和 Antigravity CLI（`agy`）。「本機」指實際啟動 worker 的 runner 行程所見的環境。尤其 MCP server 可能由桌面應用程式啟動，它繼承的 `PATH` 可能和使用者的互動 shell 不同。
+Runner 查詢時逐項偵測 Codex（`codex`）、Claude Code（`claude`）和 Antigravity CLI（`agy`）。「本機」指實際啟動 worker 的 runner 行程所見的環境。尤其 MCP server 可能由桌面應用程式啟動，它繼承的 `PATH` 可能和使用者的互動 shell 不同。
 
-Runner 用自己的 `PATH` 查找已知的 CLI 執行檔，從解析出的路徑以短逾時執行 `--version`，並比對已註冊的 adapter 與其版本支援範圍。每筆結果包含 backend、執行檔路徑、可取得的版本和狀態。找不到執行檔、探測失敗或缺少相容 adapter 時，附上該項原因。各項獨立偵測，即使全部缺席也能啟動 runner 並查詢結果。偵測只查本機 CLI 與 adapter；帳號權限、model、effort 和 sandbox 依任務在啟動 worker 時驗證。
+共用 discovery 讀取 adapters 的單一 backend 目錄，以 runner 的 `PATH` 查找 CLI，並限時執行 `--version`。結果分別記錄 `installed`、執行檔、`version` 及 `available`。已安裝且版本未知時，`version` 為 null。Phase 1 只實作 Claude 派工，已安裝的 Claude 可由原生執行結果回報是否能處理該任務。各 backend 分別偵測，已受理的 MCP 工作由同一個 server 提供協定狀態。
 
 兩個入口共用 runner 的偵測結果。MCP 提供 `list_backends()`，CLI 提供 `dry-worker backends`。主動查詢時重新偵測，讓長時間執行的 MCP server 能看見既有 `PATH` 裡新安裝或移除的 CLI。`start` 在啟動 worker 前重新確認指定 backend；不可用時回傳 `backend_unavailable`、原因與目前可選的 backend，由呼叫端決定下一步。例如 v1 可以偵測到已安裝的 `agy`，並標示「缺少 worker adapter」，等到 v1.1 註冊相容 adapter 才列為可選。
 
@@ -233,17 +223,16 @@ Runner 用自己的 `PATH` 查找已知的 CLI 執行檔，從解析出的路徑
 
 **Session 與續接**
 
-- **一個 task 綁定一個 worker session**：`start` 從 adapter 取得原生 session ID，將 `task_id → backend、session_id、workspace、CLI 設定目錄、model、effort` 持久化後，再將完整回覆交回 main agent。隔離的設定目錄與 CLI 續接對話所需的資料至少保留到任務關閉。
-- **同一個 ID 續接**。一般追問與工程修訂都從任務紀錄查回原 session，重啟後也用同一份綁定。Runner 讓同一 task 的輪次依序執行，避免重送同一輪訊息。
-- **續接失敗就回報**：拿不到原生 ID、對話已失效或 backend 無法確認接回原對話時，回傳 `session_unavailable` 和 task ID，保留已有的回覆與 workspace 供 main agent 處理。禁止以最新對話或新 session 代替。
-- **交接決定**由 main agent 根據回覆、進度與執行紀錄做出。需要換人時，保存已完成的工作與待辦事項；工程任務一併保留 patch 與未解決的 review comments。原 task 維持原 session 綁定。
+Worker 執行完畢，Runner 將完整回覆與可取得的原生 session ID 交給 main agent。Phase 2 由 main agent 帶回續接所需資訊，adapter 在同一個 workspace 呼叫原生續接命令。原生 session 的儲存由 harness 管理。指定 session 已失效時，回報 `session_unavailable`。
+
+問答與設計構想由 main agent 在對話中使用。寫檔成果留在 worker 實際使用的工作目錄，main agent 視需要查看檔案或 Git 差異。需要交接時由 main agent 準備下一個 worker 的脈絡。
 
 **安全與清理**
 
 - **遞迴防護**：啟動 worker 時設定 `DRY_WORKER_DEPTH=1`，CLI 和 MCP 偵測到就拒絕執行。
-- **Sandbox fail-closed**：backend 的 sandbox 不可用就拒絕執行，不照跑。
-- **Process 清理**：用 `start_new_session` 啟動，逾時或取消時 `killpg`，先 SIGTERM，3 秒後 SIGKILL。Linux 加 `PR_SET_PDEATHSIG`；macOS 寫 pid 檔，下次啟動時清理孤兒行程。
-- **Log 和狀態放在 repo 外**：放在 `~/.cache/dry-worker/`，內容包含 log，以及每個任務的 backend、session ID、workspace 和輪數。放在 repo 裡會被 git 當成 worker 的修改。
+- **原生權限**。保留 harness 設定與外層 host 權限。原生 sandbox 或權限拒絕會回傳原生原因。
+- **Process 清理**。macOS 直接以 `start_new_session` 啟動 CLI。執行逾時或收到 STDIO EOF 時透過 `killpg` 先送 SIGTERM，最多等 3 秒後送 SIGKILL。
+- **結果交付**。Runner 回傳一次執行結果。CLI 的背景程序退出或 MCP 協定任務完成後，由 host 收取並排入原對話。工作檔案留在實際工作目錄。
 - **MCP server 的限制**：
   - 可操作的根目錄在啟動參數固定。
   - 不開放 raw flag。
@@ -252,17 +241,17 @@ Runner 用自己的 `PATH` 查找已知的 CLI 執行檔，從解析出的路徑
 
 ## 各家 adapter 要點與已知陷阱
 
-Runner 用 backend 名稱從 registry 選取 adapter。各 adapter 隨附自己的 dry 設定，將共用的工具政策、model 與 effort 轉成該 CLI 的設定檔、參數和環境變數。啟動前按實際版本檢查有效設定，只開放「Worker 的工具範圍」列出的能力。若全域或 repo 設定會重新開啟額外能力，adapter 必須隔離這些設定，無法達成時回報原因。
+Runner 用 backend 名稱從 registry 選取 adapter。各 adapter 隨附自己的 dry 設定，將共用的工具政策、model 與 effort 轉成該 CLI 的設定檔、參數和環境變數。各 adapter 用原生介面請求「Worker 的工具範圍」內的能力。Harness 沿用使用者登入、原生設定與有效權限，環境觀察留給驗收測試。
 
 共用介面涵蓋設定驗證、首次啟動、依指定 session ID 續接，以及從原生輸出取回 session ID、結果或錯誤。未來加入 Pi、OpenCode 等 harness 時，新增其 adapter、dry 設定並註冊即可。Runner 管理任務狀態與續接。工程流程另外使用 worktree、驗證與 patch review。
 
 |  | Claude Code | Codex | Antigravity CLI |
 | --- | --- | --- | --- |
 | 非互動執行 | `claude -p --output-format json` | `codex exec --json --skip-git-repo-check -C <workspace>` | `agy -p --output-format json --disable-slash-commands` |
-| dry 設定來源 | `--safe-mode`（訂閱帳號）或 `--bare`（只認 API key），加 `--settings` | `--profile dry`，或獨立的 `CODEX_HOME` | 全域 `settings.json`，沒有覆蓋層 |
+| dry 設定來源 | 原生設定加 dry `--settings` | 原生設定與 dry 工具設定（Phase 4） | 全域 `settings.json`，沒有覆蓋層 |
 | 工具範圍 | `--tools` 白名單 | 關掉各個 features | 用 deny 規則擋執行，無法移出 context |
-| 關掉 MCP | safe mode 或 bare mode 不載入 | 每個 server 各寫 `enabled=false` | `agy mcp disable`（全域） |
-| sandbox | settings 的 sandbox 設定 | `-s workspace-write` | `--sandbox` |
+| 限制 MCP 工具 | `--strict-mcp-config`，受原生管理政策約束 | 每個 server 各寫 `enabled=false` | `agy mcp disable`（全域） |
+| sandbox | Claude 原生與外層 host 政策 | Codex 原生與外層 host 政策 | agy 原生與外層 host 政策 |
 | effort | `--effort` | `model_reasoning_effort` | `--effort` |
 | 接回 session | `--resume <session-id>` | `codex exec resume <id>` | `--conversation <id>` |
 | 結構化回覆 | `--json-schema` | `--output-schema` | `--json-schema` |
@@ -279,33 +268,32 @@ Runner 用 backend 名稱從 registry 選取 adapter。各 adapter 隨附自己�
 
 **Claude Code**
 
-- `--bare` 只認 `ANTHROPIC_API_KEY` 或 `apiKeyHelper`，不讀訂閱帳號的登入。用訂閱帳號時改用 `--safe-mode`。
-- `--safe-mode` 原本是拿來排查設定問題的，之後行為可能調整。
-- `--tools` 不影響 MCP 工具；不用 safe mode 時，要另外加 `--strict-mcp-config` 或 `--disallowedTools "mcp__*"`。
+- 使用原生登入與設定來源，保留原生 hooks、權限及 sandbox。
+- `--tools` 請求內建工具，另用 `--strict-mcp-config`、`--disable-slash-commands`、`--no-chrome` 與 session dry 設定精簡工具。已安裝的 hooks 或組織管理功能仍可能生效。[Claude CLI 參數](https://code.claude.com/docs/en/cli-reference) · [設定優先順序](https://code.claude.com/docs/en/settings)
 
 **Antigravity CLI**
 
 - 沒有 profile，`~/.gemini/antigravity-cli/settings.json` 同時影響互動使用和 worker。
 - 有人回報 `agy -p` 的回答不會輸出到 stdout，要改讀 `brain/<conv-id>/.system_generated/logs/transcript.jsonl`。
-- Terminal sandbox 不可用時，Sandbox Mode 不會有效果，也不會報錯，adapter 必須主動偵測。
+- Terminal sandbox 的實際行為屬於 agy adapter 的驗收觀察。
 - 網路預設用 deny 擋掉 `read_url(*)`、`execute_url(*)`、`mcp(*)`。`read_url` 也會擋掉 sandbox 內指令的對外連線，例如 `npm install`。
 
 ## 待驗證事項
 
-一般派工以兩輪純文字對話驗收。在沒有 Git repo 的隔離目錄提出開放式問題，取回完整回答後，用同一個 task ID 追問回答裡的一個細節。核對原生 session ID 與第二輪回覆，再由 main agent 結束任務。[首輪派工](../changes/20261126_phase_01_isolated_response/request.md)與[續接驗收](../changes/20261126_phase_02_session_continuation/request.md)分屬前兩個切片。
+一般派工以兩輪純文字對話驗收。在沒有 Git repo 的隔離目錄提出開放式問題，取回完整回答後，用原生 session 資訊追問回答裡的一個細節。核對原生 session ID 與第二輪回覆，再由 main agent 結束任務。[首輪派工](../changes/20261126_phase_01_isolated_response/README.md)與[續接驗收](../changes/20261126_phase_02_session_continuation/README.md)分屬前兩個切片。
 
 第一項會決定 CLI 路線對 Codex 當 main agent 是否可行，要最先驗證。
 
-- [ ] Codex 當 main agent 時，從它的 shell 啟動的 worker 是否因為 sandbox 禁止連網而呼叫不到模型 API；macOS 的 sandbox 是否能層層疊加
+- [ ] 比較 Codex shell 與 MCP 入口的原生登入、模型呼叫與實際工具行為，記錄受限時的原生原因
 - [ ] Codex `exec` 是否有 `--output-schema` flag
-- [ ] Claude Code settings 裡 sandbox 的實際 key 名稱
-- [ ] 確認各 host 的 MCP 工具呼叫時限與設定方式，驗證 `get` 可完成一次 300 秒的等待並回傳進度
+- [ ] 在可用的實機環境記錄 Claude 原生檔案及網路政策的可觀察行為
+- [ ] 核對各 host 的 MCP Tasks 支援、標準任務狀態與結果，以及 host 是否在完成後將回覆送回 main agent
 - [ ] Codex profile 檔在目前版本的格式，以及寫在 profile 裡的 apps 和 plugins 停用設定是否生效
-- [ ] 用獨立的 `CODEX_HOME` 或 `HOME` 隔離時，登入狀態怎麼處理
+- [ ] 各入口能否沿用 worker harness 的使用者登入與原生設定
 - [ ] `agy -p` 的 stdout 問題在目前版本是否還存在
 - [ ] agy 的 deny 規則是否會把工具定義移出 context
 - [ ] 在 Claude Code、Codex、agy 的乾淨 host session 驗證各自的 skill 安裝與派工，再檢查 worker 的有效工具清單
-- [ ] 同時開兩個同 backend 的任務，重啟 runner 後分別送出下一則訊息，驗證各自續接原對話；移除其中一個 session 後確認只對該任務回報錯誤
+- [ ] 同時開兩個同 backend 的任務，取得回覆後分別送出下一則訊息，驗證各自續接原對話；移除其中一個 session 後確認只對該任務回報錯誤
 - [ ] 對每個 adapter 測試有效模型、無效模型、不相容的 effort，以及供應商在啟動時才拒絕設定的情況
 - [ ] 以全部缺席、僅有一個可選、CLI 已安裝但缺 adapter、版本探測逾時等環境驗證 backend 清單；在偵測後移除指定 CLI，確認派工回報原因且沒有啟動 worker
 
@@ -313,7 +301,7 @@ Runner 用 backend 名稱從 registry 選取 adapter。各 adapter 隨附自己�
 
 PoC 與 v1 的實作任務依[系統設計的 vertical slices](./System-Design.md#vertical-slices-與驗收)推進。
 
-1. **PoC**：用 Codex 當 main agent，分別透過 shell 和 MCP 呼叫一個 Claude Code worker，驗證 sandbox 疊加和網路限制。
+1. **PoC**：用 Codex 當 main agent，分別透過 shell 和 MCP 呼叫一個 Claude Code worker，驗證首輪派工與完整回覆，記錄原生政策的可觀察行為。
 2. **v1**：
    - runner
    - Claude Code 和 Codex 兩個 adapter

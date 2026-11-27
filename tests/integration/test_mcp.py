@@ -1,0 +1,188 @@
+import asyncio
+import json
+import os
+import signal
+from pathlib import Path
+
+import pytest
+from tasks_stdio import TASKS, mcp_stdio
+from test_cli import PROMPT, RESPONSE
+
+
+@pytest.mark.asyncio
+async def test_required_tasks_handshake_handle_and_result(
+    fixture_env, fixture_entry, monkeypatch
+):
+    monkeypatch.setenv("FIXTURE_DELAY", "0.5")
+    async with mcp_stdio(fixture_entry, fixture_env) as mcp:
+        discovered = (await mcp.request("server/discover", {}))["result"]
+        assert TASKS in discovered["capabilities"]["extensions"]
+        listing = (await mcp.request("tools/list", {}))["result"]
+        assert {tool["name"] for tool in listing["tools"]} == {"start", "list_backends"}
+        call = {"name": "start", "arguments": {"task": PROMPT, "backend": "claude"}}
+        refused = await mcp.request("tools/call", call, modern=False)
+        assert refused["error"]["code"] == -32021
+        assert TASKS in refused["error"]["message"]
+        assert refused["error"]["data"]["requiredCapabilities"] == {
+            "extensions": {TASKS: {}}
+        }
+        assert "worker 尚未啟動" in refused["error"]["message"]
+        assert not (fixture_env / "workspaces").exists()
+
+        handle = await mcp.start(task=PROMPT, backend="claude")
+        assert handle["status"] == "working" and "result" not in handle
+        terminal = await mcp.terminal(handle)
+        assert terminal["taskId"] == handle["taskId"]
+        assert terminal["status"] == "completed"
+        result = terminal["result"]["structuredContent"]
+        assert "task_id" not in result
+        assert result["response"] == RESPONSE
+        assert result["exit_code"] == 0
+        workspace = Path(result["workspace"])
+        assert list(workspace.parent.rglob("*")) == [
+            workspace,
+            workspace / "received.txt",
+        ]
+    async with mcp_stdio(fixture_entry, fixture_env) as restarted:
+        unknown = await restarted.request("tasks/get", {"taskId": handle["taskId"]})
+        assert unknown["error"]["code"] == -32602
+
+
+@pytest.mark.asyncio
+async def test_agent_diagnostics_match_across_interfaces(
+    fixture_env, fixture_entry, worker_cli, monkeypatch
+):
+    monkeypatch.setenv("FIXTURE_PERMISSION_DENIAL", "1")
+    cli = worker_cli("start", "--backend", "claude", "--json", prompt=PROMPT.encode())
+    assert cli.returncode == 0
+    cli_result = json.loads(cli.stdout)
+    async with mcp_stdio(fixture_entry, fixture_env) as mcp:
+        handle = await mcp.start(task=PROMPT, backend="claude")
+        mcp_result = (await mcp.terminal(handle))["result"]["structuredContent"]
+        assert mcp_result["response"] == cli_result["response"] == RESPONSE
+        assert mcp_result["error"] is cli_result["error"] is None
+        assert mcp_result["warnings"] == cli_result["warnings"]
+        warning, fetch_command, other_command = cli_result["warnings"]
+        assert (
+            warning["severity"] == "warning"
+            and warning["code"] == "tool_permission_denied"
+        )
+        assert "WebFetch" in warning["message"] and "authorize" in warning["remedy"]
+        assert fetch_command["detail"].splitlines() == [
+            "Requested command: mkdir -p /tmp/docs && cd /tmp/docs && curl -o page.md https://example.com/page.md",
+            "The harness did not report which permission rule denied this call.",
+            "Tool call ID: call-2",
+        ]
+        assert "Harness reason: Fixture policy denied Bash." in other_command["detail"]
+        assert "fixture-private" not in cli.stdout.decode()
+        assert warning["code"].encode() in cli.stderr
+
+        handle = await mcp.start(task=PROMPT, backend="codex")
+        error = (await mcp.terminal(handle))["result"]["structuredContent"]["error"]
+        cli = worker_cli("start", "--backend", "codex", "--json")
+        assert cli.returncode == 2 and json.loads(cli.stdout)["error"] == error
+        assert error["severity"] == "error" and "backend=claude" in error["remedy"]
+
+
+@pytest.mark.asyncio
+async def test_legacy_host_is_refused_before_worker_launch(fixture_env, fixture_entry):
+    async with mcp_stdio(fixture_entry, fixture_env) as mcp:
+        initialized = await mcp.request(
+            "initialize",
+            {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "legacy-test", "version": "1"},
+            },
+            modern=None,
+        )
+        assert TASKS not in initialized["result"]["capabilities"].get("extensions", {})
+        await mcp.send("notifications/initialized", {}, notification=True)
+        refusal = await mcp.request(
+            "tools/call",
+            {"name": "start", "arguments": {"task": PROMPT, "backend": "claude"}},
+            modern=None,
+        )
+        assert refusal["error"]["code"] == -32021
+        assert refusal["error"]["data"]["requiredCapabilities"] == {
+            "extensions": {TASKS: {}}
+        }
+        assert "若本次目的是驗證 MCP 派工，請回報此結果" in refusal["error"]["message"]
+        assert "若任務允許改用 CLI" in refusal["error"]["message"]
+        assert "dry-worker start" in refusal["error"]["message"]
+        assert not (fixture_env / "workspaces").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel", [True, False], ids=["tasks-cancel", "stdio-eof"])
+async def test_tasks_cancel_and_eof_reap_worker_group(
+    fixture_env,
+    fixture_entry,
+    monkeypatch,
+    wait_for_child,
+    assert_reaped,
+    cancel,
+):
+    monkeypatch.setenv("FIXTURE_CHILD", "1")
+    async with mcp_stdio(fixture_entry, fixture_env) as mcp:
+        handle = await mcp.start(task=PROMPT, backend="claude")
+        async with asyncio.timeout(5):
+            while not (paths := list((fixture_env / "workspaces").glob("*/child.pid"))):
+                await asyncio.sleep(0.02)
+        pid = await wait_for_child(paths[0])
+        if cancel:
+            ack = await mcp.request("tasks/cancel", {"taskId": handle["taskId"]})
+            assert "error" not in ack
+            assert (await mcp.terminal(handle))["status"] == "cancelled"
+            async with asyncio.timeout(10):
+                while True:
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        break
+                    await asyncio.sleep(0.05)
+    assert_reaped(pid)
+    assert {path.name for path in paths[0].parent.iterdir()} == {
+        "received.txt",
+        "child.pid",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mode", "error"),
+    [
+        ("empty", "worker_failed"),
+        ("truncated", "worker_output_invalid"),
+        ("complete", "worker_failed"),
+    ],
+)
+async def test_sigkill_exit_is_independent_of_native_stdout(
+    fixture_env,
+    fixture_entry,
+    monkeypatch,
+    mode,
+    error,
+):
+    launch_log = fixture_env / "launches.txt"
+    monkeypatch.setenv("FIXTURE_LAUNCH_LOG", str(launch_log))
+    monkeypatch.setenv("FIXTURE_SIGKILL_OUTPUT", mode)
+    async with mcp_stdio(fixture_entry, fixture_env) as mcp:
+        handle = await mcp.start(task=PROMPT, backend="claude")
+        terminal = await mcp.terminal(handle)
+        result = terminal["result"]["structuredContent"]
+        assert result["status"] == "failed"
+        assert result["exit_code"] is None and result["exit_signal"] == signal.SIGKILL
+        assert result["error"]["code"] == error
+        workspace = Path(result["workspace"])
+        assert set(workspace.iterdir()) == {workspace / "received.txt"}
+        if mode == "empty":
+            assert result["response"] is None
+            assert result["error"]["detail"] == "fixture stderr"
+        elif mode == "truncated":
+            assert result["response"] is None
+        else:
+            assert result["response"] == "部分回答\n"
+            assert result["session_id"] == "fixture-partial-session"
+            assert result["error"]["detail"] == "fixture native failure"
+        assert launch_log.read_text(encoding="utf-8") == "started\n"

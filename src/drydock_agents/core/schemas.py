@@ -1,0 +1,77 @@
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from drydock_agents.core.errors import Diagnostic
+
+TIMEOUT_STEP_SECONDS = 300
+TIMEOUT_SECONDS = 900
+
+
+class Status(StrEnum):
+    ACCEPTED = "accepted"
+    PREPARING = "preparing"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    TIMED_OUT = "timed_out"
+
+
+class StartRequest(BaseModel):
+    model_config = ConfigDict(strict=True)
+    task: str
+    backend: str
+    model: str | None = None
+    effort: str | None = None
+    web: bool = False
+    timeout_s: int = TIMEOUT_SECONDS
+
+    @field_validator("task", "backend", "model", "effort")
+    @classmethod
+    def nonblank(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("must contain non-whitespace characters")
+        return value
+
+    @field_validator("timeout_s")
+    @classmethod
+    def valid_timeout(cls, value: int) -> int:
+        if value < TIMEOUT_SECONDS or (value - TIMEOUT_SECONDS) % TIMEOUT_STEP_SECONDS:
+            raise ValueError(
+                "timeout_s must be 900 + 300 × n, where n is a non-negative integer"
+            )
+        return value
+
+
+class BackendInfo(BaseModel):
+    backend: str
+    executable: str | None = None
+    version: str | None = None
+    installed: bool = False
+    available: bool = False
+    reason: str | None = None
+    remedy: str | None = None
+
+
+class TaskResult(BaseModel):
+    round: int = 1
+    status: Status
+    backend: str
+    executable: str
+    version: str | None = None
+    model: str | None = None
+    effort: str
+    web: bool
+    timeout_s: int
+    host: str
+    workspace: str | None = None
+    config_dir: str | None = None
+    session_id: str | None = None
+    permissions: dict | None = None
+    elapsed_s: float | None = None
+    exit_code: int | None = None
+    exit_signal: int | None = None
+    usage: dict | None = None
+    response: str | None = None
+    error: Diagnostic | None = None
+    warnings: list[Diagnostic] = Field(default_factory=list)

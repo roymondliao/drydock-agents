@@ -1,0 +1,186 @@
+"""Messages the main agent can act on, shared by the CLI and MCP."""
+
+from typing import Literal
+
+from pydantic import BaseModel, ValidationError
+
+
+MCP_TASKS_REQUIRED_MESSAGE = (
+    "此次 MCP 請求未宣告 io.modelcontextprotocol/tasks 背景任務能力，worker 尚未啟動。"
+    "若本次目的是驗證 MCP 派工，請回報此結果。"
+    "若任務允許改用 CLI，請透過 host 在背景執行 dry-worker start，並收取 stdout 與退出碼。"
+)
+
+
+class Diagnostic(BaseModel):
+    code: str
+    severity: Literal["error", "warning"] = "error"
+    message: str
+    remedy: str
+    detail: str | None = None
+    backend: str | None = None
+    field: str | None = None
+    value: str | int | bool | None = None
+    model: str | None = None
+    supported: list[str] | None = None
+    host: str | None = None
+    layer: str | None = None
+
+
+# Keys are stable machine-readable codes. Messages describe the observed
+# condition; remedies tell the caller what it can safely do next.
+_MESSAGES = {
+    "invalid_input": (
+        "The dispatch request was rejected before launch: {reason}.",
+        "Correct {field} and submit the request again.",
+    ),
+    "invalid_cli_usage": (
+        "The command could not run. {reason}",
+        "Check the arguments with {command} --help and run the corrected command.",
+    ),
+    "configuration_invalid": (
+        "The runner could not use its configuration: {reason}. No worker was started.",
+        "Check {setting} in the runner environment or {path}, then retry.",
+    ),
+    "recursive_dispatch": (
+        "A worker attempted to launch another runner. No nested worker was started.",
+        "Return the remaining work to the main agent so it can dispatch it directly.",
+    ),
+    "runner_closing": (
+        "This runner is shutting down and did not start this worker.",
+        "Submit the request through a new runner.",
+    ),
+    "worker_limit": (
+        "All worker slots on this runner are in use. This request did not start.",
+        "Wait for an active worker to finish, then submit this request again.",
+    ),
+    "workspace_unavailable": (
+        "The runner could not prepare a private work directory. No worker was started.",
+        "Choose a writable, owner-only workspace_root and retry.",
+    ),
+    "execution_timeout": (
+        "The run reached its {timeout_s}-second time limit.",
+        "Check any returned response and workspace for partial work before retrying with a longer timeout.",
+    ),
+    "worker_start_failed": (
+        "The runner could not start or communicate with the harness process.",
+        "Check the harness executable in the runner environment and inspect any workspace before retrying.",
+    ),
+    "runner_failed": (
+        "The runner encountered an unexpected problem while handling this task.",
+        "Check the workspace for partial work before deciding whether to dispatch again.",
+    ),
+    "authentication_failed": (
+        "{backend} could not authenticate with the model service.",
+        "Have the user sign in through the harness in the runner environment, then retry.",
+    ),
+    "model_unavailable": (
+        "{backend} could not use {model_description}.",
+        "Choose a model available to this harness account and retry.",
+    ),
+    "unsupported_effort": (
+        "{backend} rejected the requested reasoning effort for {model_description}.",
+        "Select an effort supported by this model and retry.",
+    ),
+    "isolation_unavailable": (
+        "The harness reported that its required sandbox is unavailable.",
+        "Use a host that supports the configured sandbox, then retry.",
+    ),
+    "model_connection_failed": (
+        "The harness could not connect to the model service.",
+        "Check connectivity from the runner environment before dispatching again.",
+    ),
+    "worker_failed": (
+        "The harness reported a failure or exited abnormally.",
+        "Check the response, exit information and workspace before deciding which work to retry.",
+    ),
+    "worker_output_invalid": (
+        "The harness did not return a usable final result.",
+        "Check the workspace for partial work and verify that the installed harness supports this output format.",
+    ),
+    "session_unavailable": (
+        "The harness returned a response without a usable session ID.",
+        "Use the returned response. If follow-up is needed, send its relevant context in a new task.",
+    ),
+}
+
+
+def diagnostic(code: str, **context) -> Diagnostic:
+    message, remedy = _MESSAGES[code]
+    model = context.get("model")
+    model_description = f"model {model}" if model else "the harness default model"
+    # Preserve the public process-start code for model connection failures.
+    public_code = "worker_start_failed" if code == "model_connection_failed" else code
+    return Diagnostic(
+        code=public_code,
+        message=message.format(model_description=model_description, **context),
+        remedy=remedy.format(**context),
+        **context,
+    )
+
+
+class WorkerError(Exception):
+    def __init__(self, error: Diagnostic):
+        super().__init__(error.message)
+        self.error = error
+
+
+def backend_guidance(backend: str, reason: str) -> tuple[str, str]:
+    reasons = {
+        "unknown_backend": f"The runner does not recognize {backend!r}.",
+        "adapter_missing": f"This release does not support dispatching workers to {backend}.",
+        "cli_missing": f"The runner cannot find the {backend} CLI on its PATH.",
+    }
+    remedy = (
+        f"Check that {backend} is installed and visible on the runner's PATH."
+        if reason == "cli_missing"
+        else "Choose an available backend from dry-worker backends."
+    )
+    return reasons[reason], remedy
+
+
+def backend_unavailable(backend: str, reason: str, available: list[str]) -> Diagnostic:
+    message, remedy = backend_guidance(backend, reason)
+    message += " No worker was started."
+    if available:
+        message += f" Available backends: {', '.join(available)}."
+        alternative = f"Submit with backend={available[0]} if it suits the task."
+        remedy = f"{remedy} {alternative}" if reason == "cli_missing" else alternative
+    elif reason != "cli_missing":
+        remedy = "Install a supported harness visible to the runner, then check dry-worker backends."
+    return Diagnostic(
+        code="backend_unavailable",
+        message=message,
+        remedy=remedy,
+        backend=backend,
+        field="backend",
+        value=backend,
+        supported=available,
+    )
+
+
+def validation_error(exc: ValidationError) -> WorkerError:
+    issue = exc.errors(include_url=False, include_context=False)[0]
+    field = str(issue["loc"][-1]) if issue["loc"] else "request"
+    value = issue.get("input")
+    if field == "task" or not isinstance(value, (str, int, bool)):
+        value = None
+    return WorkerError(
+        diagnostic(
+            "invalid_input",
+            reason=issue["msg"].removeprefix("Value error, ").rstrip("."),
+            field=field,
+            value=value,
+        )
+    )
+
+
+def tool_denied_warning(backend: str, tool: str, detail: str) -> Diagnostic:
+    return Diagnostic(
+        severity="warning",
+        code="tool_permission_denied",
+        backend=backend,
+        message=f"{backend} reported a permission denial for {tool} during this run.",
+        detail=detail,
+        remedy="Review the response for missing work. If the denied operation is needed, ask the user to authorize it through the harness.",
+    )

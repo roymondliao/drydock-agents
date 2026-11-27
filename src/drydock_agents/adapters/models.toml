@@ -1,0 +1,20 @@
+# Reference snapshots. The installed harness decides which model and effort it can run.
+
+[provider.claude]
+source = "https://code.claude.com/docs/en/model-config#effort-levels"
+checked = 2026-11-27
+cli_version = "2.1.332"
+
+[provider.claude.models]
+claude-fable-5-2 = ["low", "medium", "high", "xhigh", "max"]
+claude-fable-5-1 = ["low", "medium", "high", "xhigh", "max"]
+claude-fable-5 = ["low", "medium", "high", "xhigh", "max"]
+claude-opus-5-5 = ["low", "medium", "high", "xhigh", "max"]
+claude-sonnet-5-5 = ["low", "medium", "high", "xhigh", "max"]
+claude-haiku-5-5 = ["low", "medium", "high", "xhigh", "max"]
+claude-opus-5 = ["low", "medium", "high", "xhigh", "max"]
+claude-sonnet-5 = ["low", "medium", "high", "xhigh", "max"]
+claude-opus-4-8 = ["low", "medium", "high", "xhigh", "max"]
+claude-opus-4-7 = ["low", "medium", "high", "xhigh", "max"]
+claude-opus-4-6 = ["low", "medium", "high", "max"]
+claude-sonnet-4-6 = ["low", "medium", "high", "max"]

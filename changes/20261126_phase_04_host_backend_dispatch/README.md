@@ -1,10 +1,40 @@
+---
+id: FEATURE-20261126-PHASE-04-HOST-BACKEND-DISPATCH
+title: "Phase 4｜在不同 host 派工給可用的 backend"
+status: planned
+created: 2026-11-26
+depends_on: []
+related_features: [FEATURE-20261126-PHASE-01-ISOLATED-RESPONSE]
+scope:
+  - codex-worker
+  - host-plugins
+---
+
 # Phase 4｜在不同 host 派工給可用的 backend
+
+## 需求目標
 
 讓 Claude Code、Codex 與 agy host 安裝共用派工 skill。加入 Codex worker adapter，讓 main agent 可以選擇 Claude Code 或 Codex worker，透過同一組操作取得回覆與續接。[Plugin 發行方式](../../docs/Dry-Mode-Worker.md#在-main-agent-安裝派工-skill)
 
-## 實作範圍
+## 文件與閱讀順序
 
-提供三個 host 的原生 plugin 封裝與安裝資料。Codex adapter 實作 discovery、模型與 effort 驗證、有效 dry 工具設定、隔離、完整輸出解析及指定 session 續接。沿用前面切片的任務與驗收素材。agy worker adapter 排在 v1.1。
+| 文件 | 責任 | 狀態 |
+| --- | --- | --- |
+| [README](./README.md) | 需求、範圍、整體驗收與 task 相依關係 | planned |
+| [System Design](./DESIGN.md) | 系統邊界與元件責任 | draft |
+| [LLD](./LLD.md) | 介面、執行流程與驗證契約 | draft |
+| `TASK-*.md` | 各項實作、檔案範圍與驗收 | planned |
+
+## 功能需求
+
+提供三個 host 的原生 plugin 封裝與安裝資料。Codex 走共用 discovery。Adapter 提供原生模型與 effort 參數、dry 工具請求、完整輸出解析及指定 session 續接。沿用前面切片的私有 cwd、原生權限邊界、任務與驗收素材。agy worker adapter 排在 v1.1。
+
+## 設計決策與實作任務
+
+| Task | 交付範圍 | 前置依賴 | 狀態 |
+| --- | --- | --- | --- |
+| [TASK-001](./TASK-001-codex-worker.md) | 接入 Codex worker | 無 | planned |
+| [TASK-002](./TASK-002-host-plugins.md) | 從各 host 安裝及派工 | 無 | planned |
 
 ## 驗收條件
 
@@ -24,3 +54,7 @@
 | 發行決定 | 逐 host 記錄結果。能可靠使用 MCP 來源的 host 才考慮採用；其餘沿用原生 plugin 隨附的 skill。若發行物依賴 4.2 介面，同步調整相依下限與 lockfile。 |
 
 本實驗獨立於三個 host 的原生 plugin 派工驗收。[官方 Skills over MCP](https://gofastmcp.com/docs/servers/skills)
+
+## Delivery evidence
+
+待驗收。

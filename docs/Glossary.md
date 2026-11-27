@@ -10,20 +10,20 @@
 | Worker（受派方） | 接受一個 task、在授權範圍內執行任務並回覆 main agent 的 agent。「同一個 worker」指續接該 task 綁定的原生 session。 |
 | Agent harness | 驅動模型、提供原生工具並管理對話的軟體，例如 Claude Code、Codex、Antigravity CLI。Pi、OpenCode 是未來可接入的 harness。 |
 | Main-agent host（簡稱 host） | 承載 main agent 的應用程式或執行環境，也是派工 plugin 的安裝位置。例如在 Claude Code 裡派工給 Codex，host 是 Claude Code。 |
-| Dry mode | Worker 的工具與上下文配置。保留讀寫檔案、搜尋、sandbox shell 等原生能力，依任務開啟 web，停用額外的 plugins、skills、MCP 工具與 memory。 |
+| Dry mode | Worker 的工具與上下文配置。請求讀寫檔案、搜尋、shell 等基本工具及選用的內建 web 工具，精簡附加功能。實際工具與權限依 harness 和 host。 |
 | Sandbox（沙箱） | 限制行程可存取的檔案、網路等資源的執行邊界。討論權限時須指明是 host sandbox 或 worker sandbox。 |
 
 ## 派工入口與執行元件
 
 | 術語 | 在本專案中的意思 |
 | --- | --- |
-| 對外介面層（Interface layer） | Main agent 可用的兩個入口。MCP server 提供 host 可呼叫的工具，`dry-worker` CLI 提供 shell 命令。兩者共用任務操作與狀態。 |
+| 對外介面層（Interface layer） | Main agent 可用的兩個入口。MCP server 提供 host 可呼叫的工具，`dry-worker` CLI 提供 shell 命令。兩者共用 Runner 執行邏輯。 |
 | `dry-worker` CLI | Main agent 透過 host 的 shell 呼叫的命令列入口，也可用於本機測試。它將任務操作交給 runner，再輸出結果與退出碼。 |
-| MCP server | 透過 Model Context Protocol 將 runner 的任務操作提供給 host 的入口。Host 可以送出任務，再用 `get` 取得結果。 |
-| Runner（runner core） | CLI 與 MCP 共用的任務管理程式。管理 workspace、worker 行程、session 綁定與完整回覆，依 main agent 的決定收尾。 |
+| MCP server | 透過 Model Context Protocol 將 runner 的任務操作提供給 host 的入口。支援 Tasks 的 host 可在背景跟進任務，將完成結果交給 main agent。 |
+| Runner（runner core） | CLI 與 MCP 共用的任務管理程式。管理 workspace 與 worker 行程，交付回覆及原生 session 資訊，依 main agent 的決定收尾。 |
 | Backend（`backend`） | 任務用來選擇 worker harness 的識別值，例如 `backend=codex`。Runner 用這個值查找對應的 adapter。 |
-| Backend discovery（本機 backend 偵測） | Runner 在派工前檢查本機的 harness CLI 執行檔、版本與對應 adapter，以便呼叫端選擇 backend。「可選」表示 CLI 與 adapter 相容，模型授權與任務設定另在啟動 worker 時驗證。 |
-| Worker adapter（簡稱 adapter） | 對接一種 harness 的程式碼。它驗證該 harness 的設定、組出首次啟動或續接的參數，並解析原生輸出與錯誤。 |
+| Backend discovery（本機 backend 偵測） | Runner 在派工前檢查本機的 harness CLI 執行檔、版本與對應 adapter，以便呼叫端選擇 backend。安裝、已知版本及派工可用性分開回報。原生 harness 決定登入、模型與權限。 |
+| Worker adapter（簡稱 adapter） | 對接一種 harness 的程式碼。它組合該 harness 首次啟動或續接的參數，並解析原生輸出與錯誤。 |
 | Harness CLI | 各家 harness 自己提供的命令列介面，例如 `codex exec` 或 `claude -p`。Runner 依 adapter 給的參數呼叫它來執行 worker。 |
 | Subprocess（子行程） | Runner 啟動 harness CLI 時建立的作業系統行程，以 PID 識別。每次續接可以建立新的子行程。 |
 
@@ -33,8 +33,8 @@
 
 | 術語 | 在本專案中的意思 |
 | --- | --- |
-| Task／任務書 | Task 是從 `start` 到 `close` 的派工單位。「任務書」指 `task` 欄位中的自然語言內容。一句問題或工作描述就可以派工。 |
-| Task ID（`task_id`） | Runner 提供給呼叫端的任務識別碼。Main agent 用它查詢回覆或送出下一句話，runner 用它查回 backend、workspace 和原生 session ID。 |
+| Task／任務書 | Task 是一次由 main agent 發起的委派。「任務書」指 `task` 欄位中的自然語言內容。一句問題或工作描述就可以派工。 |
+| Task ID／task handle | MCP Tasks 層提供給 client 的執行識別，用於取得該次背景呼叫的狀態與結果。原生 harness 的 session ID 用於續接對話。 |
 | Worker session／session ID | Session 是 harness 保存的 worker 對話，session ID 是 harness 用來續接該對話的識別碼。PID 可隨輪次改變，該 task 仍綁定同一個 session。 |
 | Worktree／branch／patch | Worktree 是 worker 編輯檔案的獨立 Git 工作目錄，branch 是該任務使用的分支，patch 是交給 main agent 審查的變更內容。 |
 | Workspace | Runner 指定給 worker 的工作目錄。工程流程使用任務專屬的 Git worktree。Worker 在首次實作與後續修訂時，均可讀寫其中獲授權的專案檔案。 |
@@ -50,4 +50,4 @@
 | Dry config | 各 adapter 將 dry mode 的工具政策套用到所屬 harness 時使用的設定，例如停用 worker 自動載入的 plugin。 |
 | Model（`model`） | Worker 使用的模型，以所選 backend 可辨識的 model ID 指定。 |
 | Reasoning level（`effort`） | 對選定模型要求的推理投入等級。討論設定欄位時使用 `effort`，可用值依 harness 與模型而異。 |
-| 模型清單（`models.toml`） | 各 adapter 規劃隨附的能力快照，記錄已知的 model ID 和 reasoning levels。帳號當下的可用選項優先採用即時查詢結果，使用者要選哪一組則由任務或 runner 預設值指定。 |
+| 模型清單（`models.toml`） | 套件的 `adapters/models.toml` 按 provider 集中記錄 model ID 和 effort 陣列。缺少 model ID 表示能力未知，空陣列表示沒有可調 effort。派工的可用能力由原生 harness 判定。 |

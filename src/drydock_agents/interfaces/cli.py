@@ -1,0 +1,209 @@
+import asyncio
+import json
+import signal
+import sys
+from collections.abc import Callable
+
+import typer
+from pydantic import ValidationError
+from rich.console import Console
+from rich.table import Table
+from typer._click.exceptions import NoArgsIsHelpError, UsageError
+
+from drydock_agents.adapters import BACKENDS
+from drydock_agents.core.errors import (
+    Diagnostic,
+    WorkerError,
+    diagnostic,
+    validation_error,
+)
+from drydock_agents.core.runner import Runner
+from drydock_agents.core.schemas import (
+    TIMEOUT_SECONDS,
+    StartRequest,
+    Status,
+    TaskResult,
+)
+from drydock_agents.core.settings import Settings, guard_recursion
+
+app = typer.Typer(
+    help="Dispatch a dry-mode worker in a private workspace and read its response.",
+    no_args_is_help=True,
+)
+out = Console(highlight=False, markup=False, soft_wrap=True)
+err = Console(stderr=True, highlight=False, markup=False)
+
+
+def _runner(host: str) -> Runner:
+    guard_recursion()
+    return Runner(Settings.load(), BACKENDS, host)
+
+
+def _json(data: dict | list) -> None:
+    print(json.dumps(data, ensure_ascii=False))
+
+
+def _command(operation: Callable[[], int], as_json: bool) -> None:
+    try:
+        code = operation()
+    except ValidationError as exc:
+        code = _report_failure(validation_error(exc), as_json)
+    except WorkerError as exc:
+        code = _report_failure(exc, as_json)
+    if code:
+        raise typer.Exit(code)
+
+
+def _print_diagnostic(issue: Diagnostic) -> None:
+    err.print(f"{issue.severity} [{issue.code}] {issue.message}")
+    err.print(issue.remedy)
+
+
+def _report_failure(exc: WorkerError, as_json: bool) -> int:
+    if as_json:
+        _json({"error": exc.error.model_dump(mode="json", exclude_none=True)})
+    _print_diagnostic(exc.error)
+    return 2
+
+
+def _result(result: TaskResult, as_json: bool) -> None:
+    if as_json:
+        _json(result.model_dump(mode="json"))
+    elif result.response is not None:
+        sys.stdout.write(result.response)
+        if not result.response.endswith("\n"):
+            sys.stdout.write("\n")
+    else:
+        out.print(result.status)
+    if result.error:
+        _print_diagnostic(result.error)
+    for warning in result.warnings:
+        _print_diagnostic(warning)
+
+
+@app.command()
+def backends(
+    as_json: bool = typer.Option(False, "--json", help="Write machine-readable JSON."),
+) -> None:
+    """Report installed harnesses, known versions, and dispatch availability."""
+
+    def operation() -> int:
+        runner = _runner("cli")
+        results = asyncio.run(runner.discovery.list_backends())
+        if as_json:
+            _json([result.model_dump(mode="json") for result in results])
+        else:
+            table = Table("Backend", "Executable", "Version", "Status")
+            for result in results:
+                status = (
+                    "available"
+                    if result.available
+                    else f"{result.reason}. {result.remedy}"
+                )
+                version = (result.version or "unknown") if result.installed else "—"
+                table.add_row(result.backend, result.executable, version, status)
+            out.print(table)
+        return 0
+
+    _command(operation, as_json)
+
+
+@app.command()
+def start(
+    backend: str = typer.Option(..., help="Worker backend from dry-worker backends."),
+    model: str | None = typer.Option(
+        None, help="Override the local harness model for this run."
+    ),
+    effort: str | None = typer.Option(
+        None, help="Override the local harness effort for this run."
+    ),
+    web: bool = typer.Option(
+        False,
+        "--web",
+        help="Allow WebFetch, WebSearch, and Bash curl/wget for this run under native policy.",
+    ),
+    timeout_s: int = typer.Option(
+        TIMEOUT_SECONDS,
+        "--timeout-s",
+        help="Round timeout in seconds, in 300 s steps from 900.",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Write machine-readable JSON."),
+) -> None:
+    """Read a task from stdin and wait for the first worker response."""
+
+    async def dispatch(runner: Runner, request: StartRequest) -> TaskResult:
+        loop = asyncio.get_running_loop()
+        dispatch_task = asyncio.current_task()
+        assert dispatch_task is not None
+        terminated = False
+
+        def on_terminate() -> None:
+            nonlocal terminated
+            terminated = True
+            dispatch_task.cancel()
+
+        loop.add_signal_handler(signal.SIGTERM, on_terminate)
+        try:
+            return await runner.run(request)
+        except asyncio.CancelledError:
+            if terminated:
+                raise typer.Exit(128 + signal.SIGTERM) from None
+            raise
+        finally:
+            loop.remove_signal_handler(signal.SIGTERM)
+
+    def operation() -> int:
+        runner = _runner("cli")
+        runner.discovery.resolve(backend)
+        try:
+            task = sys.stdin.buffer.read().decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise WorkerError(
+                diagnostic(
+                    "invalid_input", reason="task input must be UTF-8", field="task"
+                )
+            ) from exc
+        request = StartRequest(
+            task=task,
+            backend=backend,
+            model=model,
+            effort=effort,
+            web=web,
+            timeout_s=timeout_s,
+        )
+        result = asyncio.run(dispatch(runner, request))
+        _result(result, as_json)
+        return 0 if result.status == Status.COMPLETED else 1
+
+    _command(operation, as_json)
+
+
+@app.command()
+def mcp() -> None:
+    """Serve the dry-worker MCP tools over standard input and output."""
+
+    def operation() -> int:
+        runner = _runner("mcp")
+        from drydock_agents.interfaces.mcp_server import serve
+
+        asyncio.run(serve(runner))
+        return 0
+
+    _command(operation, False)
+
+
+def main() -> None:
+    try:
+        code = app(standalone_mode=False)
+    except NoArgsIsHelpError as exc:
+        exc.show()
+        code = exc.exit_code
+    except UsageError as exc:
+        command = exc.ctx.command_path if exc.ctx else "dry-worker"
+        issue = diagnostic(
+            "invalid_cli_usage", reason=exc.format_message(), command=command
+        )
+        code = _report_failure(WorkerError(issue), "--json" in sys.argv[1:])
+    except typer.Abort:
+        code = 1
+    raise SystemExit(code)

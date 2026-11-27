@@ -1,0 +1,47 @@
+from importlib.resources import files
+from pathlib import Path
+
+from drydock_agents.adapters.claude.output import parse_json_result
+from drydock_agents.core.adapter import Command, Output, WorkerResult
+from drydock_agents.core.schemas import TaskResult
+
+BASE_TOOLS = ("Read", "Grep", "Glob", "Edit", "Write", "Bash")
+WEB_TOOLS = ("WebFetch", "WebSearch")
+WEB_PERMISSION_RULES = (*WEB_TOOLS, "Bash(curl *)", "Bash(wget *)")
+
+
+class ClaudeAdapter:
+    def command(self, task: TaskResult, cwd: Path) -> tuple[Command, dict]:
+        tools = BASE_TOOLS + WEB_TOOLS if task.web else BASE_TOOLS
+        dry_settings = files("drydock_agents.adapters.claude").joinpath(
+            "dry-settings.json"
+        )
+        # Safe mode also skips user hooks that can enforce tool denials.
+        argv = (
+            task.executable,
+            "-p",
+            "--output-format",
+            "json",
+            "--strict-mcp-config",
+            "--disable-slash-commands",
+            "--no-chrome",
+            "--tools",
+            ",".join(tools),
+            "--settings",
+            dry_settings.read_text(encoding="utf-8"),
+        )
+        if task.model is not None:
+            argv += ("--model", task.model)
+        if task.web:
+            argv += ("--allowedTools", *WEB_PERMISSION_RULES)
+        if task.effort != "backend_default":
+            argv += ("--effort", task.effort)
+        return Command(argv, cwd, {"DRY_WORKER_DEPTH": "1"}), {
+            "policy": "native",
+            "context_filter": "partial",
+            "requested_tools": list(tools),
+            "web": task.web,
+        }
+
+    def parse(self, output: Output, task: TaskResult) -> WorkerResult:
+        return parse_json_result(output, task)

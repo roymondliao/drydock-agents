@@ -1,40 +1,42 @@
 # Dry-Mode Worker 系統設計（v1 草案）
 
-Main agent 在本機選擇 worker，直接傳入問題或任務描述。Worker 依文字與對話脈絡理解要做的事。Runner 在指定的工具、檔案與網路權限下啟動原生 harness，傳回 worker 的完整回覆，並保存原生 session 供追問。一般派工可以在隔離的工作目錄中完成，無須提供 Git repo 或指定交付物類別。v1 的完成條件是 main agent 能從支援的 host 派工、取得完整回答、在同一 session 追問，並在重啟後找回工作。Claude Code、Codex、agy 都是派工 plugin 的目標 host。v1 的 worker backend 為 Claude Code 與 Codex，agy worker 排在 v1.1。角色定義、元件圖與操作時序沿用[術語表](./Glossary.md)及[架構與流程](./Dry-Mode-Worker.md#元件關係圖)。
+Main agent 在本機選擇 worker，直接傳入問題或任務描述。Worker 依文字與對話脈絡理解要做的事。Runner 在私有 cwd 啟動使用者已安裝與設定的原生 harness，傳回 worker 的完整回覆，並將原生 session ID 交給 main agent 供追問。登入及權限依各 harness 與 host 的政策。一般派工可以在個別工作目錄中完成，無須提供 Git repo 或指定交付物類別。v1 的完成條件是 main agent 能從支援的 host 派工、取得完整回答、在同一原生 session 追問。Claude Code、Codex、agy 都是派工 plugin 的目標 host。v1 的 worker backend 為 Claude Code 與 Codex，agy worker 排在 v1.1。角色定義、元件圖與操作時序沿用[術語表](./Glossary.md)及[架構與流程](./Dry-Mode-Worker.md#元件關係圖)。
 
 ## 元件之間的契約
 
 | 元件 | 負責的決定與資料 |
 | --- | --- |
 | Main agent 與派工 skill | Main agent 選 backend、傳入任務描述，再依回覆決定追問、結束或交接。派工與續接指引共用一份 SKILL.md。純 CLI 環境可透過原生 plugin 安裝指引；能啟用 MCP skill 的 host 可直接讀取同一份內容。 |
-| 對外介面層 | Main agent 從 host 的 shell 執行 `dry-worker` CLI 時，可等待一輪完成。MCP 的 `start`、`resume` 在 runner 受理後回傳 task ID，host 用 `get(task_id, wait_s)` 查詢狀態與最近結果。等待逾時只結束該次查詢。主動中止的使用情境見下文。兩個入口共用驗證規則和錯誤碼。 |
-| Runner | 偵測本機 backend、管理 task、workspace 與子行程，保存回覆與 session 綁定。同一 task 的輪次依序執行。將每輪完整回覆交回呼叫端，後續操作由呼叫端發起。 |
-| Worker adapter | 將 dry 工具政策、模型與 effort 轉成該 harness 的設定。提供初次執行與續接指定 session 的參數，從原生輸出取得 session ID、完整回覆、用量與錯誤。 |
+| 對外介面層 | CLI 與 MCP 共用 Runner 的執行入口與完成結果。CLI 由 host 在背景啟動，命令完成時從 stdout 與程序退出碼收取結果。MCP 使用標準 Tasks。支援的 host 收到協定 handle 後可繼續工作，在背景追蹤並將完成結果交回對話。 |
+| Runner | 啟動 worker、配置 workspace、監督子行程。在原生輸出與子行程退出後建立一份完成結果，供 CLI 或 MCP 交付；錯誤與執行逾時也走同一條路徑。 |
+| Worker adapter | 將 dry 工具請求、模型與 effort 轉成原生參數。Harness 持有登入、權限及 sandbox。提供初次執行與續接指定 session 的參數，從原生輸出取得 session ID、完整回覆、用量與錯誤。 |
 
-Runner 初始化時，用自己的執行環境判斷哪些 CLI 可見、哪些有相容 adapter。`list_backends` 供 host 在派工前查詢，`start` 則在建立 workspace 前重新確認所選 backend。模型清單按 backend 查詢，無法查詢時標示隨附快照的來源。實際使用的 model 與 effort 在第一輪保存，供後續對話沿用。
+Runner 根據單一 backend 目錄和自身 PATH 分別回報安裝狀態、已知版本及派工可用性。`list_backends` 供 host 查詢，`start` 在建立 workspace 前重新確認。Phase 1 集中將模型參考快照放在 `adapters/models.toml`，省略 model 或 effort 時，由原生 harness 使用本機預設；只有本次派工明確指定的欄位會轉成啟動參數。回覆帶回要求的 effort 與可取得的模型資訊。
+
+Runner 的錯誤與警告共用 `code`、`severity`、`message` 與 `remedy`。呼叫端可用 code 分流、用 message 理解這次派工的狀況，再依 remedy 決定下一步。原生診斷若可用，另放在 `detail`。失敗放在 `error`，已知但可繼續處理的情況放在 `warnings`。例如 Claude 回覆中明列某工具被拒絕時，Runner 同時交回完整回答與警告，由 main agent 判斷對任務的影響。每次被拒的工具呼叫各有一則警告。Claude 提供的 Bash 指令、工具呼叫 ID 與拒絕原因會放在該則 `detail`；原生輸出沒有指明規則時，只回報原因未提供。
 
 ## 一般派工與續接
 
 | 操作 | 可觀察的結果 |
 | --- | --- |
 | `start(task, backend, ...)` | 把一句問題送入私有工作目錄中的原生 harness。可覆寫已配置的模型、effort、web 與執行時限。 |
-| `get(task_id, wait_s=300, round?)` | 預設查當輪，也可指定先前輪次。回傳進度，或已保存的完整 `response` 與執行狀態。正常回覆即為 `completed`，main agent 自行判斷是否達成目標。 |
-| `resume(task_id, message)` | 將下一句話送進同一原生 session，沿用 workspace、model、effort 與權限。Main agent 用同一 task ID 取得新一輪回覆。 |
-| `close(task_id)` | Main agent 結束已停止執行的對話。保存既有結果，釋放可安全回收的資源；有工作檔案時回報保留位置。 |
+| MCP 背景任務 | 支援 Tasks 的 host 取得標準 handle，使用協定追蹤執行狀態與取得最終結果。 |
+| 續接（Phase 2） | Main agent 使用上輪取得的原生 session 資訊與原 workspace，將下一句話送進原對話。 |
+| 結束（Phase 2） | 結束該對話的派工操作，釋放執行資源，保留工作檔案。 |
 
-Runner 直接傳遞文字。即使 worker 寫了檔案，也先完成本輪回覆；main agent 決定是否再給指示或使用其他工具處理成果。
+問答與構想直接回到 main agent 的對話。寫檔任務的成果留在實際工作目錄，工程呼叫端可以在其 repo 查看 Git 變更。Runner 對兩者採用同一套流程。
 
 ## FastMCP 4 與本機 host
 
-Host 以 STDIO 啟動並管理本機的 `dry-worker mcp`。Phase 1 透過普通 MCP tools 提供 `list_backends`、`start` 與 `get`。FastMCP 可與不同協定世代的 client 協商；驗收時記錄實際 host、版本、協定與可觀察的 capabilities。FastMCP Python client 的環境變數繼承與子行程重用行為只適用於使用該 client 的路徑，Codex host 的 PATH、登入可用性、請求時限及 server 生命週期以實測為準。[STDIO transport](https://gofastmcp.com/docs/clients/transports#stdio-transport) · [協定協商](https://gofastmcp.com/docs/clients/client#protocol-negotiation)
+Host 以 STDIO 啟動並管理本機的 `dry-worker mcp`。`list_backends` 是一般工具，派工工具 `start` 使用 Tasks 擴充。未協商 Tasks 的 host 可透過背景 CLI 派工。驗收時記錄實際協定、能力與結果交付行為。[STDIO transport](https://gofastmcp.com/docs/clients/transports#stdio-transport) · [協定協商](https://gofastmcp.com/docs/clients/client#protocol-negotiation)
 
 | 功能 | 採用決策 |
 | --- | --- |
-| Background Tasks | Phase 1 先驗收 runner 立即回傳 task ID 的普通工具。若實際 host 與 server 成功協商 Tasks extension，可用選配套件 `fastmcp[tasks]` 比較 main agent 取得 handle 的時機與查詢行為。協定 handle 對應一次工具呼叫；CLI、MCP 的任務查詢與後續輪次均使用 runner 的 task ID。此實驗獨立於 Phase 1 通過條件。[官方 Tasks 文件](https://gofastmcp.com/docs/servers/tasks) |
-| Session state 與 Interactive tools | Phase 2 的追問是新的一輪，runner 依 task ID 找回 worker 原生 session，Phase 3 再從持久紀錄恢復。FastMCP 的 UserSession 依已驗證的使用者身分保存資料，Interactive tools 則在同一次工具操作中向呼叫端索取輸入。CLI 與 MCP 均以 runner store 作為任務與對話綁定的依據。[Session state](https://gofastmcp.com/docs/getting-started/whats-new#session-state) · [Interactive tools](https://gofastmcp.com/docs/getting-started/whats-new#interactive-tools) |
+| Background Tasks | Phase 1 使用 `fastmcp[tasks]` 與程序內記憶體後端。MCP 派工需要 host 支援背景 Tasks；能力不足時回報錯誤。派工工具執行與 CLI 相同的 worker 流程，最後回傳完整結果。FastMCP 負責協定中的 task ID、狀態與結果。[FastMCP Background Tasks](https://gofastmcp.com/docs/servers/tasks) |
+| Session state 與 Interactive tools | Phase 2 依 harness 原生 session 續接對話。Main agent 持有上輪回傳的續接資訊；FastMCP 的 UserSession 或 Interactive tools 均非此操作的依賴。[Session state](https://gofastmcp.com/docs/getting-started/whats-new#session-state) · [Interactive tools](https://gofastmcp.com/docs/getting-started/whats-new#interactive-tools) |
 | Skills over MCP | Phase 4 評估讓 main-agent host 經 MCP 讀取同一份派工 skill。各 host 的原生 plugin 繼續負責本機 server 註冊與已支援的 skill 安裝路徑。採用條件是該 host 在新 session 能發現、讀取並實際使用指引。Dry worker 的工具與上下文政策維持獨立。[官方 Skills 文件](https://gofastmcp.com/docs/servers/skills) |
 
-目前宣告的相依下限是 `fastmcp>=4.1.8`，lockfile 在專案的 Python 3.14.8 環境解析為 4.2.6。若正式實作使用 4.2 新增的 Skills 介面，應同步更新最低版本與 lockfile。[套件設定](../pyproject.toml) · [鎖定版本](../uv.lock)
+專案依賴 `fastmcp[tasks]>=4.2.6`，實際安裝版本見 lockfile。[套件設定](../pyproject.toml) · [鎖定版本](../uv.lock)
 
 ## 專案目錄結構
 
@@ -48,15 +50,16 @@ src/drydock_agents/
         mcp_server.py           MCP tools 與非同步查詢
     core/
         runner.py               任務生命週期與狀態轉移
+        errors.py               定義給 main agent 的錯誤、警告與下一步建議
         schemas.py              Task、輪次結果與錯誤格式
-        settings.py             runner 設定、backend 預設值與任務覆寫
+        settings.py             runner 工作目錄與併行設定
         adapter.py              runner 所需的 worker adapter 契約
         discovery.py            從 runner 的 PATH 偵測 harness 與已註冊 adapter
         workspace.py            配置與保留任務的私有工作目錄
-        execution.py            workspace／網路隔離、子行程、逾時與清理
-        store.py                保存 task、session 綁定、輪次與完整回覆
+        execution.py            子行程、逾時與 process group 清理
     adapters/
-        __init__.py             backend 與 adapter 的註冊對照
+        __init__.py             單一 backend 目錄與 adapter 註冊
+        models.toml             按 provider 管理的模型／effort 快照
         claude/                 Phase 1
         codex/                  Phase 4
         agy/                    v1.1
@@ -65,14 +68,14 @@ plugins/{claude,codex,agy}/     各 host 的原生 plugin 封裝與發行資料
 tests/
     unit/                       設定、狀態轉移與 adapter 輸出解析
     integration/                原生程序、session 與各對外入口的整合
-    fixtures/                   任務訊息、原生輸出與隔離測試檔
+    fixtures/                   任務訊息、原生輸出與程序測試素材
 docs/                           設計、術語與使用契約
-changes/<YYYYMMDD>_phase_<NN>_<feature>/request.md
+changes/<YYYYMMDD>_phase_<NN>_<feature>/README.md
 pyproject.toml                  套件、依賴與命令入口
 uv.lock                         各 Python 版本解析後的依賴版本
 ```
 
-每個 backend 目錄以 `__init__.py` 匯出 adapter，內含 `models.toml` 能力快照，以及該 harness 的原生 dry 設定或樣板。這些資源隨 Python 套件發行。Plugin 封裝從共用 `SKILL.md` 取得派工內容。每次執行產生的 log、task 狀態與 session 資料存放在 repo 外，位置見 [Runner 機制](./Dry-Mode-Worker.md#runner-機制)。
+各 backend 目錄匯出 adapter 並隨附該 harness 的 dry 設定。`adapters/models.toml` 以 `[provider.<backend>]` 集中存放 metadata，再由 `[provider.<backend>.models]` 記錄 model ID 與 effort 陣列。這些資源隨 Python 套件發行。Plugin 封裝從共用 `SKILL.md` 取得派工內容。執行狀態與等待 host 交付的結果留在程序記憶體中。
 
 ## 模組分工與相依方向
 
@@ -82,10 +85,10 @@ CLI 與 MCP 各自解析輸入，共用內部的 runner 組裝邏輯，依設定
 
 | 模組 | 契約與分期 |
 | --- | --- |
-| CLI、MCP | 共用 task 與結果 schema。Phase 1 串通 discovery、start、get；Phase 2 加入 resume 與 close。 |
-| runner、store | 保存受理狀態、各輪結果與 session 綁定，依操作啟動或續接 worker。Phase 3 驗收重啟、隔離各 task 與重送。 |
-| settings、discovery、adapters | 解析任務覆寫與 backend 預設，查核 CLI 相容性與有效設定，取得原生回覆、session ID、用量及錯誤。Phase 4 藉由第二個 backend 驗證契約。 |
-| workspace、execution | 配置私有工作目錄，強制檔案與網路政策，監督及回收子行程。關閉任務時回報使用者工作檔案的保留位置。 |
+| CLI、MCP | 共用 task 與結果 schema。Phase 1 串通 discovery 與派工，MCP 由協定層交付背景結果；Phase 2 加入 resume 與 close。 |
+| runner | 啟動 worker，等待並交付本輪回覆，回報可觀察的程序錯誤。Phase 3 用並行與中斷案例驗收。 |
+| settings、discovery、adapters | 解析本次派工指定的覆寫，偵測 CLI 並組合原生參數，取得原生回覆、session ID、用量及錯誤。Phase 4 藉由第二個 backend 驗證契約。 |
+| workspace、execution | 配置私有 cwd 並監督及回收子行程。檔案與網路政策由原生 harness 及外層 host 負責。關閉任務時回報使用者工作檔案的保留位置。 |
 
 ## 實作套件與執行環境
 
@@ -94,41 +97,42 @@ Python 支援範圍為 `>=3.14.8`，本 repo 的開發版本是 `3.14.8`。套�
 | 用途 | 套件 | 使用位置 |
 | --- | --- | --- |
 | 對外介面 | `fastmcp`、`typer`、`rich` | FastMCP 暴露 MCP tools；Typer 解析 CLI；Rich 顯示供人閱讀的 backend 清單、進度與回覆。 |
-| 共用資料與設定 | `pydantic`、`pydantic-settings` | 定義輸入輸出 schema、驗證時間設定與錯誤欄位、讀取 runner 與 backend 預設值。 |
+| 共用資料與設定 | `pydantic`、`pydantic-settings` | 定義輸入輸出 schema、驗證時間設定與錯誤欄位、讀取 runner 設定。 |
 | TOML 能力快照 | Python 標準庫 `tomllib` | 讀取 adapter 隨附的 `models.toml` 與 TOML 設定。 |
-| 執行紀錄 | `loguru` | 記錄 task、round、程序狀態與 log 位置，與 CLI 的機器可讀結果分流。 |
-| 建置與測試 | `uv_build`；`pytest`、`pytest-asyncio`、`pytest-repeat`、`pre-commit` | 建置 Python 套件、驗證同步與非同步入口、重複執行恢復案例及提交前檢查。`pre-commit` 目前列在執行依賴，實作打包時歸入 dev 群組。 |
+| 建置與測試 | `uv_build`；`pytest`、`pytest-asyncio`、`pytest-repeat`、`pre-commit` | 建置 Python 套件、驗證同步與非同步入口、重複執行並行與中斷案例及提交前檢查。`pre-commit` 屬 dev 群組。 |
 
-子行程、逾時與本機探測使用 Python 標準庫（`asyncio`、`os`、`signal`、`pathlib`、`shutil`）。執行環境需有選定的原生 harness CLI。各 backend 的登入與 sandbox 可用性由 runner 和 adapter 在派工時確認。
+子行程、逾時與本機探測使用 Python 標準庫（`asyncio`、`os`、`signal`、`pathlib`、`shutil`）。執行環境需有選定的原生 harness CLI。Phase 1 驗收平台為 macOS。執行時沿用已安裝 harness 的登入與 sandbox 設定。
 
-Phase 1 的打包工作包含啟用專案套件安裝、將 `dry-worker` 命令接到 `drydock_agents.interfaces.cli`，以及確認安裝後能讀到 adapter 資源。目前 `pyproject.toml` 設有 `package = false`，僅宣告 `drydock-agents` 命令；實作時一併保留既有命令名稱作為同一入口的別名。
+Phase 1 透過 uv_build 安裝專案套件。`dry-worker` 與既有 `drydock-agents` 別名都經 `drydock_agents.interfaces.cli` 進入，並隨套件發行 adapter 資源。
 
 ## Workspace 與網路權限
 
-每個 task 有獨立 workspace，worker 可在其中讀寫檔案。Runner 將設定、其他 task、harness 憑證與 session 儲存隔開。以兩份活動草稿測試：當輪可編輯自己的檔案；直接路徑、父目錄路徑或 symlink 指向外部檔案時，原生工具與 shell 均無法讀寫。
+每個 task 有獨立的私有 cwd，作為 worker 的起始目錄。原生 harness 與外層 host 決定可讀寫的範圍。Harness 沿用使用者的登入及原生 session 儲存，runner 將可取得的 session ID 隨回覆交回 main agent。
 
-web 預設 false，關閉網頁工具並限制 shell 對外連線。web=true 開放任務的網頁工具與 shell 連線，沿用原檔案邊界。以同一端點驗證兩種模式，兩者都須維持 harness 的模型服務連線。Runner 在交付任務文字前確認有效權限，無法強制時回報原因；續接時重新套用已保存的政策。
+Phase 1 的 `web=true` 表示同意本輪存取 Web。Claude adapter 提供 WebFetch、WebSearch，並透過原生 `--allowedTools` 同時預先允許這兩個工具及 Bash 的 `curl`、`wget` 指令，讓 worker 可將原始內容直接下載到 workspace。省略 `web` 時，Bash 依既有權限執行，沒有新增上述允許規則。其他 shell 指令、複合指令中的其他步驟、sandbox 可連線的網域及檔案權限，仍由原生 harness 與 host 決定。測試環境可觀察有效政策，並記錄原生拒絕與未能驗證的項目。
 
 ## 等待與執行時限
 
-- **進度查詢**：`get(task_id)` 預設使用 `wait_s=300`。任務持續執行時，每 5 分鐘回報一次目前狀態，main agent 可接著等待下一個區間。當輪結果提早備妥就立即回傳。查詢到期時 worker 繼續執行，原本的執行時限繼續計時。
-- **單輪執行時限**：`timeout_s` 預設與最小值都是 900 秒。Main agent 在派工時依任務難度選擇延長幾個 300 秒，以總秒數傳入 `start`。同一設定套用到首次執行或後續追問，各輪從準備 workspace 計到完整回覆或執行錯誤落盤，輪次之間等待 main agent 的時間另外計算。
+- Host 負責追蹤背景操作。MCP 由 client 跟進標準 task，CLI 由 shell 工具的背景工作機制收取 stdout 與退出碼。Main agent 可在等待期間處理其他事。
+- **單輪執行時限**：`timeout_s` 預設與最小值都是 900 秒。Main agent 在派工時依任務難度選擇延長幾個 300 秒，以總秒數傳入 `start`。同一設定套用到首次執行或後續追問，各輪從準備 workspace 計到交付完整回覆或執行錯誤，輪次之間等待 main agent 的時間另外計算。
 
 Runner 在受理任務前驗證 `timeout_s = 900 + 300 × n`，其中 `n` 為非負整數。省略時採 900 秒；1200、1500、1800 秒分別延長 1、2、3 個單位。600 秒低於下限，1000 秒不符增量，兩者都回報設定錯誤，指出收到的值與合法規則。
 
-## 任務資料與中斷恢復
+## 任務狀態與中斷
 
-Runner 在 workspace 之外保存 task ID、每輪狀態、完整回覆或錯誤，以及 backend、原生 session ID、CLI 設定目錄、workspace、model、effort 和權限的綁定。先保存再回傳 MCP handle，以原子寫入供其他本機行程查詢。
+Runner 的單一執行方法在子行程退出、輸出解析及清理完成後回傳本輪結果。CLI 將結果輸出後退出，背景工作由 host 接手。MCP 工具將同一結果交回 FastMCP 的 Tasks 層，由它對外提供協定狀態與終態結果。每個入口的 host 負責把完成事件或回覆送回原 main-agent 對話。
 
-重啟時核對紀錄、子行程與 workspace，已完成的回覆仍可查詢。結果不明時回報中斷並保留工作目錄。同一 task 的寫入序列化；同一請求識別碼重送時讀回原操作，使用新識別碼可以再次送出相同文字。兩個 task 的 session 失效與清理各自處理。
+現代 MCP Tasks 擴充允許 client 透過 `subscriptions/listen` 訂閱 `notifications/tasks`。本機 FastMCP 4.2.6 的 STDIO 測試收到訂閱確認，但其中沒有任何 task ID。已驗證的交付路徑由 client 在背景呼叫 `tasks/get` 取得結果。喚醒 main agent 的行為由各 host 分別驗收。Claude Code 在符合條件的主對話中會跟進任務並交付結果。[MCP Tasks](https://tasks.extensions.modelcontextprotocol.io/) · [Claude Code 背景任務](https://code.claude.com/docs/en/mcp#mcp-tasks-that-run-on-the-server)
+
+Worker 異常退出時，存活的 Runner 將可確認的退出碼或訊號與錯誤交回 main agent。若 Runner 本身中斷，main agent 只能確認呼叫失去連線；任務可能已產生檔案或其他效果。是否再派工由 main agent 決定。
 
 ## Worker 交接
 
-由 main agent 選擇繼續、結束或改派。改派時，main agent 將有用的上下文與下一個問題交給新 worker，runner 用新 task ID 與新原生 session 啟動，記錄來源 task ID。原 task 的回覆仍可查詢，交接時機由 main agent 依工作進度決定。
+改派時，main agent 從自己收到的回覆及現有工作檔案選取脈絡，將下一句話送給新 worker。每次派工沿用同一個啟動流程。
 
 ## 何時需要 cancel（討論中）
 
-查詢到期只結束本次等待，執行逾時由 runner 回收子行程。close 用於結束已停止執行的任務。是否另行提供中止執行中的 cancel，以及其後能否續接，待使用情境確認。
+執行逾時由 Runner 回收子行程。close 用於結束已停止執行的任務。是否另行提供中止執行中的 cancel，以及其後能否續接，待使用情境確認。
 
 ## Vertical slices 與驗收
 
@@ -136,9 +140,9 @@ Runner 在 workspace 之外保存 task ID、每輪狀態、完整回覆或錯誤
 
 | Phase | 派工方能完成的事 | 完成證據 |
 | --- | --- | --- |
-| [1．取得第一份回覆](../changes/20261126_phase_01_isolated_response/request.md) | 從 Codex host 派一句自然語言問題給 Claude Code。 | 比較 shell 與 MCP，在可用路徑驗證完整回覆、dry 工具、檔案與網路邊界。 |
-| [2．繼續與結束對話](../changes/20261126_phase_02_session_continuation/request.md) | 針對回覆的某個細節追問，再結束任務。 | 原生 session、workspace 與權限一致，回答能引用前文，關閉後仍可取回成果。 |
-| [3．重啟後找回工作](../changes/20261126_phase_03_recovery_handoff/request.md) | 在並行任務間切換，重啟後分別繼續，必要時改派。 | 回覆及上下文各自正確，重送不重複啟動，同一 backend 上一個 session 失效不影響另一個。 |
-| [4．從不同 host 選擇 worker](../changes/20261126_phase_04_host_backend_dispatch/request.md) | 經原生 plugin 派工給 Claude Code 或 Codex worker。 | 三個 host 各有實際派工紀錄，兩種 backend 各完成相同的對話與隔離驗收。 |
+| [1．取得第一份回覆](../changes/20261126_phase_01_isolated_response/README.md) | 從 Codex host 派一句自然語言問題給 Claude Code。 | 比較 shell 與 MCP，在可用路徑驗證寫檔與完整回覆，記錄實際可觀察的權限及限制。 |
+| [2．繼續與結束對話](../changes/20261126_phase_02_session_continuation/README.md) | 針對回覆的某個細節追問，再結束任務。 | 原生 session、workspace 與權限一致，回答能引用前文，關閉後使用者仍可使用已寫入的檔案。 |
+| [3．並行任務與交接](../changes/20261126_phase_03_recovery_handoff/README.md) | 同時委派兩個問題，依各自回覆決定續接或改派。 | 兩份回覆送達正確呼叫端，中斷由 main agent 決定下一步，一個 session 失效不影響另一個。 |
+| [4．從不同 host 選擇 worker](../changes/20261126_phase_04_host_backend_dispatch/README.md) | 經原生 plugin 派工給 Claude Code 或 Codex worker。 | 三個 host 各有實際派工紀錄，兩種 backend 各完成相同的對話與隔離驗收。 |
 
-需要交付軟體修改時，呼叫端可以組合通用派工與 Git、測試、版本審查。此案例有獨立的需求與驗收，可另行排程。[選用的 patch 工作流程](../changes/20261126_optional_patch_workflow/request.md)
+需要交付軟體修改時，呼叫端可以組合通用派工與 Git、測試、版本審查。此案例有獨立的需求與驗收，可另行排程。[選用的 patch 工作流程](../changes/20261126_optional_patch_workflow/README.md)
