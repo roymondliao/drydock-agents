@@ -21,10 +21,11 @@ scope: worker-handoff
 
 ## Implementation
 
-1. 用一般派工入口將 main agent 選定的脈絡交給新 worker。
+1. 用一般 start 傳入 main agent 選定的文字與下一句問題。測試以原生 ID、workspace、接手者引用的已知事實及原對話的續接結果辨識各次派工。
 
 ## Files
 
+- `tests/integration/`、`tests/fixtures/`
 - `src/drydock_agents/core/runner.py`
 
 ## Validation
@@ -33,7 +34,7 @@ scope: worker-handoff
 
 ## Acceptance criteria
 
-- [ ] 由 main agent 選擇一個 task 繼續追問，另一個提供已知脈絡交給新 worker；確認接手者能回答下一個問題，另一個對話仍可獨立續接。
+- [ ] Main agent 對 A 續接，把從 B 選取的文字交給新的 start。接手者能根據該文字回答，取得新的原生 ID 與 workspace；A 仍可在原目錄獨立追問，B 的檔案可讀。
 
 ## Out of scope
 

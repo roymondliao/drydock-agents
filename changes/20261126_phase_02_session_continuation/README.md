@@ -1,20 +1,20 @@
 ---
 id: FEATURE-20261126-PHASE-02-SESSION-CONTINUATION
-title: "Phase 2｜把下一句送回原對話，並結束任務"
+title: "Phase 2｜在原生 session 追問"
 status: planned
 created: 2026-11-26
 depends_on: [FEATURE-20261126-PHASE-01-ISOLATED-RESPONSE]
 related_features: []
 scope:
   - resume-session
-  - close-task
+  - mcp-resume
 ---
 
-# Phase 2｜把下一句送回原對話，並結束任務
+# Phase 2｜在原生 session 追問
 
 ## 需求目標
 
-沿用 [Phase 1](../20261126_phase_01_isolated_response/README.md) 的真實入口。Main agent 讀到迎新活動的幾個提案後，用上一輪回傳的 session 資訊接著問「如果第二個做法遇上下雨，可以怎麼調整？」
+Main agent 首輪交代「活動預算只有三千元」，讀到幾個迎新提案後，只問「第二個做法遇到下雨，可以怎麼調整？」。Claude 在原生對話裡取得預算限制，回答追問。兩輪可以從不同入口送出。[Phase 1 派工與交付](../20261126_phase_01_isolated_response/README.md)
 
 ## 文件與閱讀順序
 
@@ -27,21 +27,22 @@ scope:
 
 ## 功能需求
 
-Main agent 從上輪回覆取得 backend、原生 session ID 與 workspace，續接時連同問題及執行選項交回 Runner。Adapter 在原 workspace 呼叫原生續接命令，每輪完整回答直接交給呼叫端。結束對話時釋放仍由 Runner 持有的資源。
+CLI 和 MCP 提供 `resume`。Main agent 帶回上輪結果的 `backend`、`session_id`、`workspace` 與新的任務文字。Runner 從原目錄啟動 Claude，重用 Phase 1 的執行、診斷與回收流程。網路授權及執行選項按本輪請求決定。每輪結束即回收 worker，檔案留在原處。取得所需回答後，main agent 直接繼續自己的工作。
 
 ## 設計決策與實作任務
 
 | Task | 交付範圍 | 前置依賴 | 狀態 |
 | --- | --- | --- | --- |
-| [TASK-001](./TASK-001-resume-session.md) | 以原 session 續接與查詢 | 無 | planned |
-| [TASK-002](./TASK-002-close-task.md) | 結束對話並保留成果 | 無 | planned |
+| [TASK-001](./TASK-001-resume-session.md) | 從 CLI 續接原生 session | Phase 1 | planned |
+| [TASK-002](./TASK-002-mcp-resume.md) | MCP 背景續接與跨入口驗收 | TASK-001 | planned |
 
 ## 驗收條件
 
-- [ ] 只在首輪對話提供一項限制，第二輪追問時確認回覆使用了該限制，兩輪綁定同一原生 session 與 workspace。至少一次從 MCP 取得首輪回覆後，由 CLI 帶入原生 session 資訊與 workspace 追問並直接取得第二輪全文。
-- [ ] Main agent 在每一輪都收到全文。可再追問、轉換工作內容或要求在授權目錄寫下活動計畫；worker 回覆後由 main agent 決定下一步。
-- [ ] 結束派工時回收仍在使用的 Runner 資源，原先的工作檔案在原位置可讀。
-- [ ] 無法取得原生 session 時回報 session_unavailable 並保留已有成果。
+- [ ] CLI 在原 session 與原 workspace 追問，完整回答使用只在首輪提供的限制。連續追問後，原先建立的檔案仍可讀。
+- [ ] 首輪要求 web，次輪省略時回到基本工具清單。兩輪均使用相同的 dry-mode 設定，各輪獨立套用 model、effort 與 timeout。
+- [ ] 從 MCP `start` 的終態結果帶入 CLI `resume`，再以 MCP `resume` 追問。兩次 MCP 呼叫各取得自己的 handle 和全文，三筆結果的原生 session ID 與 workspace 相同。
+- [ ] 缺少 Tasks 能力的 MCP host 收到派工前的 `-32021`。錯誤說明如何透過背景 CLI 續接原對話。
+- [ ] session 失效、workspace 不可用或登入失敗時，main agent 取得對應診斷與下一步。現有工作檔案保留，每次實際啟動的子程序均完成回收。
 
 ## Delivery evidence
 

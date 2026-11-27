@@ -20,7 +20,7 @@
 | 對外介面層（Interface layer） | Main agent 可用的兩個入口。MCP server 提供 host 可呼叫的工具，`dry-worker` CLI 提供 shell 命令。兩者共用 Runner 執行邏輯。 |
 | `dry-worker` CLI | Main agent 透過 host 的 shell 呼叫的命令列入口，也可用於本機測試。它將任務操作交給 runner，再輸出結果與退出碼。 |
 | MCP server | 透過 Model Context Protocol 將 runner 的任務操作提供給 host 的入口。支援 Tasks 的 host 可在背景跟進任務，將完成結果交給 main agent。 |
-| Runner（runner core） | CLI 與 MCP 共用的任務管理程式。管理 workspace 與 worker 行程，交付回覆及原生 session 資訊，依 main agent 的決定收尾。 |
+| Runner（runner core） | CLI 與 MCP 共用的任務管理程式。管理 workspace 與 worker 行程，每輪回收子行程並交付回覆及原生 session 資訊。 |
 | Backend（`backend`） | 任務用來選擇 worker harness 的識別值，例如 `backend=codex`。Runner 用這個值查找對應的 adapter。 |
 | Backend discovery（本機 backend 偵測） | Runner 在派工前檢查本機的 harness CLI 執行檔、版本與對應 adapter，以便呼叫端選擇 backend。安裝、已知版本及派工可用性分開回報。原生 harness 決定登入、模型與權限。 |
 | Worker adapter（簡稱 adapter） | 對接一種 harness 的程式碼。它組合該 harness 首次啟動或續接的參數，並解析原生輸出與錯誤。 |

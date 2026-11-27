@@ -21,10 +21,11 @@ scope: concurrent-tasks
 
 ## Implementation
 
-1. 從原生回覆取出對應的 session ID，將各自的回覆交還等待中的呼叫。
+1. 沿用 Phase 2 的 start／resume，對兩個不同對話交錯派工。以各次 CLI 背景程序或 MCP handle 配對結果，核對原生 ID、cwd、全文及其中一個 session 失效後的另一個對話。
 
 ## Files
 
+- `tests/integration/`、`tests/fixtures/`
 - `src/drydock_agents/core/runner.py`
 - `src/drydock_agents/core/workspace.py`
 
@@ -34,7 +35,7 @@ scope: concurrent-tasks
 
 ## Acceptance criteria
 
-- [ ] 同時送出兩個問題，以相反順序取回結果並續接，核對兩份全文、原生 session 與工作目錄。
+- [ ] 兩個 start 使用不同的原生 ID 與 workspace，以相反順序收取全文。各自 resume 後仍能引用只在各自首輪提供的限制，各輪 MCP 呼叫可由各自的 taskId 收取結果。
 - [ ] 令其中一個 session 失效，該 task 回報 session_unavailable，另一個仍可使用。
 
 ## Out of scope

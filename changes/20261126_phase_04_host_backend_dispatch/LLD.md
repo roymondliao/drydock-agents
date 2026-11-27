@@ -10,9 +10,24 @@ status: draft
 
 本文件整理本階段規劃中的契約。[System Design](./DESIGN.md) · [需求與驗收](./README.md#驗收條件)
 
-## Host and backend integration
+## Codex worker
 
-提供三個 host 的原生 plugin 封裝與安裝資料。Codex 走共用 discovery。Adapter 提供原生模型與 effort 參數、dry 工具請求、完整輸出解析及指定 session 續接。沿用前面切片的私有 cwd、原生權限邊界、任務與驗收素材。agy worker adapter 排在 v1.1。
+共用 discovery 根據 runner 的 PATH 回報安裝與版本。Phase 1 已登記 Codex，但尚缺 adapter。Phase 4 接上 adapter 後，已安裝的 Codex 才能成為可派工的 worker。沿用本機 harness 的登入、sandbox 和設定，模型快照供參考。[Phase 1 discovery](../20261126_phase_01_isolated_response/TASK-001-backend-discovery.md)
+
+| 操作 | Adapter 契約 |
+| --- | --- |
+| Start | 在 runner 建立的私有 cwd 執行 `codex exec --skip-git-repo-check --json -`，以 stdin 傳入原文。保留 Codex 原生 session，使下一次呼叫可續接。 |
+| Resume | 接收上輪結果的 `backend`、`session_id`、`workspace`，由共用 Runner 驗證原目錄。在該 cwd 執行 `codex exec resume --skip-git-repo-check --json <session_id> -`，明確選定原對話。成功時核對回傳的 ID。 |
+| 每輪設定 | Start 和 resume 共用 dry 設定，只傳本輪明確要求的 model／effort。依該版 Codex 原生設定控制 web，預設關閉內建網頁搜尋，保留基本 workspace 工具。以實際工具清單、原生權限及操作結果驗證 plugins、skills、MCP 及其他附加工具的停用範圍。 |
+| 結果與診斷 | 從原生 JSONL 事件取得 thread ID、最終回答及可辨識的用量，映射為共用 TaskResult。保留多段文字、警告與退出事實，沿用 start 的 `round: 1` 與 resume 的 `round: null`。缺失或不符的原生 ID、不可用的 workspace、登入失敗各自回報可採取行動的診斷。 |
+
+上表命令列出核心參數，dry 與本輪參數由 adapter 組合。命令形式已對照本機 Codex CLI 0.172.0 的 help。實作時以原生 JSONL fixture 與實際派工驗證輸出及權限。[各家 adapter 的 dry 設定](../../docs/Dry-Mode-Worker.md#各家-adapter-要點與已知陷阱) · [續接與錯誤契約](../20261126_phase_02_session_continuation/LLD.md)
+
+## Host 入口與派工 skill
+
+在 Claude Code、Codex、agy 各開一個新 host session，記錄 skill 來源與實際呼叫。透過 CLI，host 可將 start 或 resume 丟到背景，從 stdout、退出碼收取該輪結果。需要再追問時使用 CLI 的 `--json` 或 MCP 終態結果取得續接資訊。
+
+透過 MCP，`list_backends` 同步回覆，start、resume 要求 Tasks。每次受理得到獨立的 `taskId`，host 以 `tasks/get` 取得該次完整結果。收到 handle 就繼續跟進該次工作。缺能力時的 `-32021` 表示啟動前拒絕；只有允許替代入口時才將同一操作送到背景 CLI。MCP 專項測試記錄實際拒絕。逐 host 記錄當次協商與結果。[Phase 1 的實機觀察](../20261126_phase_01_isolated_response/ACCEPTANCE.md#現版驗收與重現)
 
 ## 選用實驗：Skills over MCP
 
@@ -22,7 +37,7 @@ status: draft
 | --- | --- |
 | 發現與讀取 | 記錄 host 版本、實際協定、是否協商 Skills extension、能否透過 skills/list 或一般 MCP resource 找到並讀取 skill。未揭露的能力標成未知。 |
 | 實際使用 | 在測試 session 僅提供 MCP 來源的派工指引。提出一則自然語言任務，觀察 host 是否讀取指引、呼叫 dry-worker 工具並拿到全文，再核對 worker 有效工具與上下文。 |
-| 發行決定 | 逐 host 記錄結果。能可靠使用 MCP 來源的 host 才考慮採用；其餘沿用原生 plugin 隨附的 skill。若發行物依賴 4.2 介面，同步調整相依下限與 lockfile。 |
+| 發行決定 | 逐 host 記錄結果。能可靠使用 MCP 來源的 host 才考慮採用；其餘沿用原生 plugin 隨附的 skill。以專案已鎖定的 FastMCP 版本執行實驗，記錄實際可用的 skill 取得方式。 |
 
 本實驗獨立於三個 host 的原生 plugin 派工驗收。[官方 Skills over MCP](https://gofastmcp.com/docs/servers/skills)
 
@@ -30,5 +45,5 @@ status: draft
 
 | 驗證情境 | 檢查內容 |
 | --- | --- |
-| 接入 Codex worker | 對 Claude Code 與 Codex 使用相同任務與隔離素材。 |
-| 從各 host 安裝及派工 | 比較純 CLI、原生 plugin 與跨 harness 的實際派工紀錄。 |
+| 接入 Codex worker | 對兩個 backend 測首輪提供限制、次輪引用前文，核對全文、原生 ID、cwd、每輪 web 切換與省略模型時的行為。失效 ID 與不完整原生輸出各有診斷。 |
+| 從各 host 安裝及派工 | 分別驗證單獨使用 CLI、原生 plugin 指引與支援 Tasks 的 MCP 路徑；記錄不支援 Tasks 時的拒絕與實際採用的替代路徑。核對 main agent 已讀 skill，worker 的有效工具與上下文仍採 dry 設定。 |

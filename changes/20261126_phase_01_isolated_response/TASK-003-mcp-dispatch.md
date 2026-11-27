@@ -40,7 +40,7 @@ scope: mcp-dispatch
 
 ## Out of scope
 
-原生 session 的追問與結束屬於 Phase 2。
+原生 session 的續接屬於 Phase 2。
 
 ## Implementation record
 

@@ -12,7 +12,7 @@ status: draft
 
 ## Component responsibilities
 
-提供三個 host 的原生 plugin 封裝與安裝資料。Codex 走共用 discovery。Adapter 提供原生模型與 effort 參數、dry 工具請求、完整輸出解析及指定 session 續接。沿用前面切片的私有 cwd、原生權限邊界、任務與驗收素材。agy worker adapter 排在 v1.1。
+Codex adapter 在既有 backend registry 註冊，Runner 共用選擇、執行、回收與診斷流程。Adapter 將 Codex 原生 thread ID 映射為 `session_id`。Host plugin 負責向 main agent 提供派工 skill、註冊本機服務並說明 CLI 入口。agy worker 留待 v1.1。
 
 ## Design decisions
 
@@ -20,7 +20,9 @@ status: draft
 
 各 host 的 plugin 使用共用派工 skill，Claude Code 與 Codex adapter 對接相同 runner。
 
-逐 host 記錄真正可用的入口。Skills over MCP 保持為選用實驗。
+是否支援 MCP Tasks 由呼叫端 host 協商，同一個 host 選擇 Claude 或 Codex worker 都適用。兩個實作任務可分開進行：先用已可派工的 Claude 驗收 plugin，待 Codex adapter 就緒後完成跨 harness 驗收。[Phase 2 介面契約](../20261126_phase_02_session_continuation/LLD.md)
+
+Skills over MCP 保持為選用實驗。能讀到指引與能派出背景 Task 分別記錄。
 
 ## Compatibility and delivery
 

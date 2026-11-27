@@ -21,7 +21,8 @@ scope: host-plugins
 
 ## Implementation
 
-1. 從三個 host 的原生 plugin 安裝派工指引，驗證 CLI 與 MCP 的派工入口。
+1. 封裝共用派工 skill，指引 main agent 從結構化結果保留續接資訊，按 host 能力選擇入口。
+2. 在三個 host 的新 session 用可用 backend 執行 start 與 resume，逐一記錄 plugin 來源、實際入口與交付結果。
 
 ## Files
 
@@ -35,7 +36,7 @@ scope: host-plugins
 ## Acceptance criteria
 
 - [ ] 在有 shell 權限的 host 驗證純 CLI 路徑：安裝本機 plugin 指引，停用 dry-worker 的 MCP 連線，從新 session 透過 CLI 查詢 backend、派工並取回全文。另以未安裝 plugin 的環境直接執行已安裝的 CLI，確認命令可獨立使用。派工 skill 只載入 main-agent host。
-- [ ] 各 host 驗證其原生 plugin 安裝與派工路徑，記錄使用 CLI 或 MCP。
+- [ ] 逐 host 記錄安裝來源、host 版本、所選 backend、Tasks 能力，以及 start／resume 的實際入口和結果。遇到 `-32021` 時確認本輪尚未啟動；允許改走背景 CLI 時，保留原操作與續接資訊。
 
 ## Out of scope
 

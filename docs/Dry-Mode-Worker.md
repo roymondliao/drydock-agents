@@ -127,23 +127,22 @@ Phase 4 另評估經 MCP 提供同一份派工 skill。已註冊本機 server �
 
 ## 介面
 
-CLI 與 MCP 共用以下操作語意。一般續接與結束的對外命名留給介面設計。
+CLI 與 MCP 共用以下操作語意。Phase 1 提供首輪派工，Phase 2 規劃以 `resume` 續接。
 
 | 操作 | 呼叫端提供 | Runner 的責任 |
 | --- | --- | --- |
 | 查詢 backend | `list_backends()` | 回報可用的 harness、版本與限制。 |
 | 開始一輪 | 任務文字、選用的 backend，以及需要覆寫的執行設定 | 啟動 worker，在授權的 workspace 送出文字。未指定 repo 時使用隔離的工作目錄。 |
 | 收取完成結果 | CLI 背景工作或 MCP 協定 task | Runner 回傳完整結果。Host 從程序或標準 Tasks 取回，再交給 main agent。 |
-| 續接 | 上輪回傳的原生 session 資訊與下一則訊息 | 續接原生 session 和 workspace，沿用執行權限，將訊息送進原對話。 |
-| 結束 | 已完成該輪的對話 | 依 main agent 的決定結束任務，清理該 task 擁有的執行資源。 |
+| 續接 | 上輪結果的 backend、session_id、workspace 與下一則訊息 | 在原 workspace 依本輪授權續接同一原生 session。 |
 
-一輪完成表示 worker 已回覆。Main agent 可以使用這份回答，或帶入原生 session 資訊繼續追問。CLI 的 host 可以將命令放到背景。支援 Tasks 的 MCP host 取得協定 handle 後可繼續其他工作，並在任務完成時收取結果。[等待與執行時限](./System-Design.md#等待與執行時限)
+一輪完成時 worker 程序已回收，工作檔案保留。Main agent 可以使用這份回答，或帶入原生 session 資訊繼續追問。CLI 的 host 可以將命令放到背景。支援 Tasks 的 MCP host 取得協定 handle 後可繼續其他工作，並在任務完成時收取結果。[等待與執行時限](./System-Design.md#等待與執行時限)
 
-每輪結果回傳輪次、執行狀態、worker 對呼叫端的完整回覆，以及可取得的用量、耗時或錯誤。回覆可以只是文字。Adapter 從原生 harness 輸出分別取回回覆與執行資訊，讓 main agent 能直接讀到模型的回答。
+每輪結果回傳執行狀態、worker 對呼叫端的完整回覆，以及可取得的用量、耗時或錯誤。回覆可以只是文字。Adapter 從原生 harness 輸出分別取回回覆與執行資訊，讓 main agent 能直接讀到模型的回答。
 
 ### Worker 模型與 reasoning level
 
-CLI 與 MCP 的 `start` 都可省略 `model` 與 `effort`。每個省略的欄位由使用者本機的原生 harness 套用預設。只指定其中一個時，adapter 只傳該參數。舊 runner 設定檔中的 `[backends.<name>]` 仍可保留，派工時會忽略這個區塊。
+首輪派工及 Phase 2 的續接都可省略 `model` 與 `effort`。每個省略的欄位由使用者本機的原生 harness 套用預設。只指定其中一個時，adapter 只傳該參數。舊 runner 設定檔中的 `[backends.<name>]` 仍可保留，派工時會忽略這個區塊。
 
 結果優先顯示原生輸出可辨識的模型，其次為本次明確指定的模型；兩者皆無時回傳 `null`。省略 effort 時結果標示 `backend_default`。
 
@@ -282,7 +281,7 @@ Runner 用 backend 名稱從 registry 選取 adapter。各 adapter 隨附自己�
 
 ## 待驗證事項
 
-一般派工以兩輪純文字對話驗收。在沒有 Git repo 的隔離目錄提出開放式問題，取回完整回答後，用原生 session 資訊追問回答裡的一個細節。核對原生 session ID 與第二輪回覆，再由 main agent 結束任務。[首輪派工](../changes/20261126_phase_01_isolated_response/README.md)與[續接驗收](../changes/20261126_phase_02_session_continuation/README.md)分屬前兩個切片。
+一般派工以兩輪純文字對話驗收。在沒有 Git repo 的隔離目錄提出開放式問題，取回完整回答後，用原生 session 資訊追問回答裡的一個細節。核對原生 session ID、workspace 與第二輪回覆。[首輪派工](../changes/20261126_phase_01_isolated_response/README.md)與[續接驗收](../changes/20261126_phase_02_session_continuation/README.md)分屬前兩個切片。
 
 第一項會決定 CLI 路線對 Codex 當 main agent 是否可行，要最先驗證。
 
@@ -308,7 +307,7 @@ PoC 與 v1 的實作任務依[系統設計的 vertical slices](./System-Design.m
    - runner
    - Claude Code 和 Codex 兩個 adapter
    - CLI
-   - MCP server（派工、查詢、續接與結束；cancel 的公開契約待定）
+   - MCP server（派工、續接、透過標準 Tasks 收取結果與取消執行）
    - 派工 skill 與 Claude Code、Codex、agy 三個 main-agent host 的安裝方式和驗收步驟
 3. **量測**：同一組任務分別用完整模式和 dry 模式跑，記錄成功率、對話輪數、token、工具呼叫次數，以及跟任務無關的動作次數。
 4. **v1.1**：加入 Antigravity CLI 的 adapter。

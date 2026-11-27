@@ -41,7 +41,7 @@ Preparing 建立工作目錄及原生 dry 命令，隨後以 stdin 傳送任務�
 
 ## Out of scope
 
-原生 session 的追問與結束屬於 Phase 2。
+原生 session 的續接屬於 Phase 2。
 
 ## Implementation record
 

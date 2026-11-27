@@ -25,15 +25,16 @@ scope: interruption
 
 ## Files
 
+- `tests/integration/`、`tests/fixtures/`
 - `src/drydock_agents/core/runner.py`
 
 ## Validation
 
-分別終止 worker 與 Runner，核對 main agent 可取得的訊息及已產生的工作檔案。
+用 fixture 分別終止 worker 與 Runner，觀察 CLI 及 MCP 所見結果，核對已知 workspace 的檔案與啟動次數。另以事前已成功取得的續接資訊測試原對話仍可用的情境。[中斷案例](./LLD.md#validation-matrix)
 
 ## Acceptance criteria
 
-- [ ] Worker 異常退出時回報可確認的錯誤；Runner 突然退出時 host 觀察到斷線。新 Runner 查不到舊 task ID，也不自動重跑可能已產生副作用的任務。
+- [ ] Worker 異常退出時交付可觀察的退出碼或訊號與診斷。Runner 突然退出時，CLI host 記錄程序結果，MCP host 記錄連線中斷。重啟 MCP 服務後舊 handle 失效。核對 worker 啟動次數，確認中斷後沒有自動重送。
 
 ## Out of scope
 

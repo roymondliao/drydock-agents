@@ -12,7 +12,7 @@ status: draft
 
 ## Component responsibilities
 
-每次執行用自己的 workspace、原生 session 與等待中的呼叫。Runner 將回覆交還各自的 main agent。Worker 退出時傳回可確認的錯誤；Runner 中斷時由 host 回報失去連線。Main agent 檢視已有成果，決定是否重新派工或交接。
+Main agent 持有每個對話的 backend、原生 session ID 與 workspace。Runner 分別監督當下執行的子程序，將各輪結果交還發起該輪的呼叫端。MCP host 追蹤各次呼叫的協定 handle，CLI host 收取各背景程序的 stdout 與退出狀態。
 
 ## Design decisions
 
@@ -20,7 +20,7 @@ status: draft
 
 MCP task handle 由受理該次工作的記憶體 Tasks 後端提供。原生 session 資訊由 main agent 隨下次追問傳入。
 
-由 main agent 選擇交接脈絡，接手者取得新 task 與新 session。
+兩個對話可以同時執行；各自完成前一輪後才對該對話追問。交接時，main agent 從已知的回覆或工作檔案選取脈絡，以一般 start 派給接手者。接手者有自己的 session 與 workspace。
 
 ## Compatibility and delivery
 
