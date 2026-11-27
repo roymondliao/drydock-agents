@@ -9,7 +9,7 @@ v1 的元件契約、任務生命週期與待驗證決策見[系統設計草案]
 
 在這個 agentic workflow 裡，main agent 把一段話交給另一個 LLM 處理。**Worker as a pure agent** 指的是 worker 直接根據這段話與已有的對話脈絡理解任務，自行選擇做法。派工時，一句問題就足夠。
 
-Dry mode 透過各家原生 harness 呼叫模型，保留模型熟悉的工具與原生 session，由 adapter 請求精簡工具與上下文。使用者已設定的原生權限、sandbox 與 hooks 繼續生效。早期一組 Codex 對照測試中，dry mode 少用約 42% 輸入 token、快約 46%，兩組得到相同結果。每種模式只跑兩次，這些數字僅供後續量測參考。
+Dry mode 透過各家原生 harness 呼叫模型，保留模型熟悉的工具與原生 session，由 adapter 請求精簡工具與上下文。Worker 沿用原生權限與 sandbox。Claude worker 以 safe mode 停用一般 hooks 與本機安裝的 plugins。早期一組 Codex 對照測試中，dry mode 少用約 42% 輸入 token、快約 46%，兩組得到相同結果。每種模式只跑兩次，這些數字僅供後續量測參考。
 
 ## 角色與工作流程
 
@@ -32,7 +32,9 @@ Adapter 請求下表的基本工具。實際可使用的工具受到原生權限
 | shell（依原生權限與 sandbox） | 請求 | Bash | shell | command |
 | 上網搜尋、抓網頁 | 依任務用 `--web` 請求 | WebFetch、WebSearch、Bash 的 curl／wget | `web_search` 設定 | 拿掉 `read_url` 的 deny |
 
-Dry 的目標包含停用會注入上下文的本機 plugins、指令檔與其他自訂內容。Claude 的 dry 參數限制請求的內建工具、MCP 與 slash commands，並透過 `managed-only` 和原生 `claudeMdExcludes` 排除一般指令檔與規則。Claude 仍保留原生登入、sandbox、權限與可能執行政策檢查的 hooks。任務標示 `permissions.context_filter=partial`，本機 plugins、hooks 與其他注入來源的完整 dry 驗收仍待確認。指定 `--web` 會在本次非互動呼叫用 `--allowedTools` 預先允許 WebFetch、WebSearch 與 Bash 的 `curl`、`wget`。Worker 可以在 workspace 下載原始檔案。原生 ask／deny 規則與 sandbox、host 的連線及檔案限制仍適用。[Phase 1 取捨與驗收](../changes/20261126_phase_01_isolated_response/ACCEPTANCE.md#本輪-crash等待與-dry-回歸)
+Claude Code 預設可讀取啟動目錄。非互動派工時，adapter 用 `--allowedTools "Edit(/**)"` 預先允許 worker 在本次私有 cwd 建立及修改檔案。這條 Claude 原生規則涵蓋 Edit 和 Write。Bash 指令另依原生權限判定。[Claude Code 工具與路徑權限](https://code.claude.com/docs/en/permissions#what-read-and-edit-rules-cover)
+
+Claude worker 每次以 `--safe-mode` 啟動，停用一般 hooks、本機安裝的 plugins、自訂指令與 skills。使用者或專案透過一般 hook 實作的工具檢查也會停用。Claude 原生權限、sandbox 與管理政策繼續生效。指定 `--web` 會在本次非互動呼叫用 `--allowedTools` 預先允許 WebFetch、WebSearch 與 Bash 的 `curl`、`wget`。Worker 可以在 workspace 下載原始檔案。原生 ask／deny 規則與 sandbox、host 的連線及檔案限制仍適用。[Phase 1 取捨與驗收](../changes/20261126_phase_01_isolated_response/ACCEPTANCE.md#本輪-crash等待與-dry-回歸)
 
 **不做的**：
 
@@ -248,7 +250,7 @@ Runner 用 backend 名稱從 registry 選取 adapter。各 adapter 隨附自己�
 |  | Claude Code | Codex | Antigravity CLI |
 | --- | --- | --- | --- |
 | 非互動執行 | `claude -p --output-format json` | `codex exec --json --skip-git-repo-check -C <workspace>` | `agy -p --output-format json --disable-slash-commands` |
-| dry 設定來源 | 原生設定加 dry `--settings` | 原生設定與 dry 工具設定（Phase 4） | 全域 `settings.json`，沒有覆蓋層 |
+| dry 設定來源 | `--safe-mode` 加單次 `--settings` | 原生設定與 dry 工具設定（Phase 4） | 全域 `settings.json`，沒有覆蓋層 |
 | 工具範圍 | `--tools` 白名單 | 關掉各個 features | 用 deny 規則擋執行，無法移出 context |
 | 限制 MCP 工具 | `--strict-mcp-config`，受原生管理政策約束 | 每個 server 各寫 `enabled=false` | `agy mcp disable`（全域） |
 | sandbox | Claude 原生與外層 host 政策 | Codex 原生與外層 host 政策 | agy 原生與外層 host 政策 |
@@ -268,8 +270,8 @@ Runner 用 backend 名稱從 registry 選取 adapter。各 adapter 隨附自己�
 
 **Claude Code**
 
-- 使用原生登入與設定來源，保留原生 hooks、權限及 sandbox。
-- `--tools` 請求內建工具，另用 `--strict-mcp-config`、`--disable-slash-commands`、`--no-chrome` 與 session dry 設定精簡工具。已安裝的 hooks 或組織管理功能仍可能生效。[Claude CLI 參數](https://code.claude.com/docs/en/cli-reference) · [設定優先順序](https://code.claude.com/docs/en/settings)
+- 使用原生登入、權限及 sandbox。組織透過管理政策配置的 hooks 依 Claude 原生規則執行。
+- `--tools` 請求內建工具，另用 `--strict-mcp-config`、`--disable-slash-commands`、`--no-chrome` 與 session dry 設定精簡工具。這些參數只用於 worker 子程序。[Claude CLI 參數](https://code.claude.com/docs/en/cli-reference) · [設定優先順序](https://code.claude.com/docs/en/settings)
 
 **Antigravity CLI**
 

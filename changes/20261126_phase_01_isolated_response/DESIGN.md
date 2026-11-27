@@ -22,11 +22,11 @@ status: draft
 
 ### D002 原生 harness 政策
 
-信任使用者已安裝與設定的 harness。Claude 沿用既有登入、設定來源、hooks、權限及 sandbox，也受外層 host 的限制。Adapter 提供 dry 工具設定，交由 Claude 套用原生政策。`web` 開啟內建網頁工具並預先允許 Bash 的 curl／wget；原生與外層網路政策仍適用。環境觀察屬驗收工作，正式派工直接啟動原生 session。
+信任使用者已安裝與設定的 harness。Claude 沿用既有登入、權限及 sandbox，也受外層 host 的限制。Adapter 提供 dry 工具設定，交由 Claude 套用原生政策。`web` 開啟內建網頁工具並預先允許 Bash 的 curl／wget；原生與外層網路政策仍適用。環境觀察屬驗收工作，正式派工直接啟動原生 session。
 
 ### D003 Dry 上下文
 
-Dry 模式的目標包含停用會注入上下文的本機 plugins、指令檔及其他自訂內容。停用上下文時須保留原生權限與政策 hooks。這版以原生選項限制可分開控制的來源，完整 dry 驗收仍有待確認。[CLI 選項與權限取捨](./LLD.md#dry-工具原生登入與權限)
+Dry 模式的目標包含停用會注入上下文的本機 plugins、指令檔及其他自訂內容。Claude adapter 以 `--safe-mode` 停用本機自訂內容與一般 hooks，並保留原生權限及管理政策配置的 hooks。[CLI 選項與權限取捨](./LLD.md#dry-工具原生登入與權限)
 
 ## Compatibility and delivery
 

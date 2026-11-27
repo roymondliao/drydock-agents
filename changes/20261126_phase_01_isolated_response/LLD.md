@@ -50,11 +50,11 @@ CLI 的 start 成功時退出碼為 0，已開始執行的任務失敗為 1，�
 
 ## Dry 工具、原生登入與權限
 
-Claude adapter 以 `--tools` 請求 Read、Grep、Glob、Edit、Write 與 Bash。預設 `web=false` 省略 WebFetch 和 WebSearch，`web=true` 將兩者加入 `--tools`，同時傳入原生允許規則 `WebFetch`、`WebSearch`、`Bash(curl *)`、`Bash(wget *)`，供 worker 抓取網頁或在 workspace 下載原始檔案。實際工具可用性以 Claude 與 host 的有效政策為準，Bash 的連線與 Claude 本身的模型連線各由其原生政策及執行環境決定。
+Claude adapter 以 `--tools` 請求 Read、Grep、Glob、Edit、Write 與 Bash。Claude 預設可讀取啟動目錄。Adapter 另傳 `--allowedTools "Edit(/**)"`，允許 Edit 和 Write 在本次私有 cwd 修改或建立檔案。預設 `web=false` 省略 WebFetch 和 WebSearch，`web=true` 將兩者加入 `--tools`，同時傳入原生允許規則 `WebFetch`、`WebSearch`、`Bash(curl *)`、`Bash(wget *)`，供 worker 抓取網頁或在 workspace 下載原始檔案。實際工具可用性以 Claude 與 host 的有效政策為準，Bash 的連線與 Claude 本身的模型連線各由其原生政策及執行環境決定。
 
-Dry 模式須停用會注入上下文的本機 plugins、指令檔及其他自訂內容。這版使用 strict MCP config、停用 slash commands 與 Chrome，請求停用自動記憶、Claude.ai connectors、Artifact 及雲端 plugin／skill 同步。保留 `instructionFiles: managed-only`，並用原生 `claudeMdExcludes` 排除一般 `CLAUDE.md`、`CLAUDE.local.md` 與 `.claude/rules/` 來源。這些排除規則只作用於上下文載入，受管理的指令仍照原生政策載入。已用原生 fixture 驗證啟動指令檔與規則的排除，及使用者／專案啟動 hooks 的保留。回覆中的 `permissions.requested_tools` 是工具請求，`permissions.context_filter=partial` 表示整體上下文只完成部分限制。本機 plugins、hooks 及其他來源仍可能注入內容，按需載入與受管理情境仍待測。[Claude CLI 參數](https://code.claude.com/docs/en/cli-reference) · [原生指令檔設定](https://code.claude.com/docs/en/memory#choose-which-instruction-files-load) · [claudeMdExcludes](https://code.claude.com/docs/en/settings-reference#claudemdexcludes)
+Claude adapter 在每次派工加上 `--safe-mode`，停用一般 hooks、本機安裝的 plugins、skills、自訂指令及 agents。Adapter 仍使用 strict MCP config、工具清單與單次 dry 設定限制連線與指令檔來源。結果以 `permissions.requested_tools` 回報請求的工具。`permissions.context_filter=partial` 標示已驗證的本機來源範圍。啟動及按需規則均已實測，管理政策由原生 harness 執行。[讀檔對照](./ACCEPTANCE.md#讀檔時的路徑規則) · [Claude CLI 參數](https://code.claude.com/docs/en/cli-reference)
 
-Claude 沿用使用者及管理設定中的 `permissions`、`sandbox` 與 hooks。Adapter 的設定不覆寫這些欄位。Claude 2.1.332 的 `--restricted` 會忽略 user／project／local 設定。原生 `--safe-mode` 保留登入、模型、權限與受管理的政策 hooks，也會略過可用來拒絕工具呼叫的一般 hooks。這兩個選項均未用於正常派工。若原生政策要求 sandbox，是否允許啟動或重試仍依 Claude 自身的設定與外層權限。[Claude 設定優先順序](https://code.claude.com/docs/en/settings) · [Claude 原生 sandbox](https://code.claude.com/docs/en/sandboxing#turn-off-the-retry-with-strict-sandbox-mode) · [PreToolUse](https://code.claude.com/docs/en/hooks#pretooluse)
+Claude 沿用原生登入、permissions 與 sandbox。使用者和專案的一般 hooks 隨 safe mode 停用，包括透過 PreToolUse 實作的檢查。由管理政策配置的 hooks 仍依 Claude 的規則執行。[Claude CLI 參數](https://code.claude.com/docs/en/cli-reference) · [Claude 原生 sandbox](https://code.claude.com/docs/en/sandboxing)
 
 私有 cwd 提供個別任務的起始目錄，檔案讀寫邊界以有效政策為準。真實 host 驗收可用已授權的測試資料觀察原生工具及網路行為，遇到登入或政策限制時保留原生錯誤及未能觀察的項目。正常派工直接執行使用者任務。
 

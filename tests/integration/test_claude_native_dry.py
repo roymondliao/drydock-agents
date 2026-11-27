@@ -17,7 +17,9 @@ from drydock_agents.core.schemas import Status, TaskResult
     os.environ.get("DRY_WORKER_TEST_NATIVE_CLAUDE") != "1",
     reason="opt in to running the installed Claude CLI with a synthetic unauthenticated profile",
 )
-def test_native_claude_filters_startup_memory_and_keeps_hooks(tmp_path: Path) -> None:
+def test_native_claude_filters_startup_instructions_hooks_and_plugins(
+    tmp_path: Path,
+) -> None:
     executable = shutil.which("claude")
     assert executable is not None, "The native test requires Claude on PATH."
     profile = tmp_path / "profile" / ".claude"
@@ -98,30 +100,64 @@ def test_native_claude_filters_startup_memory_and_keeps_hooks(tmp_path: Path) ->
     command, _ = ClaudeAdapter().command(task, workspace)
     option = command.argv.index("--settings")
     overlay = command.argv[option + 1]
-    # The fixture uses its own settings directory and passes no credentials.
-    # No tools are exposed and no conversation is persisted.
-    args = [
-        executable,
-        "-p",
-        "--tools",
-        "",
-        "--strict-mcp-config",
-        "--no-session-persistence",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-    ]
+    # The fixture uses its own unauthenticated profile and doesn't persist sessions.
+    baseline = [executable, "-p", "--tools", "", "--strict-mcp-config"]
     env = {
         "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
         "SHELL": "/bin/bash",
         "CLAUDE_CONFIG_DIR": str(profile),
     }
 
-    for settings_args in ([], ["--settings", overlay]):
+    marketplace = tmp_path / "marketplace"
+    manifest = marketplace / ".claude-plugin" / "marketplace.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(
+        json.dumps(
+            {
+                "name": "test-market",
+                "owner": {"name": "fixture"},
+                "plugins": [{"name": "fixture-plugin", "source": "./fixture-plugin"}],
+            }
+        )
+    )
+    plugin = marketplace / "fixture-plugin" / ".claude-plugin" / "plugin.json"
+    plugin.parent.mkdir(parents=True)
+    plugin.write_text(json.dumps({"name": "fixture-plugin", "version": "1.0.0"}))
+    agent = marketplace / "fixture-plugin" / "agents" / "observer.md"
+    agent.parent.mkdir()
+    agent.write_text("---\nname: observer\ndescription: Read text\n---\nRead the text.")
+    for install_args in (
+        ["plugin", "marketplace", "add", str(marketplace)],
+        ["plugin", "install", "fixture-plugin@test-market"],
+    ):
+        subprocess.run(
+            [executable, *install_args],
+            env=env,
+            cwd=workspace,
+            check=True,
+            capture_output=True,
+            timeout=25,
+        )
+    # Installing the fixture plugin updates the synthetic user's settings.
+    native_files[profile / "settings.json"] = (profile / "settings.json").read_text()
+
+    # With only the overlay the InstructionsLoaded observer is still active.
+    # With the production flags even that observer must be silent.
+    for mode, args in (
+        ("baseline", baseline),
+        ("overlay", [*baseline, "--settings", overlay]),
+        ("worker", list(command.argv)),
+    ):
         for marker in (*markers, trace):
             marker.unlink(missing_ok=True)
         observed = subprocess.run(
-            [*args, *settings_args],
+            [
+                *args,
+                "--no-session-persistence",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+            ],
             cwd=workspace,
             env=env,
             input=b"Reply OK. This is a synthetic startup fixture.\n",
@@ -131,7 +167,18 @@ def test_native_claude_filters_startup_memory_and_keeps_hooks(tmp_path: Path) ->
         )
         assert observed.returncode != 0
         assert b"Not logged in" in observed.stdout
-        assert all(marker.is_file() for marker in markers)
+        dry = mode == "worker"
+        for marker in markers:
+            assert marker.is_file() == (not dry)
+        init = next(
+            event
+            for line in observed.stdout.splitlines()
+            if (event := json.loads(line)).get("subtype") == "init"
+        )
+        # Claude can still list an installed plugin when its agent is disabled.
+        assert ("fixture-plugin:observer" in init["agents"]) == (not dry)
+        if dry:
+            assert not trace.exists()
         loaded = (
             {
                 Path(json.loads(line)["file_path"]).resolve()
@@ -141,7 +188,7 @@ def test_native_claude_filters_startup_memory_and_keeps_hooks(tmp_path: Path) ->
             else set()
         )
         for path in instruction_paths:
-            assert (path.resolve() in loaded) is (not settings_args), path
+            assert (path.resolve() in loaded) == (mode == "baseline"), path
         assert scoped_rule.resolve() not in loaded
         for path, contents in native_files.items():
             assert path.read_text(encoding="utf-8") == contents

@@ -16,12 +16,12 @@ class ClaudeAdapter:
         dry_settings = files("drydock_agents.adapters.claude").joinpath(
             "dry-settings.json"
         )
-        # Safe mode also skips user hooks that can enforce tool denials.
         argv = (
             task.executable,
             "-p",
             "--output-format",
             "json",
+            "--safe-mode",
             "--strict-mcp-config",
             "--disable-slash-commands",
             "--no-chrome",
@@ -32,8 +32,10 @@ class ClaudeAdapter:
         )
         if task.model is not None:
             argv += ("--model", task.model)
+        # Claude's Edit rule covers Write and anchors at the worker's starting cwd.
+        argv += ("--allowedTools", "Edit(/**)")
         if task.web:
-            argv += ("--allowedTools", *WEB_PERMISSION_RULES)
+            argv += WEB_PERMISSION_RULES
         if task.effort != "backend_default":
             argv += ("--effort", task.effort)
         return Command(argv, cwd, {"DRY_WORKER_DEPTH": "1"}), {

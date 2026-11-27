@@ -11,7 +11,7 @@
 - **原生 Claude。** 在 macOS 已登入的 Claude Code 2.1.332 使用現版 driver 的 `--native` 模式。Modern STDIO client 的兩筆 MCP Tasks（web 關／開）各取得 473／604 字元。Codex app-server 0.172.0 協商出 2025-06-18，對需要 Tasks 的呼叫回傳 `-32021`。背景 CLI 兩筆各取得 480／598 字元。四筆都回傳原生 session ID 與正常退出碼 0。問答結果驗證了模型連線，實際 web 工具及寫檔權限另行驗收。
 - **同時處理其他工作。** 另一次使用 FastMCP client 的 `call_tool_task` 與背景 CLI 呼叫共用的 `Runner.run`。MCP client 取得 handle 後，兩個 worker 都還在執行，已能完成一次獨立的 backend 查詢。最後兩個呼叫都收到全文，工作目錄內無結果檔。本次驗收觀察到 host 端收齊結果，沒有測試各 host 的主對話自動喚醒。
 
-現版 27 項測試通過，含 Claude 原生非秘密 fixture、標準 `tasks/cancel`、STDIO EOF、背景 CLI SIGTERM 與執行逾時的程序回收。Ruff 0.15.5、ty 0.0.78 與 `git diff --check` 通過。
+現版 36 項測試通過，含 Claude 原生啟動與讀檔時的路徑規則、標準 `tasks/cancel`、STDIO EOF、背景 CLI SIGTERM 與執行逾時的程序回收。Ruff 0.15.5、ty 0.0.78 與 `git diff --check` 通過。
 
 ```sh
 DRY_WORKER_TEST_NATIVE_CLAUDE=1 .venv/bin/python -m pytest -q
@@ -32,6 +32,28 @@ uvx ty@0.0.78 check src tests
 在終端保持 stdin 開啟，執行 `.venv/bin/dry-worker start --backend codex`。CLI 立即以 stderr 說明此版本尚無 Codex worker adapter、列出可用的 Claude backend，退出碼為 2。
 
 以 Claude Code 2.1.332、`claude-sonnet-5-5`、`effort=high` 及 `--web` 重跑「請閱讀這篇 https://gofastmcp.com/docs/more/settings blog 內容」。本次原生 session 中，WebFetch 對指定 URL 回傳成功且有頁面內容。CLI 取得完整回答與退出碼 0。原生 usage 的 `server_tool_use.web_fetch_requests` 本次仍為 0，因此此欄位不能單獨判斷 WebFetch 是否成功。WebSearch 及 Bash 的網路行為另行驗收。
+
+### Claude safe mode 的 hooks 與 plugins
+
+在 Claude Code 2.1.332 的暫存設定目錄安裝帶有自訂 agent 的測試 plugin，配置使用者和專案的 SessionStart hooks。一般啟動與只加 dry JSON 設定的對照組均執行兩個 hooks，啟動事件均列出 plugin 提供的 agent。改用 worker 實際參數後，兩個 hooks 都未寫入標記，agent 也從可用清單消失。Claude 的啟動事件仍可列出已安裝 plugin 的名稱。另從已登入的 CLI 派工，在私有 cwd 寫入並讀回 dry-check.txt，核對檔案內容，退出碼 0、警告數 0。管理政策的 hooks 依 Claude 原生規格執行，本次未部署組織政策。[原生對照測試](../../tests/integration/test_claude_native_dry.py)
+
+### 讀檔時的路徑規則
+
+Claude Code 2.1.332 在同一份暫存 workspace 中分別以一般模式及 Claude adapter 的實際 dry 參數執行。檔案 `sample.py` 與僅匹配 `**/*.py` 的 `.claude/rules/python.md` 各含一段不同的識別文字。本機測試端點在第一個模型請求回傳相同的 Read 工具呼叫，第二個請求則用來核對 Claude 實際交給模型的內容。
+
+| 觀察 | 一般模式 | Dry mode |
+| --- | --- | --- |
+| 讀檔前的請求含規則文字 | 否 | 否 |
+| Read 成功並回傳檔案識別文字 | 是 | 是 |
+| 讀檔後的模型上下文含規則文字 | 是 | 否 |
+
+在可監聽 loopback 的環境執行 `DRY_WORKER_TEST_NATIVE_CLAUDE=1 .venv/bin/python -m pytest -q tests/integration/test_claude_scoped_rule.py` 即可重現。測試使用暫存 profile 與本機模型替身，無須 Claude 帳號。[測試程式](../../tests/integration/test_claude_scoped_rule.py)
+
+### Worktree 內的原生工具驗收
+
+2026-11-27，在 detached worktree 下建立私有 workspace，用本機已登入的 Claude Code 2.1.332 從 CLI 派工。只列出 `--tools Read,Grep,Glob,Edit,Write,Bash` 時，Claude 回報 Write 需要核准，workspace 中沒有草稿。加入單次 `--allowedTools "Edit(/**)"` 後，以相同方式派工，省略 `--web` 與模型參數。原生 session `606b0571-d655-4474-95d0-87689c3ea29d` 的 Bash（pwd）、Write、Read 均成功。CLI 警告數為 0，獨立讀取 `welcome-draft.md`，略去結尾換行後與 CLI 回覆逐字相符。這次沒有額外加入 Read 或 Bash 的允許規則。
+
+另一次 CLI 派工開啟 `--web`，原生 session `bc8d4a6a-940a-4ccf-a29c-c8013cecef5f` 實際呼叫 WebSearch 並取得搜尋結果。該次 usage 的搜尋計數為 0，驗收以原生工具結果為準。
 
 ## 歷史量測（28 項測試與自訂 MCP get）
 
@@ -108,7 +130,7 @@ python /path/to/repo/tests/integration/codex_acceptance.py /tmp/drydock-acceptan
 
 **前一輪啟動觀察。** 在暫存 cwd 以 Claude 2.1.332 的 `--tools ""`、`--include-hook-events` 與 stream JSON 比較原生設定、當時的 dry overlay 與 safe mode。三種啟動均加上同一份測試用 Claude 原生 sandbox 設定（enabled、failIfUnavailable 開啟，allowUnsandboxedCommands 關閉），都在登入時停止。基準與 dry overlay 都出現 SessionStart hook 事件及成功的 UserPromptSubmit hook 回報，safe mode 沒有這些 hook 事件。測試中 SessionStart hook 回報執行錯誤，因此只確認事件有送出。當時沒有執行 Bash 或驗證受管理 hooks 的實際行為。
 
-**設定與限制。** 現行 overlay 同時使用 `instructionFiles: managed-only` 與 `claudeMdExcludes`，排除一般指令檔及規則，保留受管理指令與原生 hooks。雲端同步開關與本機 plugin 載入是獨立行為。本機 plugins、hooks 與其他來源仍可能注入內容。完整 dry 上下文，以及認證後的原生 sandbox、工具權限與網路行為，仍待驗收。[Claude 指令檔設定](https://code.claude.com/docs/en/memory#choose-which-instruction-files-load) · [claudeMdExcludes](https://code.claude.com/docs/en/settings-reference#claudemdexcludes)
+**加入 safe mode 前的設定與限制。** 當時的 overlay 同時使用 `instructionFiles: managed-only` 與 `claudeMdExcludes`，排除一般指令檔及規則，保留受管理指令與原生 hooks。雲端同步開關與本機 plugin 載入是獨立行為。本機 plugins、hooks 與其他來源仍可能注入內容。完整 dry 上下文，以及認證後的原生 sandbox、工具權限與網路行為，仍待驗收。[Claude 指令檔設定](https://code.claude.com/docs/en/memory#choose-which-instruction-files-load) · [claudeMdExcludes](https://code.claude.com/docs/en/settings-reference#claudemdexcludes)
 
 ## Codex host 等待行為
 
@@ -142,7 +164,7 @@ Host 回傳 `timed out awaiting tools/call after 300s`，而 server 持續運作
 
 等待測試驗證 MCP `start` 先回 ID、兩個入口各自等待後讀得同一終態和全文、`get(0)` 立即取快照。另用測試時鐘驗證 300 秒查詢上限與跨行程 0.2 秒輪詢，並驗證 CLI `start` 的等待沒有查詢上限、取消查詢後工作仍能完成。前一輪真實 Codex host 的 305 秒紀錄另列於上文。
 
-以已安裝的 Claude 2.1.332 對照合成的非秘密設定。基準觀察到使用者及專案的 `CLAUDE.md`、`CLAUDE.local.md` 與一份啟動規則載入。套用實際 dry overlay 後沒有這四筆載入事件，兩組測試的使用者及專案 `SessionStart` hooks 均實際執行。Fixture 設定包含嚴格原生 sandbox、Bash deny 與 `PreToolUse` deny hook，兩組設定檔內容一致。測試在原生登入檢查停止，未觸發工具或權限 hooks，兩組也都未觸發按需規則。實際 sandbox 執行、受管理設定、按需規則及本機 plugins 仍待驗收。Runner 結果標示 `permissions.context_filter=partial`。[原生 fixture](../../tests/integration/test_claude_native_dry.py)
+加入 safe mode 前，以已安裝的 Claude 2.1.332 對照合成的非秘密設定。基準觀察到使用者及專案的 `CLAUDE.md`、`CLAUDE.local.md` 與一份啟動規則載入。套用實際 dry overlay 後沒有這四筆載入事件，兩組測試的使用者及專案 `SessionStart` hooks 均實際執行。Fixture 設定包含嚴格原生 sandbox、Bash deny 與 `PreToolUse` deny hook，兩組設定檔內容一致。測試在原生登入檢查停止，未觸發工具或權限 hooks，兩組也都未觸發按需規則。實際 sandbox 執行、受管理設定、按需規則及本機 plugins 仍待驗收。Runner 結果標示 `permissions.context_filter=partial`。[原生 fixture](../../tests/integration/test_claude_native_dry.py)
 
 本輪 29 項測試通過，包含原生 Claude fixture。專案 hook 指定的 Ruff 0.15.5 與 ty 0.0.78 對 `src tests` 均通過。先備妥鎖定的依賴，再執行下列檢查。
 

@@ -78,11 +78,13 @@ def test_native_command_requests_tools_without_replacing_policy(task, tmp_path, 
     assert command.env_overrides == {"DRY_WORKER_DEPTH": "1"}
     assert command.argv[:4] == (task.executable, "-p", "--output-format", "json")
     flags = command.argv[4:]
-    assert {"--strict-mcp-config", "--disable-slash-commands", "--no-chrome"}.issubset(
-        flags
-    )
-    assert not {
+    assert {
         "--safe-mode",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+        "--no-chrome",
+    }.issubset(flags)
+    assert not {
         "--bare",
         "--setting-sources",
         "--restricted",
@@ -122,15 +124,10 @@ def test_native_command_requests_tools_without_replacing_policy(task, tmp_path, 
     }
     assert flags[flags.index("--model") + 1] == task.model
     assert flags[flags.index("--effort") + 1] == task.effort
-    if web:
-        assert flags[flags.index("--allowedTools") + 1 : flags.index("--effort")] == (
-            "WebFetch",
-            "WebSearch",
-            "Bash(curl *)",
-            "Bash(wget *)",
-        )
-    else:
-        assert "--allowedTools" not in flags
+    allowed = flags[flags.index("--allowedTools") + 1 : flags.index("--effort")]
+    assert allowed == ("Edit(/**)",) + (
+        ("WebFetch", "WebSearch", "Bash(curl *)", "Bash(wget *)") if web else ()
+    )
     task.effort = "backend_default"
     assert "--effort" not in ClaudeAdapter().command(task, tmp_path)[0].argv
 

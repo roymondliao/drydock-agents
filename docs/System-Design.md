@@ -107,7 +107,9 @@ Phase 1 透過 uv_build 安裝專案套件。`dry-worker` 與既有 `drydock-age
 
 ## Workspace 與網路權限
 
-每個 task 有獨立的私有 cwd，作為 worker 的起始目錄。原生 harness 與外層 host 決定可讀寫的範圍。Harness 沿用使用者的登入及原生 session 儲存，runner 將可取得的 session ID 隨回覆交回 main agent。
+CLI 與 MCP 共用 Claude adapter，以 `--safe-mode` 停用 worker 的一般 hooks 與本機安裝的 plugins。管理政策及其 hooks 由 Claude 執行。
+
+每個 task 有獨立的私有 cwd，作為 worker 的起始目錄。Claude adapter 在非互動派工時透過原生權限預先允許這個目錄內的檔案編輯與建立。有效權限由原生 harness 與外層 host 決定。Harness 沿用使用者的登入及原生 session 儲存，runner 將可取得的 session ID 隨回覆交回 main agent。
 
 Phase 1 的 `web=true` 表示同意本輪存取 Web。Claude adapter 提供 WebFetch、WebSearch，並透過原生 `--allowedTools` 同時預先允許這兩個工具及 Bash 的 `curl`、`wget` 指令，讓 worker 可將原始內容直接下載到 workspace。省略 `web` 時，Bash 依既有權限執行，沒有新增上述允許規則。其他 shell 指令、複合指令中的其他步驟、sandbox 可連線的網域及檔案權限，仍由原生 harness 與 host 決定。測試環境可觀察有效政策，並記錄原生拒絕與未能驗證的項目。
 
