@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from uuid import uuid4
 
 if sys.argv[1:] == ["--version"]:
     if os.environ.get("FIXTURE_UNKNOWN_VERSION"):
@@ -25,6 +26,17 @@ session_id = (
     else "fixture-session"
 )
 prompt = sys.stdin.buffer.read().decode("utf-8")
+recovery_setting = os.environ.get("FIXTURE_RECOVERY_DIR")
+recovery_dir = Path(recovery_setting) if recovery_setting else None
+if recovery_dir is not None:
+    with (recovery_dir / "launches").open("a", encoding="utf-8") as launches:
+        launches.write(prompt + "\n")
+    session_file = Path("fixture-session")
+    if resume:
+        session_id = session_file.read_text() if session_file.exists() else None
+    else:
+        session_id = str(uuid4())
+
 response = "第一段 🌱\n\n" + prompt + "\n第二段　再見。\n"
 if resume:
     if launch_log := os.environ.get("FIXTURE_RESUME_LAUNCH_LOG"):
@@ -45,6 +57,24 @@ if resume:
 else:
     assert not list(Path.cwd().iterdir())
     Path("received.txt").write_bytes(prompt.encode("utf-8"))
+if recovery_dir is not None:
+    if not resume:
+        assert session_id is not None
+        session_file.write_text(session_id)
+    if prompt == "fixture-worker-crash":
+        Path("crash-note.txt").write_text("Written before worker exit.\n")
+        print("fixture worker terminated after writing crash-note.txt", file=sys.stderr)
+        sys.exit(7)
+    if prompt.startswith("gate-A:") or prompt == "fixture-interrupted-resume":
+        parent = os.getppid()
+        (recovery_dir / f"ready-{parent}").touch()
+        deadline = time.monotonic() + 20
+        while not (recovery_dir / "release").exists() and time.monotonic() < deadline:
+            if os.getppid() != parent:
+                # Make the abrupt-runner fixture self-cleaning without host privileges.
+                (recovery_dir / f"stopped-{parent}").touch()
+                sys.exit(1)
+            time.sleep(0.02)
 assert os.environ["DRY_WORKER_DEPTH"] == "1"
 if expected_profile := os.environ.get("FIXTURE_EXPECT_NATIVE_PROFILE"):
     assert os.environ["CLAUDE_CONFIG_DIR"] == expected_profile

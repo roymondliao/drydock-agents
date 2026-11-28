@@ -1,7 +1,7 @@
 ---
 id: TASK-001
 title: "並行任務各自續接"
-status: planned
+status: completed
 phase: phase-03-recovery-handoff
 depends_on: []
 blocks: []
@@ -26,8 +26,6 @@ scope: concurrent-tasks
 ## Files
 
 - `tests/integration/`、`tests/fixtures/`
-- `src/drydock_agents/core/runner.py`
-- `src/drydock_agents/core/workspace.py`
 
 ## Validation
 
@@ -35,8 +33,8 @@ scope: concurrent-tasks
 
 ## Acceptance criteria
 
-- [ ] 兩個 start 使用不同的原生 ID 與 workspace，以相反順序收取全文。各自 resume 後仍能引用只在各自首輪提供的限制，各輪 MCP 呼叫可由各自的 taskId 收取結果。
-- [ ] 令其中一個 session 失效，該 task 回報 session_unavailable，另一個仍可使用。
+- [x] 兩個 start 使用不同的原生 ID 與 workspace，以相反順序收取全文。各自 resume 後仍能引用只在各自首輪提供的限制，各輪 MCP 呼叫可由各自的 taskId 收取結果。
+- [x] 令其中一個 session 失效，該 task 回報 session_unavailable，另一個仍可使用。
 
 ## Out of scope
 
@@ -44,4 +42,4 @@ scope: concurrent-tasks
 
 ## Implementation record
 
-待實作。
+由現有 CLI、MCP Tasks 與 Runner 通過原生及 fixture 驗收。[實測與重現步驟](./ACCEPTANCE.md)

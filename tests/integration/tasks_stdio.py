@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import signal
 from contextlib import asynccontextmanager
 
 TASKS = "io.modelcontextprotocol/tasks"
@@ -13,6 +14,7 @@ class McpSession:
         self.process = process
         self.next_id = 0
         self.other_messages = []
+        self.expected_exit = 0
 
     async def send(self, method, params, *, notification=False, modern=None):
         if modern is not None:
@@ -63,6 +65,10 @@ class McpSession:
                     return result
                 await asyncio.sleep(result.get("pollIntervalMs", 100) / 1000)
 
+    def kill(self):
+        self.process.kill()
+        self.expected_exit = -signal.SIGKILL
+
     async def close(self):
         self.process.stdin.close()
         return await asyncio.wait_for(self.process.wait(), 12)
@@ -85,7 +91,9 @@ async def mcp_stdio(entry, cwd, *, env=None):
     finally:
         try:
             assert process.stderr is not None
-            assert await session.close() == 0, await process.stderr.read()
+            assert await session.close() == session.expected_exit, (
+                await process.stderr.read()
+            )
         finally:
             if process.returncode is None:
                 process.kill()

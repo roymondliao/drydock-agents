@@ -1,7 +1,7 @@
 ---
 id: TASK-003
 title: "依派工方決定交接"
-status: planned
+status: completed
 phase: phase-03-recovery-handoff
 depends_on: []
 blocks: []
@@ -26,7 +26,6 @@ scope: worker-handoff
 ## Files
 
 - `tests/integration/`、`tests/fixtures/`
-- `src/drydock_agents/core/runner.py`
 
 ## Validation
 
@@ -34,7 +33,7 @@ scope: worker-handoff
 
 ## Acceptance criteria
 
-- [ ] Main agent 對 A 續接，把從 B 選取的文字交給新的 start。接手者能根據該文字回答，取得新的原生 ID 與 workspace；A 仍可在原目錄獨立追問，B 的檔案可讀。
+- [x] Main agent 對 A 續接，把從 B 選取的文字交給新的 start。接手者能根據該文字回答，取得新的原生 ID 與 workspace；A 仍可在原目錄獨立追問，B 的檔案可讀。
 
 ## Out of scope
 
@@ -42,4 +41,4 @@ scope: worker-handoff
 
 ## Implementation record
 
-待實作。
+由現有 CLI、MCP Tasks 與 Runner 通過原生及 fixture 驗收。[實測與重現步驟](./ACCEPTANCE.md)

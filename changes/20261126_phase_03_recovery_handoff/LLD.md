@@ -8,7 +8,7 @@ status: draft
 
 ## Contract status
 
-本文件整理本階段規劃中的契約。[System Design](./DESIGN.md) · [需求與驗收](./README.md#驗收條件)
+本文件整理本階段的執行與驗收契約。[System Design](./DESIGN.md) · [需求與驗收](./README.md#驗收條件)
 
 ## Concurrent tasks and handoff
 
@@ -27,3 +27,5 @@ status: draft
 | 交接 | A 繼續追問，B 的選定內容由新 worker 接手。核對新 worker 的回答引用該內容，並與 B 比對 ID 及 cwd。 |
 
 正常完成、單輪逾時、標準 Tasks 取消與 CLI SIGTERM 的程序回收沿用 [Phase 1 驗收](../20261126_phase_01_isolated_response/LLD.md#標準-tasks-與程序回收)。Runner 突然退出的案例單獨量測，避免把未收到結果解讀為安全重試。
+
+[原生與 fixture 實測、重現步驟及未驗證項目](./ACCEPTANCE.md)
