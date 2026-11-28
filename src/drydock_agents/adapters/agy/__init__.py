@@ -1,0 +1,339 @@
+import json
+from collections.abc import Callable
+from pathlib import Path
+from uuid import UUID
+
+from drydock_agents.core.adapter import Adapter, Command, Output, WorkerResult
+from drydock_agents.core.errors import (
+    Diagnostic,
+    WorkerError,
+    diagnostic,
+    tool_denied_warning,
+)
+from drydock_agents.core.execution import run_process
+from drydock_agents.core.schemas import TaskResult
+
+WEB_RULES = ("read_url(*)", "execute_url(*)")
+WORKER_ENV = {"DRY_WORKER_DEPTH": "1"}
+
+
+def _encode_input(prompt: str) -> str:
+    return json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
+
+
+def _event(line: bytes) -> dict | None:
+    try:
+        event = json.loads(line)
+    except ValueError, UnicodeError:
+        return None
+    return (
+        event
+        if isinstance(event, dict) and isinstance(event.get("event"), str)
+        else None
+    )
+
+
+def _conversation_id(value: object) -> str | None:
+    if isinstance(value, str):
+        try:
+            if str(UUID(value)) == value.lower():
+                return value.lower()
+        except ValueError:
+            pass
+    return None
+
+
+def _confirm_conversation(session_id: str) -> Callable[[bytes], bool]:
+    def accept(first_line: bytes) -> bool:
+        # agy can fall back to a fresh session on an unknown --conversation.
+        # Wait for native confirmation before sending a prompt with side effects.
+        event = _event(first_line)
+        return bool(
+            event
+            and event["event"] == "init"
+            and _conversation_id(event.get("conversation_id")) == session_id
+        )
+
+    return accept
+
+
+def _native_error(detail: str, task: TaskResult) -> Diagnostic:
+    text = detail.lower()
+    code, field = "worker_failed", None
+    if text.startswith("failed to start:") and any(
+        reason in text for reason in ("operation not permitted", "permission denied")
+    ):
+        code = "agy_profile_unavailable"
+    elif "conversation" in text and any(
+        reason in text
+        for reason in (
+            "not found",
+            "failed to resume",
+            "failed to load",
+            "does not exist",
+        )
+    ):
+        code, field = "resume_session_unavailable", "session_id"
+    elif "invalid --effort" in text or (
+        "effort" in text
+        and any(word in text for word in ("does not support", "conflict"))
+    ):
+        code, field = "unsupported_effort", "effort"
+    elif "invalid model selection" in text:
+        code, field = "model_unavailable", "model"
+    elif any(
+        reason in text
+        for reason in (
+            "authentication required",
+            "not authenticated",
+            "not logged in",
+            "unauthenticated",
+            "please log in",
+        )
+    ):
+        code = "authentication_failed"
+    elif "sandbox" in text and any(
+        reason in text
+        for reason in ("failed to initialize", "failed to start", "unavailable")
+    ):
+        code = "isolation_unavailable"
+    return diagnostic(
+        code,
+        backend=task.backend,
+        host=task.host,
+        layer="harness",
+        field=field,
+        value=task.model
+        if field == "model"
+        else task.effort
+        if field == "effort"
+        else None,
+        model=task.model,
+        detail=detail,
+    )
+
+
+def _failure_detail(native_error: object, stderr: str) -> str:
+    if not isinstance(native_error, str):
+        native_error = ""
+    for line in reversed(native_error.splitlines() + stderr.splitlines()):
+        if (position := line.lower().find("failed to start:")) != -1:
+            return line[position:].strip()
+    return "\n".join(dict.fromkeys(filter(None, (native_error, stderr))))
+
+
+def _global_deny(stdout: bytes) -> tuple[str, ...]:
+    reply = json.loads(stdout)
+    if reply["status"] != "SUCCESS" or reply["command"]["name"] != "permissions":
+        raise ValueError("No native permissions result")
+    groups = reply["command"]["data"]["permissions"]
+    if not isinstance(groups, list) or not all(
+        isinstance(group, dict) for group in groups
+    ):
+        raise ValueError("Invalid native permissions groups")
+    global_rules = [group for group in groups if group.get("scope") == "global"]
+    if len(global_rules) != 1:
+        raise ValueError("Expected one CLI global permission scope")
+    deny = global_rules[0].get("deny", [])
+    if not isinstance(deny, list) or not all(isinstance(rule, str) for rule in deny):
+        raise ValueError("Invalid CLI global deny rules")
+    return tuple(deny)
+
+
+async def _existing_deny(task: TaskResult, cwd: Path) -> tuple[str, ...]:
+    # Override only slash parsing for this read-only native query. Do not surface
+    # the permission listing or parse unrelated settings or permission scopes.
+    query = Command(
+        (
+            task.executable,
+            "-p",
+            "/permissions",
+            "--output-format",
+            "json",
+            "--settings",
+            '{"disableSlashCommands":false}',
+        ),
+        cwd,
+        WORKER_ENV,
+    )
+    try:
+        output = await run_process(query)
+        if output.returncode == 0:
+            return _global_deny(output.stdout)
+        stderr = output.stderr.decode(errors="replace").strip()
+        detail = _failure_detail(None, stderr)
+        if detail.lower().startswith("failed to start:"):
+            error = _native_error(detail, task)
+            if error.code == "worker_start_failed":
+                raise WorkerError(error)
+    except KeyError, OSError, TypeError, ValueError:
+        pass
+    raise WorkerError(diagnostic("agy_permissions_unavailable", backend="agy"))
+
+
+def _tool_warning(step: dict) -> Diagnostic | None:
+    tool = step.get("tool_info")
+    if step.get("state") not in ("DONE", "ERROR") or not isinstance(tool, dict):
+        return None
+    name = tool.get("name")
+    if not isinstance(name, str):
+        return None
+    failure = tool.get("error")
+    detail = "\n".join(
+        text
+        for text in (
+            json.dumps(failure, ensure_ascii=False)
+            if isinstance(failure, dict)
+            else failure,
+            tool.get("output"),
+        )
+        if isinstance(text, str) and text
+    )
+    if any(
+        phrase in detail.lower().replace("_", " ")
+        for phrase in (
+            "permission denied",
+            "operation not permitted",
+            "denied by",
+            "user-configured deny",
+            "requires approval",
+            "permission required",
+        )
+    ):
+        return tool_denied_warning("agy", name, detail)
+    return None
+
+
+class AgyAdapter(Adapter):
+    def command(
+        self,
+        task: TaskResult,
+        cwd: Path,
+        *,
+        session_id: str | None = None,
+        existing_deny: tuple[str, ...] = (),
+    ) -> tuple[Command, dict]:
+        # Adding read_url(*) to allow can override effective sandbox URL
+        # restrictions. Web mode relies on the grants already effective in agy.
+        dry_deny = ("mcp(*)",) if task.web else ("mcp(*)", *WEB_RULES)
+        deny = tuple(dict.fromkeys((*existing_deny, *dry_deny)))
+        argv = (
+            task.executable,
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--disable-slash-commands",
+        )
+        if task.model is not None:
+            argv += (f"--model={task.model}",)
+        if task.effort != "backend_default":
+            argv += (f"--effort={task.effort}",)
+        if session_id is not None:
+            argv += ("--conversation", session_id)
+        return Command(
+            argv,
+            cwd,
+            WORKER_ENV,
+            encode_input=_encode_input,
+            accept_input=_confirm_conversation(session_id) if session_id else None,
+            session_file=("--settings", json.dumps({"permissions": {"deny": deny}})),
+        ), {
+            "policy": "native",
+            "context_filter": "partial",
+            "context_limitations": [
+                "rules",
+                "hooks",
+                "skill_catalog",
+                "plugins",
+                "mcp_discovery",
+            ],
+            "web": task.web,
+            "web_url_access": "native" if task.web else "deny",
+            "web_search": "native",
+        }
+
+    def parse(self, output: Output, task: TaskResult) -> WorkerResult:
+        result = None
+        session_id = None
+        invalid = False
+        partial: list[str] = []
+        warnings: list[Diagnostic] = []
+        for line in output.stdout.splitlines():
+            if not line.strip():
+                continue
+            event = _event(line)
+            if event is None:
+                invalid = True
+                continue
+            match event["event"]:
+                case "init":
+                    session_id = _conversation_id(event.get("conversation_id"))
+                case "result":
+                    payload = event.get("result")
+                    if result is not None or not isinstance(payload, dict):
+                        invalid = True
+                    else:
+                        result = payload
+                case "step_update":
+                    step = event.get("step_update")
+                    if not isinstance(step, dict):
+                        continue
+                    if step.get("step_type") == "agent_response" and isinstance(
+                        delta := step.get("text_delta"), str
+                    ):
+                        partial.append(delta)
+                    if warning := _tool_warning(step):
+                        warnings.append(warning)
+
+        stderr = output.stderr.decode(errors="replace").strip()
+        result = result or {}
+        detail = _failure_detail(result.get("error"), stderr)
+        status = result.get("status")
+        response = result.get("response")
+        final_id = _conversation_id(result.get("conversation_id"))
+        conflicting_ids = bool(final_id and session_id and session_id != final_id)
+        error = None
+        if output.returncode or (status is not None and status != "SUCCESS"):
+            error = _native_error(
+                detail or f"agy exited with status {output.returncode} ({status}).",
+                task,
+            )
+        elif status != "SUCCESS" and detail:
+            error = _native_error(detail, task)
+        elif (
+            invalid
+            or status != "SUCCESS"
+            or not isinstance(response, str)
+            or not response.strip()
+        ):
+            error = diagnostic("worker_output_invalid", detail=detail or None)
+        elif not final_id or conflicting_ids:
+            error = diagnostic("session_unavailable")
+
+        if session_id and (result or partial) and not task.web:
+            warnings.append(
+                diagnostic(
+                    "agy_web_search_available", backend="agy", severity="warning"
+                )
+            )
+        usage = result.get("usage")
+        model = result.get("model")
+        return WorkerResult(
+            response=response
+            if isinstance(response, str) and response
+            else "".join(partial) or None,
+            session_id=None if conflicting_ids else final_id or session_id,
+            model=model if isinstance(model, str) else None,
+            usage=usage if isinstance(usage, dict) else None,
+            error=error,
+            warnings=tuple(warnings),
+        )
+
+    async def prepare_command(
+        self, task: TaskResult, cwd: Path, *, session_id: str | None = None
+    ) -> tuple[Command, dict]:
+        existing_deny = await _existing_deny(task, cwd)
+        return self.command(
+            task, cwd, session_id=session_id, existing_deny=existing_deny
+        )

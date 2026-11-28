@@ -12,7 +12,7 @@ status: draft
 
 ## Codex worker
 
-共用 discovery 根據 runner 的 PATH 回報安裝與版本。Codex 與 Claude 各由既有 registry 的 adapter 派工。agy 在本階段仍只作 host。沿用本機 harness 的登入、sandbox 和設定，模型快照供參考。[Phase 1 discovery](../20261126_phase_01_isolated_response/TASK-001-backend-discovery.md)
+共用 discovery 根據 runner 的 PATH 回報安裝與版本。Claude、Codex 與 agy 都由同一 registry 選擇 adapter 派工。沿用本機 harness 的登入、sandbox 和設定，模型快照供參考。[Phase 1 discovery](../20261126_phase_01_isolated_response/TASK-001-backend-discovery.md)
 
 | 操作 | Adapter 契約 |
 | --- | --- |
@@ -26,6 +26,19 @@ status: draft
 Codex adapter 在同 cwd 以原生 `codex mcp list --json` 查詢有效設定，只取已啟用的 endpoint 名稱。以合併的原生 `mcp_servers` CLI 覆寫逐一設 `enabled=false`，包括名稱含句點的 endpoint。查詢資料只用於當輪組裝參數，原始資料與錯誤輸出均不回報或落盤。列舉失敗會在派工前回報設定錯誤。Runner 不讀取、合併或改寫 Codex 設定，自身不另存原生 session。
 
 Codex dry 關閉插件、apps、hooks 與 skill 指令，設定 `project_doc_max_bytes=0`。原生 0.172.0 的 `prompt-input` 證實專案 `AGENTS.md` 與派工 skill sentinel 消失，全域 `AGENTS.md` 仍可進上下文，因此使用 `permissions.context_filter=partial` 及 `context_limitations`。模型、effort、sandbox、審批和 exec policy 沿用原生設定。輸出未提供可辨識模型 ID 時，Runner 只能回傳呼叫端明確指定的模型，或以 null 表示未知。[Codex 設定參考](https://developers.openai.com/codex/config-reference)
+
+## agy worker
+
+| 操作 | Adapter 契約 |
+| --- | --- |
+| Start 與 resume | 每輪以 `agy --input-format stream-json --output-format stream-json` 啟動，向 stdin 傳一個 `user` message 後關閉管線。Resume 加 `--conversation <id>`，沿用同一私有 cwd。agy 1.5.18 遇到未知 ID 會建立新對話，因此共用程序管理先讀完整原生 `init`，確認 ID 後才送追問。分塊處理可接收超過 64 KiB 的 init。 |
+| 結果 | 使用終態 `result.response` 的完整 UTF-8 文字與原生 `conversation_id`。用量依原生回報，可能是對話累計。程序在終態前失敗時，保留已知 init ID、部分回答與退出事實。ID 互相矛盾或 resume 未確認原 ID 時，不交回錯誤的 binding。 |
+| 模型與 effort | 本輪有指定才傳 `--model`／`--effort`。有等級後綴的 ID 與不一致的 effort 由原生 CLI 拒絕，映射為 `unsupported_effort`。模型資料為參考快照。 |
+| Dry 與 web | `--disable-slash-commands` 防止擴展任務文字。先從原生唯讀 `/permissions` 取得 CLI 全域 deny，再用單輪 `--settings` 加上 `mcp(*)` deny。Native 同名陣列會取代清單，故合併 CLI 全域 deny，其餘欄位與 scope 交還原生處理。web=false 另加 `read_url(*)` 及 `execute_url(*)` deny。web=true 依原生有效權限，無追加 URL grant。每輪重建覆寫，查不到原生 deny 時拒絕派工。 |
+| 原生邊界 | 保留原生登入、執行模式、sandbox、profile 和使用者規則。單輪設定僅存在私有暫存檔，worker 回收後刪除。agy 1.5.x 的 `search_web` 不受 `read_url` deny 影響。額外工具、rules、hooks、skill catalog、plugins 與 MCP discovery／注入沒有可靠的 session 級排除選項，回報 `context_filter=partial`。 |
+| 診斷 | 原生 profile 權限拒絕回 `worker_start_failed`，保留最後可採取行動的 `Failed to start:`，提示使用可存取 native agy profile 的 runner。工具的文字與結構化權限錯誤均回警告。 |
+
+[原生 headless 介面](https://antigravity.google/docs/cli/headless/) · [原生設定結構](https://antigravity.google/schemas/v1/settings.json) · [原生權限](https://antigravity.google/docs/permissions?tab=cli)
 
 ## Host 入口與派工 skill
 
@@ -49,5 +62,6 @@ Codex dry 關閉插件、apps、hooks 與 skill 指令，設定 `project_doc_max
 
 | 驗證情境 | 檢查內容 |
 | --- | --- |
-| 接入 Codex worker | 對兩個 backend 測首輪提供限制、次輪引用前文，核對全文、原生 ID、cwd、每輪 web 切換與省略模型時的行為。失效 ID 與不完整原生輸出各有診斷。 |
+| 接入 Codex worker | 對 Claude 與 Codex 測首輪提供限制、次輪引用前文，核對全文、原生 ID、cwd、每輪 web 切換與省略模型時的行為。失效 ID 與不完整原生輸出各有診斷。 |
+| 接入 agy worker | 已登入的 native CLI 首輪與指定 ID 續接、完整 JSON 回覆、每輪 URL 權限、未知對話拒絕與 dry 限制。Fixture 覆蓋大 init、約束後的 stdin、取消與 CLI／MCP 共用。 |
 | 從各 host 安裝及派工 | 分別驗證單獨使用 CLI、原生 plugin 指引與支援 Tasks 的 MCP 路徑；記錄不支援 Tasks 時的拒絕與實際採用的替代路徑。核對 main agent 已讀 skill，worker 的有效工具與上下文仍採 dry 設定。 |

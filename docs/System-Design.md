@@ -1,6 +1,6 @@
 # Dry-Mode Worker 系統設計（v1 草案）
 
-Main agent 在本機選擇 worker，直接傳入問題或任務描述。Worker 依文字與對話脈絡理解要做的事。Runner 在私有 cwd 啟動使用者已安裝與設定的原生 harness，傳回 worker 的完整回覆，並將原生 session ID 交給 main agent 供追問。登入及權限依各 harness 與 host 的政策。一般派工可以在個別工作目錄中完成，無須提供 Git repo 或指定交付物類別。v1 的完成條件是 main agent 能從支援的 host 派工、取得完整回答、在同一原生 session 追問。Claude Code、Codex、agy 都是派工 plugin 的目標 host。v1 的 worker backend 為 Claude Code 與 Codex，agy worker 排在 v1.1。角色定義、元件圖與操作時序沿用[術語表](./Glossary.md)及[架構與流程](./Dry-Mode-Worker.md#元件關係圖)。
+Main agent 在本機選擇 worker，直接傳入問題或任務描述。Worker 依文字與對話脈絡理解要做的事。Runner 在私有 cwd 啟動使用者已安裝與設定的原生 harness，傳回 worker 的完整回覆，並將原生 session ID 交給 main agent 供追問。登入及權限依各 harness 與 host 的政策。一般派工可以在個別工作目錄中完成，無須提供 Git repo 或指定交付物類別。v1 的完成條件是 main agent 能從支援的 host 派工、取得完整回答、在同一原生 session 追問。Claude Code、Codex、agy 都是派工 plugin 的目標 host。v1 的 worker backend 為 Claude Code、Codex 與 agy。角色定義、元件圖與操作時序沿用[術語表](./Glossary.md)及[架構與流程](./Dry-Mode-Worker.md#元件關係圖)。
 
 ## 元件之間的契約
 
@@ -61,7 +61,7 @@ src/drydock_agents/
         models.toml             按 provider 管理的模型／effort 快照
         claude/                 Phase 1
         codex/                  Phase 4
-        agy/                    v1.1
+        agy/                    Phase 4
 skills/dry-worker/SKILL.md      三個 host 共用的派工方法
 plugins/{claude,codex,agy}/     各 host 的原生 plugin 封裝與發行資料
 tests/
@@ -86,7 +86,7 @@ CLI 與 MCP 各自解析輸入，共用內部的 runner 組裝邏輯，依設定
 | --- | --- |
 | CLI、MCP | 共用 task 與結果 schema。Phase 1 串通 discovery 與派工，MCP 由協定層交付背景結果；Phase 2 在兩個入口加入 resume。 |
 | runner | 啟動 worker，等待並交付本輪回覆，回報可觀察的程序錯誤。Phase 3 用並行與中斷案例驗收。 |
-| settings、discovery、adapters | 解析本次派工指定的覆寫，偵測 CLI 並組合原生參數，取得原生回覆、session ID、用量及錯誤。Phase 4 藉由第二個 backend 驗證契約。 |
+| settings、discovery、adapters | 解析本次派工指定的覆寫，偵測 CLI 並組合原生參數，取得原生回覆、session ID、用量及錯誤。Phase 4 藉由 Codex 與 agy 驗證契約。 |
 | workspace、execution | 配置私有 cwd 並監督及回收子行程。檔案與網路政策由原生 harness 及外層 host 負責。每輪結果回報檔案所在的 workspace。 |
 
 ## 實作套件與執行環境
@@ -144,6 +144,6 @@ MCP host 可送出標準 `tasks/cancel`，CLI host 可向背景程序送出 SIGT
 | [1．取得第一份回覆](../changes/20261126_phase_01_isolated_response/README.md) | 從 Codex host 派一句自然語言問題給 Claude Code。 | 比較 shell 與 MCP，在可用路徑驗證寫檔與完整回覆，記錄實際可觀察的權限及限制。 |
 | [2．在原生 session 追問](../changes/20261126_phase_02_session_continuation/README.md) | 從 CLI 或 MCP 針對回覆的細節追問。 | 跨入口沿用原生 session 與 workspace，回答引用前文，工具依本輪授權，程序退出後工作檔案仍可讀。 |
 | [3．並行任務與交接](../changes/20261126_phase_03_recovery_handoff/README.md) | 同時委派兩個問題，依各自回覆決定續接或改派。 | 兩份回覆送達正確呼叫端，中斷由 main agent 決定下一步，一個 session 失效不影響另一個。 |
-| [4．從不同 host 選擇 worker](../changes/20261126_phase_04_host_backend_dispatch/README.md) | 經原生 plugin 派工給 Claude Code 或 Codex worker。 | 三個 host 各有實際派工紀錄，兩種 backend 各完成相同的對話與隔離驗收。 |
+| [4．從不同 host 選擇 worker](../changes/20261126_phase_04_host_backend_dispatch/README.md) | 經原生 plugin 派工給 Claude Code、Codex 或 agy worker。 | 分別記錄三個 host 的實際派工與原生限制，三種 backend 各驗證對話與隔離。 |
 
 需要交付軟體修改時，呼叫端可以組合通用派工與 Git、測試、版本審查。此案例有獨立的需求與驗收，可另行排程。[選用的 patch 工作流程](../changes/20261126_optional_patch_workflow/README.md)

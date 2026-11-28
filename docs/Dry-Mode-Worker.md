@@ -30,7 +30,7 @@ Adapter 請求下表的基本工具。實際可使用的工具受到原生權限
 | 讀檔、搜尋 codebase | 開 | Read、Grep、Glob | shell | read\_file |
 | 寫檔、改檔 | 開 | Edit、Write | apply\_patch | write\_file |
 | shell（依原生權限與 sandbox） | 請求 | Bash | shell | command |
-| 上網搜尋、抓網頁 | 依任務用 `--web` 請求 | WebFetch、WebSearch、Bash 的 curl／wget | `web_search` 設定 | 拿掉 `read_url` 的 deny |
+| 上網搜尋、抓網頁 | 依任務用 `--web` 請求 | WebFetch、WebSearch、Bash 的 curl／wget | `web_search` 設定 | web 開啟時沿用原生 URL 權限。內建搜尋仍依原生功能 |
 
 Claude Code 預設可讀取啟動目錄。非互動派工時，adapter 用 `--allowedTools "Edit(/**)"` 預先允許 worker 在本次私有 cwd 建立及修改檔案。這條 Claude 原生規則涵蓋 Edit 和 Write。Bash 指令另依原生權限判定。[Claude Code 工具與路徑權限](https://code.claude.com/docs/en/permissions#what-read-and-edit-rules-cover)
 
@@ -64,7 +64,7 @@ flowchart TD
     subgraph adapters["Adapter layer · 每個 task 依 backend 選一個"]
         codex["Codex adapter"]
         claude["Claude Code adapter"]
-        agy["agy adapter（v1.1）"]
+        agy["agy adapter"]
     end
     runner -->|codex| codex
     runner -->|claude| claude
@@ -77,7 +77,7 @@ flowchart TD
     end
     codex -->|codex exec| cw
     claude -->|claude -p| aw
-    agy -->|agy -p| gw
+    agy -->|agy stream-json| gw
 ```
 
 上方的 host 決定 skill 要裝在哪裡，下方的 `backend` 選擇執行任務的 harness。兩者可以分開選。例如 agy 作為 host 時，main agent 可以指派 Codex worker。圖中 adapter 到 worker 的箭頭表示 runner 使用該 adapter 準備的 dry config 與參數，啟動對應的 harness CLI 子行程。
@@ -152,7 +152,7 @@ Runner 驗證輸入格式與工作期限。Claude 原生決定模型的存取、
 
 隨套件發行的 `adapters/models.toml` 按 harness 集中管理。`[provider.<backend>]` 記錄來源、查核日期與 CLI 版本。`[provider.<backend>.models]` 每行用原生 model ID 對應一個 effort 陣列。讀取 `provider[backend]["models"].get(model)` 時，缺少 model ID 代表能力未知，空陣列代表已知模型無可調 effort。快照供參考與離線查閱，派工交由原生 harness 決定。
 
-以下是 2026-11-25 的快照，供設定與 adapter 測試使用。Claude Code 的資料取自官方模型文件，Codex 的資料取自本機 0.172.0 的 `codex debug models --bundled`（僅列 `visibility=list`），agy 的資料取自本機 1.5.16 的 `agy models` 帳號查詢。三者分別代表文件支援範圍、CLI 內建目錄和帳號當下可見選項。
+以下快照供查閱與 adapter 測試使用。Claude Code 的資料取自官方模型文件，Codex 的資料取自本機 0.172.0 的 `codex debug models --bundled`（僅列 `visibility=list`），agy 的資料取自本機 1.5.18 的 `agy models` 帳號查詢。三者分別代表文件支援範圍、CLI 內建目錄和帳號當下可見選項。
 
 **Claude Code**
 
@@ -182,7 +182,7 @@ Runner 驗證輸入格式與工作期限。Claude 原生決定模型的存取、
 
 - **Claude Code** 可從官方 Agent SDK 的 `ModelInfo` 取得 alias 解析後的 `resolvedModel` 與選填的 `supportedEffortLevels`。PoC 需確認 CLI adapter 在相同登入與 dry 設定下可取得哪些欄位。CLI 可能自行調整不支援的 effort，例如 Opus 4.6 的 `xhigh` 可能調為 `high`。Phase 1 的 `effort` 欄位記錄請求值。[模型設定](https://code.claude.com/docs/en/model-config) · [ModelInfo](https://code.claude.com/docs/en/agent-sdk/typescript#modelinfo)
 - **Codex** 優先讀取當前 provider 的模型目錄與逐模型的 `supported_reasoning_levels`。內建目錄可離線測試解析邏輯；帳號能否使用該模型仍以實際 provider 回應為準。
-- **agy** 以 `agy models` 列出的原生 ID 為準。它可將等級編進 ID，例如 `gemini-4-neon-xhigh`。如果任務同時指定了帶等級的 ID 與相衝突的 `effort`，啟動前回報兩者的值。沒有標示等級的 ID 應保留「未知」，供使用者只指定模型。[CLI 參考](https://antigravity.google/docs/cli/reference)
+- **agy** 以 `agy models` 列出的原生 ID 為準。它可將等級編進 ID，例如 `gemini-4-neon-xhigh`。如果同時傳入帶等級的 ID 與相衝突的 `effort`，agy 在原生啟動時拒絕。Runner 保留原生原因並回報 `unsupported_effort`。沒有標示等級的 ID 應保留「未知」，供使用者只指定模型。[CLI 參考](https://antigravity.google/docs/cli/reference)
 
 Phase 1 以 Claude 原生拒絕回報 `unsupported_effort` 或 `model_unavailable`。未收錄的設定也會傳入原生命令，由使用者的安裝與帳號決定是否支援。
 
@@ -218,7 +218,7 @@ Runner 查詢時逐項偵測 Codex（`codex`）、Claude Code（`claude`）和 A
 
 共用 discovery 讀取 adapters 的單一 backend 目錄，以 runner 的 `PATH` 查找 CLI，並限時執行 `--version`。結果分別記錄 `installed`、執行檔、`version` 及 `available`。已安裝且版本未知時，`version` 為 null。Phase 1 只實作 Claude 派工，已安裝的 Claude 可由原生執行結果回報是否能處理該任務。各 backend 分別偵測，已受理的 MCP 工作由同一個 server 提供協定狀態。
 
-兩個入口共用 runner 的偵測結果。MCP 提供 `list_backends()`，CLI 提供 `dry-worker backends`。主動查詢時重新偵測，讓長時間執行的 MCP server 能看見既有 `PATH` 裡新安裝或移除的 CLI。`start` 在啟動 worker 前重新確認指定 backend；不可用時回傳 `backend_unavailable`、原因與目前可選的 backend，由呼叫端決定下一步。例如 v1 可以偵測到已安裝的 `agy`，並標示「缺少 worker adapter」，等到 v1.1 註冊相容 adapter 才列為可選。
+兩個入口共用 runner 的偵測結果。MCP 提供 `list_backends()`，CLI 提供 `dry-worker backends`。主動查詢時重新偵測，讓長時間執行的 MCP server 能看見既有 `PATH` 裡新安裝或移除的 CLI。`start` 在啟動 worker 前重新確認指定 backend；不可用時回傳 `backend_unavailable`、原因與目前可選的 backend，由呼叫端決定下一步。目前已註冊 Claude、Codex 與 agy 的 adapter。
 
 各次派工都在授權的 workspace 內執行。工程驗證另外使用的 worktree、候選 SHA 與檢查結果，見[工程任務範例](#工程任務範例)。
 
@@ -248,10 +248,10 @@ Runner 用 backend 名稱從 registry 選取 adapter。各 adapter 隨附自己�
 
 |  | Claude Code | Codex | Antigravity CLI |
 | --- | --- | --- | --- |
-| 非互動執行 | `claude -p --output-format json` | `codex exec --json --skip-git-repo-check -C <workspace>` | `agy -p --output-format json --disable-slash-commands` |
-| dry 設定來源 | `--safe-mode` 加單次 `--settings` | 原生設定與 dry 工具設定（Phase 4） | 全域 `settings.json`，沒有覆蓋層 |
-| 工具範圍 | `--tools` 白名單 | 關掉各個 features | 用 deny 規則擋執行，無法移出 context |
-| 限制 MCP 工具 | `--strict-mcp-config`，受原生管理政策約束 | 每個 server 各寫 `enabled=false` | `agy mcp disable`（全域） |
+| 非互動執行 | `claude -p --output-format json` | `codex exec --json --skip-git-repo-check -C <workspace>` | `agy --input-format stream-json --output-format stream-json --disable-slash-commands` |
+| dry 設定來源 | `--safe-mode` 加單次 `--settings` | 原生設定與 dry 工具設定（Phase 4） | 單輪原生 `--settings` |
+| 工具範圍 | `--tools` 白名單 | 關掉各個 features | deny 規則限制執行，工具與自訂 context 仍可能可見 |
+| 限制 MCP 工具 | `--strict-mcp-config`，受原生管理政策約束 | 每個 server 各寫 `enabled=false` | 單輪 `mcp(*)` deny |
 | sandbox | Claude 原生與外層 host 政策 | Codex 原生與外層 host 政策 | agy 原生與外層 host 政策 |
 | effort | `--effort` | `model_reasoning_effort` | `--effort` |
 | 接回 session | `--resume <session-id>` | `codex exec resume <id>` | `--conversation <id>` |
@@ -269,10 +269,9 @@ Runner 用 backend 名稱從 registry 選取 adapter。各 adapter 隨附自己�
 
 **Antigravity CLI**
 
-- 沒有 profile，`~/.gemini/antigravity-cli/settings.json` 同時影響互動使用和 worker。
-- 有人回報 `agy -p` 的回答不會輸出到 stdout，要改讀 `brain/<conv-id>/.system_generated/logs/transcript.jsonl`。
-- Terminal sandbox 的實際行為屬於 agy adapter 的驗收觀察。
-- 網路預設用 deny 擋掉 `read_url(*)`、`execute_url(*)`、`mcp(*)`。`read_url` 也會擋掉 sandbox 內指令的對外連線，例如 `npm install`。
+- 沿用本機 profile 與原生 Terminal sandbox。每輪 stdout 的 `result.response` 為完整回覆。Resume 先核對 stdout 的原生 `init` ID，再送 stdin，避免未知 ID 的原生 fallback 另開對話執行。
+- 單輪 `--settings` 拒絕 MCP 工具呼叫。web=false 拒絕 `read_url(*)` 與 `execute_url(*)`。web=true 沿用已有效的原生 URL 權限。Runner 不加 wildcard grant，因原生 sandbox 的 wildcard allow 曾放寬既有 deny。原生唯讀 `/permissions` 查得本機 CLI 的 deny，與本輪新增 deny 合併；原生 ask、allow 與其他 scope 保留在原設定層。
+- 內建 `search_web` 仍可在 web=false 使用。若需要停用搜尋，請選擇具有該能力的 backend。原生臨時設定無可靠方式排除所有自訂 rules、hooks、skill catalog、plugins、MCP discovery 和額外工具。結果回報 `context_filter=partial`，並透過 warning 提醒搜尋限制。[Phase 4 驗收](../changes/20261126_phase_04_host_backend_dispatch/ACCEPTANCE.md#agy-worker)
 
 ## 待驗證事項
 
@@ -286,8 +285,6 @@ Runner 用 backend 名稱從 registry 選取 adapter。各 adapter 隨附自己�
 - [ ] 核對各 host 的 MCP Tasks 支援、標準任務狀態與結果，以及 host 是否在完成後將回覆送回 main agent
 - [ ] Codex profile 檔在目前版本的格式，以及寫在 profile 裡的 apps 和 plugins 停用設定是否生效
 - [ ] 各入口能否沿用 worker harness 的使用者登入與原生設定
-- [ ] `agy -p` 的 stdout 問題在目前版本是否還存在
-- [ ] agy 的 deny 規則是否會把工具定義移出 context
 - [ ] 在 Claude Code、Codex、agy 的乾淨 host session 驗證各自的 skill 安裝與派工，再檢查 worker 的有效工具清單
 - [ ] 同時開兩個同 backend 的任務，取得回覆後分別送出下一則訊息，驗證各自續接原對話；移除其中一個 session 後確認只對該任務回報錯誤
 - [ ] 對每個 adapter 測試有效模型、無效模型、不相容的 effort，以及供應商在啟動時才拒絕設定的情況
@@ -300,12 +297,11 @@ PoC 與 v1 的實作任務依[系統設計的 vertical slices](./System-Design.m
 1. **PoC**：用 Codex 當 main agent，分別透過 shell 和 MCP 呼叫一個 Claude Code worker，驗證首輪派工與完整回覆，記錄原生政策的可觀察行為。
 2. **v1**：
    - runner
-   - Claude Code 和 Codex 兩個 adapter
+   - Claude Code、Codex 與 agy 三個 adapter
    - CLI
    - MCP server（派工、續接、透過標準 Tasks 收取結果與取消執行）
    - 派工 skill 與 Claude Code、Codex、agy 三個 main-agent host 的安裝方式和驗收步驟
 3. **量測**：同一組任務分別用完整模式和 dry 模式跑，記錄成功率、對話輪數、token、工具呼叫次數，以及跟任務無關的動作次數。
-4. **v1.1**：加入 Antigravity CLI 的 adapter。
 
 ## 參考資料
 
@@ -315,4 +311,4 @@ PoC 與 v1 的實作任務依[系統設計的 vertical slices](./System-Design.m
 - [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference)
 - [Antigravity CLI reference](https://www.antigravity.google/docs/cli/reference)
 - [Antigravity agent settings](https://antigravity.google/docs/agent-settings.md)
-- [antigravity-intern：agy -p 輸出問題的說明](https://pypi.org/project/antigravity-intern/)
+- [Antigravity CLI headless](https://antigravity.google/docs/cli/headless/)

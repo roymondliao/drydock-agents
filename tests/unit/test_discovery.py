@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from drydock_agents.adapters import BACKENDS
-from drydock_agents.core.discovery import Discovery
+from drydock_agents.core.discovery import Backend, Discovery
 
 
 def install(bin_path: Path, name: str, shell: str) -> None:
@@ -29,8 +29,11 @@ async def test_backend_path_version_and_failure_independence(tmp_path, monkeypat
     )
     assert claude.version == "2.1.332"
     assert codex.version == "0.147.0" and codex.available and codex.reason is None
-    assert agy.installed and not agy.available and agy.version is None
-    assert agy.reason == "adapter_missing" and agy.remedy
+    assert agy.installed and agy.available and agy.version is None
+    assert agy.reason is None
+    unavailable = await Discovery({"agy": Backend("agy")}).find("agy")
+    assert unavailable.installed and not unavailable.available
+    assert unavailable.reason == "adapter_missing" and unavailable.remedy
     install(tmp_path, "claude", "echo '2.1.331 (Claude Code)'")
     assert (await discovery.find("claude")).available
     (tmp_path / "claude").unlink()

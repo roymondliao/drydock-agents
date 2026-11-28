@@ -2,6 +2,8 @@ import asyncio
 import os
 import signal
 from collections.abc import Callable
+from dataclasses import replace
+from tempfile import NamedTemporaryFile
 
 from anyio import CancelScope
 
@@ -62,13 +64,66 @@ async def _reap_and_capture(
     return output
 
 
+async def _exchange(
+    process: asyncio.subprocess.Process,
+    payload: bytes,
+    accept_input: Callable[[bytes], bool] | None,
+) -> tuple[bytes, bytes]:
+    if accept_input is None:
+        return await process.communicate(payload)
+
+    assert process.stdin and process.stdout and process.stderr
+
+    async def exchange_stdout() -> bytes:
+        assert process.stdin and process.stdout
+        prefix = bytearray()
+        try:
+            while chunk := await process.stdout.read(64 * 1024):
+                line, newline, rest = chunk.partition(b"\n")
+                prefix.extend(line)
+                if newline:
+                    accepted = accept_input(bytes(prefix))
+                    prefix.extend(newline + rest)
+                    if accepted:
+                        process.stdin.write(payload)
+                        await process.stdin.drain()
+                    break
+        except BrokenPipeError, ConnectionResetError:
+            pass
+        finally:
+            process.stdin.close()
+        return bytes(prefix) + await process.stdout.read()
+
+    stdout, stderr = await asyncio.gather(exchange_stdout(), process.stderr.read())
+    return stdout, stderr
+
+
 async def run_process(
     command: Command,
     stdin: str = "",
     *,
     on_exit: Callable[[Output], None] | None = None,
 ) -> Output:
-    payload = stdin.encode("utf-8")
+    if command.session_file is not None:
+        flag, content = command.session_file
+        with NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".json") as file:
+            file.write(content)
+            file.flush()
+            prepared = replace(
+                command, argv=(*command.argv, flag, file.name), session_file=None
+            )
+            return await _run_process(prepared, stdin, on_exit)
+    return await _run_process(command, stdin, on_exit)
+
+
+async def _run_process(
+    command: Command,
+    stdin: str,
+    on_exit: Callable[[Output], None] | None,
+) -> Output:
+    payload = (command.encode_input(stdin) if command.encode_input else stdin).encode(
+        "utf-8"
+    )
     env = os.environ | command.env_overrides if command.env_overrides else None
     launch = asyncio.create_task(
         asyncio.create_subprocess_exec(
@@ -97,7 +152,7 @@ async def run_process(
         await _await_cleanup(asyncio.create_task(reap_late_launch()))
         raise
 
-    io = asyncio.create_task(process.communicate(payload))
+    io = asyncio.create_task(_exchange(process, payload, command.accept_input))
     try:
         await asyncio.shield(io)
     finally:

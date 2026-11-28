@@ -1,6 +1,6 @@
 ---
 name: dry-worker
-description: Dispatch work to Claude Code or Codex, collect the full answer, and continue the same worker conversation. Use when the user asks to delegate a task to another local harness.
+description: Dispatch work to Claude Code, Codex, or agy, collect the full answer, and continue the same worker conversation. Use when the user asks to delegate a task to another local harness.
 ---
 
 # Dispatch a dry worker
@@ -14,3 +14,5 @@ description: Dispatch work to Claude Code or Codex, collect the full answer, and
 Report actionable diagnostics when a worker cannot complete the task. If a runner disconnects before delivery, treat the outcome as unknown and let the user decide whether to send another message. Report the worker's complete response and link any requested artifacts in its workspace.
 
 Codex worker dry runs suppress plugin and skill instructions, project documentation, custom MCP and hooks through native options. The installed Codex version can still load user-level `AGENTS.md`. The result reports `permissions.context_filter=partial` and this remaining source.
+
+agy applies native, per-turn URL and MCP permissions. Its built-in `search_web` can still run with web off, and native rules, hooks, skills, and plugin context may still load. If the task requires web search to be disabled, choose a backend that can enforce that constraint.

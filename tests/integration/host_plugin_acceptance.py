@@ -9,6 +9,8 @@ import shutil
 from pathlib import Path
 from uuid import uuid4
 
+from drydock_agents.adapters import BACKENDS
+
 
 def _called(command, operation):
     return bool(re.search(rf"\bdry-worker[\"']?\s+{operation}\b", command))
@@ -82,7 +84,7 @@ def verify_trace(host, raw, marker, backend=None):
                 backends |= any(
                     isinstance(info, dict)
                     and info.get("available")
-                    and info.get("backend") in ("claude", "codex")
+                    and info.get("backend") in BACKENDS
                     and (backend is None or info["backend"] == backend)
                     for info in value
                 )
@@ -267,7 +269,7 @@ if __name__ == "__main__":
         "--cwd", type=Path, help="Optional native host working directory."
     )
     parser.add_argument("--plugin-name", default="drydock-agents")
-    parser.add_argument("--backend", choices=["claude", "codex"])
+    parser.add_argument("--backend", choices=BACKENDS)
     parser.add_argument("--installed-skill", type=Path)
     parser.add_argument("--dry-worker")
     parser.add_argument("--print-timeout", type=int, default=240)

@@ -1,0 +1,208 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from drydock_agents.adapters.agy import AgyAdapter, _global_deny
+from drydock_agents.core.adapter import Output
+from drydock_agents.core.schemas import Status, TaskResult
+
+SESSION = "25b84070-2a4c-470e-a3d0-c616af370af5"
+OTHER = "25b84070-2a4c-470e-a3d0-c616af370af6"
+RESPONSE = "第一行 🌱\n\nSecond line\n"
+
+
+def _task(**overrides):
+    return TaskResult.model_validate(
+        {
+            "status": Status.RUNNING,
+            "backend": "agy",
+            "executable": "/test/agy",
+            "effort": "backend_default",
+            "web": False,
+            "timeout_s": 900,
+            "host": "cli",
+        }
+        | overrides
+    )
+
+
+def _init(session=SESSION):
+    return {"event": "init", "conversation_id": session}
+
+
+def _result(**overrides):
+    return {
+        "event": "result",
+        "result": {
+            "conversation_id": SESSION,
+            "status": "SUCCESS",
+            "response": RESPONSE,
+            "usage": {"input_tokens": 100},
+            "num_turns": 2,
+        }
+        | overrides,
+    }
+
+
+def _output(*events, stderr=b"", returncode=0):
+    return Output(
+        "\n".join(json.dumps(event) for event in events).encode(), stderr, returncode
+    )
+
+
+def test_agy_native_command_options_and_input():
+    adapter = AgyAdapter()
+    cwd = Path("/test/work")
+    first, info = adapter.command(
+        _task(web=True, model="new-model", effort="high"), cwd
+    )
+    assert first.cwd == cwd
+    assert first.env_overrides == {"DRY_WORKER_DEPTH": "1"}
+    assert "--disable-slash-commands" in first.argv
+    assert "--input-format" in first.argv and "--output-format" in first.argv
+    assert "-p" not in first.argv and "--sandbox" not in first.argv
+    assert first.argv[-2:] == ("--model=new-model", "--effort=high")
+    assert first.accept_input is None
+    assert first.encode_input is not None
+    assert json.loads(first.encode_input(RESPONSE)) == {
+        "event": "user",
+        "message": {"content": RESPONSE},
+    }
+    assert first.session_file is not None
+    assert first.session_file[0] == "--settings"
+    assert json.loads(first.session_file[1]) == {
+        "permissions": {"deny": ["mcp(*)"]},
+    }
+    assert info["web_url_access"] == "native" and info["web_search"] == "native"
+
+    resumed, info = adapter.command(_task(), cwd, session_id=SESSION)
+    assert resumed.argv[-2:] == ("--conversation", SESSION)
+    assert not any(flag.startswith(("--model", "--effort")) for flag in resumed.argv)
+    assert resumed.session_file is not None
+    assert json.loads(resumed.session_file[1]) == {
+        "permissions": {"deny": ["mcp(*)", "read_url(*)", "execute_url(*)"]},
+    }
+    assert info["web_url_access"] == "deny" and info["context_filter"] == "partial"
+
+
+def test_agy_keeps_only_the_overridden_cli_deny_rules():
+    data = {
+        "status": "SUCCESS",
+        "command": {
+            "name": "permissions",
+            "data": {
+                "permissions": [
+                    {
+                        "scope": "global",
+                        "deny": ["command(printf)", "read_url(*)"],
+                        "ask": ["read_url(example.com)"],
+                        "allow": ["command(pwd)"],
+                    },
+                    {"scope": "project", "deny": ["command(true)"]},
+                    {"scope": "shared", "deny": ["command(echo)"]},
+                ],
+            },
+        },
+    }
+    deny = _global_deny(json.dumps(data).encode())
+    worker, _ = AgyAdapter().command(
+        _task(web=True), Path("/test/work"), existing_deny=deny
+    )
+    assert worker.session_file is not None
+    assert json.loads(worker.session_file[1]) == {
+        "permissions": {
+            "deny": ["command(printf)", "read_url(*)", "mcp(*)"],
+        }
+    }
+
+
+def test_agy_keeps_full_native_result_and_typed_tool_permission_warning():
+    step = {
+        "event": "step_update",
+        "step_update": {
+            "state": "ERROR",
+            "tool_info": {
+                "name": "run_command",
+                "error": {
+                    "type": "PERMISSION_DENIED",
+                    "message": "Workspace policy rejected it",
+                },
+            },
+        },
+    }
+    result = AgyAdapter().parse(_output(_init(), step, _result()), _task(web=True))
+    assert result.error is None
+    assert result.response == RESPONSE and result.session_id == SESSION
+    assert result.model is None and result.usage == {"input_tokens": 100}
+    (warning,) = result.warnings
+    assert warning.code == "tool_permission_denied"
+    assert warning.detail and "Workspace policy rejected it" in warning.detail
+
+
+def test_agy_keeps_partial_text_and_known_id_on_crash():
+    step = {
+        "event": "step_update",
+        "step_update": {
+            "state": "ACTIVE",
+            "step_type": "agent_response",
+            "text_delta": "Some text 🌱",
+        },
+    }
+    result = AgyAdapter().parse(_output(_init(), step, returncode=-9), _task())
+    assert result.response == "Some text 🌱" and result.session_id == SESSION
+    assert result.error is not None and result.error.code == "worker_failed"
+
+    conflict = AgyAdapter().parse(
+        _output(_init(), _result(conversation_id=OTHER)), _task()
+    )
+    assert conflict.session_id is None
+    assert conflict.error is not None and conflict.error.code == "session_unavailable"
+
+
+@pytest.mark.parametrize(
+    ("detail", "code", "field"),
+    [
+        (
+            "invalid model selection: --model foo-low conflicts with --effort=medium",
+            "unsupported_effort",
+            "effort",
+        ),
+        (
+            "invalid model selection: model foo is not recognized",
+            "model_unavailable",
+            "model",
+        ),
+        (
+            'warning: conversation "invalid" not found',
+            "session_unavailable",
+            "session_id",
+        ),
+        ("authentication required", "authentication_failed", None),
+    ],
+)
+def test_agy_categorizes_native_errors(detail, code, field):
+    result = AgyAdapter().parse(
+        _output(
+            _result(status="ERROR", error=detail, response="", conversation_id=""),
+            returncode=1,
+        ),
+        _task(),
+    )
+    assert result.error is not None
+    assert (result.error.code, result.error.field, result.error.detail) == (
+        code,
+        field,
+        detail,
+    )
+
+
+def test_agy_trims_native_profile_failure_and_preserves_actionable_reason():
+    actionable = (
+        "Failed to start: open profile/installation_id: operation not permitted"
+    )
+    stack = f"panic: failed to initialize\ngoroutine 1\ninternal/main.go:732\n{actionable}\nother Go line\n"
+    result = AgyAdapter().parse(_output(stderr=stack.encode(), returncode=1), _task())
+    assert result.error is not None and result.error.code == "worker_start_failed"
+    assert result.error.detail == actionable
+    assert "permission to access the native agy profile" in result.error.remedy

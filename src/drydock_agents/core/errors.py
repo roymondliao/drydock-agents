@@ -51,6 +51,14 @@ _MESSAGES = {
         "Codex configuration could not be checked for dry-mode MCP settings. No worker was started.",
         "Check the effective configuration with codex mcp list in the runner environment.",
     ),
+    "agy_profile_unavailable": (
+        "agy could not start with the native profile in this runner environment.",
+        "Use a runner that has permission to access the native agy profile.",
+    ),
+    "agy_permissions_unavailable": (
+        "agy did not provide its native permissions. No worker was started.",
+        "Check that agy can report its CLI permissions in this runner environment.",
+    ),
     "recursive_dispatch": (
         "A worker attempted to launch another runner. No nested worker was started.",
         "Return the remaining work to the main agent so it can dispatch it directly.",
@@ -115,6 +123,10 @@ _MESSAGES = {
         "{backend} reconnected and this round completed successfully.",
         "Use the returned response. This round does not need to be dispatched again.",
     ),
+    "agy_web_search_available": (
+        "agy can still use its native search_web tool with web=false.",
+        "Use a backend that can disable web search if the task requires it.",
+    ),
     "worker_failed": (
         "The harness reported a failure or exited abnormally.",
         "Check the response, exit information and workspace before deciding which work to retry.",
@@ -138,6 +150,9 @@ def diagnostic(code: str, **context) -> Diagnostic:
     public_code = {
         "model_connection_failed": "worker_start_failed",
         "worker_reconnected": "worker_warning",
+        "agy_web_search_available": "worker_warning",
+        "agy_profile_unavailable": "worker_start_failed",
+        "agy_permissions_unavailable": "configuration_invalid",
         "codex_dry_config_unavailable": "configuration_invalid",
         "resume_workspace_unavailable": "workspace_unavailable",
         "resume_session_unavailable": "session_unavailable",

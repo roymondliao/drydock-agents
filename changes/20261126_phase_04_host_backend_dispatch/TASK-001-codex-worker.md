@@ -41,7 +41,7 @@ scope: codex-worker
 
 ## Out of scope
 
-agy worker adapter 排在 v1.1。
+agy worker adapter 見 [TASK-003](./TASK-003-agy-worker.md)。
 
 ## Implementation record
 

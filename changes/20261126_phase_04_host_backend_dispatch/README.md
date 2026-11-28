@@ -7,6 +7,7 @@ depends_on: [FEATURE-20261126-PHASE-02-SESSION-CONTINUATION]
 related_features: [FEATURE-20261126-PHASE-01-ISOLATED-RESPONSE]
 scope:
   - codex-worker
+  - agy-worker
   - host-plugins
 ---
 
@@ -14,7 +15,7 @@ scope:
 
 ## 需求目標
 
-讓 Claude Code、Codex 與 agy host 安裝共用派工 skill。加入 Codex worker adapter，讓 main agent 可以選擇 Claude Code 或 Codex worker，透過同一組操作取得回覆與續接。[Plugin 發行方式](../../docs/Dry-Mode-Worker.md#在-main-agent-安裝派工-skill)
+讓 Claude Code、Codex 與 agy host 安裝共用派工 skill。加入 Codex 與 agy worker adapters，讓 main agent 可以選擇 Claude Code、Codex 或 agy worker，透過同一組操作取得回覆與續接。[Plugin 發行方式](../../docs/Dry-Mode-Worker.md#在-main-agent-安裝派工-skill)
 
 ## 文件與閱讀順序
 
@@ -28,7 +29,7 @@ scope:
 
 ## 功能需求
 
-新增 Codex worker adapter，沿用 Phase 1 的 discovery、runner 與結果格式，以及 Phase 2 的 CLI／MCP 續接契約。三個 main-agent host 透過原生 plugin 取得同一份派工 skill，各依 host 支援的入口派工並收取回覆。agy 在本階段只作為 host，其 worker adapter 排在 v1.1。
+新增 Codex 與 agy worker adapters，沿用 Phase 1 的 discovery、runner 與結果格式，以及 Phase 2 的 CLI／MCP 續接契約。三個 main-agent host 透過原生 plugin 取得同一份派工 skill，各依 host 支援的入口派工並收取回覆。agy 的 session 級 dry 與 web 邊界見 [LLD](./LLD.md#agy-worker)。
 
 ## 設計決策與實作任務
 
@@ -36,6 +37,7 @@ scope:
 | --- | --- | --- | --- |
 | [TASK-001](./TASK-001-codex-worker.md) | 接入 Codex worker | Phase 2 | completed |
 | [TASK-002](./TASK-002-host-plugins.md) | 從各 host 安裝及派工 | Phase 2，可先用 Claude worker | blocked |
+| [TASK-003](./TASK-003-agy-worker.md) | 接入 agy worker | Phase 2 | completed |
 
 ## 驗收條件
 
@@ -50,4 +52,4 @@ scope:
 
 ## Delivery evidence
 
-Codex adapter 與三種原生 plugin 已實作。Claude 與 Codex host 的實際兩輪已通過。agy 的 CLI 路徑在原生設定讀取前遭沙箱阻擋，MCP 路徑受既有 deny 拒絕。詳見 [本次驗收](./ACCEPTANCE.md)。
+Codex、agy adapters 與三種原生 plugin 已實作。Claude 與 Codex host 的實際兩輪已通過。直接本機 agy worker 的 start 和 resume 已通過。agy host 啟動巢狀 agy 遭原生沙箱拒絕讀取 profile，MCP 路徑仍受既有 deny 拒絕。詳見 [本次驗收](./ACCEPTANCE.md)。

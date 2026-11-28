@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -11,6 +12,9 @@ class Command:
     argv: tuple[str, ...]
     cwd: Path
     env_overrides: dict[str, str] | None = None
+    encode_input: Callable[[str], str] | None = None
+    accept_input: Callable[[bytes], bool] | None = None
+    session_file: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)

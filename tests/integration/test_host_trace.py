@@ -1,5 +1,6 @@
 import json
 
+import pytest
 from host_plugin_acceptance import verify_trace
 
 MARKER = "HOST-abcd1234"
@@ -27,9 +28,10 @@ def _jsonl(events):
     return "\n".join(json.dumps(event) for event in events)
 
 
-def test_trace_requires_real_two_round_results_with_same_binding():
+@pytest.mark.parametrize("backend", ["claude", "agy"])
+def test_trace_requires_real_two_round_results_with_same_binding(backend):
     response = {
-        "backend": "claude",
+        "backend": backend,
         "session_id": "session-a",
         "workspace": "/test/work",
         "status": "completed",
@@ -44,7 +46,7 @@ def test_trace_requires_real_two_round_results_with_same_binding():
         ),
         _command(
             "/test/dry-worker backends --json",
-            [{"backend": "claude", "available": True}],
+            [{"backend": backend, "available": True}],
         ),
         _command(
             f"printf '%s' {MARKER} | '/test/dry-worker' start --json",
@@ -73,5 +75,5 @@ def test_trace_requires_real_two_round_results_with_same_binding():
         response | {"round": None},
     )
     completed = _jsonl(trace + [resume])
-    assert verify_trace("agy", completed, MARKER, backend="claude")["passed"]
+    assert verify_trace("agy", completed, MARKER, backend=backend)["passed"]
     assert not verify_trace("agy", completed, MARKER, backend="codex")["passed"]

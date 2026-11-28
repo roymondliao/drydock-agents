@@ -4,18 +4,19 @@
 
 ## 2026-11-28 檢驗摘要
 
-Phase 2 的續接（`617e6a6`）與 Phase 3 的中斷交接（`6ac8016`）已通過驗收。Phase 4 的 Codex worker（`311366f`）也已通過驗收。三個 host 中，Claude Code 與 Codex 完成兩輪派工，agy 尚未完成。
+Phase 2 的續接（`617e6a6`）與 Phase 3 的中斷交接（`6ac8016`）已通過驗收。Phase 4 已驗證 Codex 與 agy 兩種新增 worker 的原生派工與續接。三個 host 中，Claude Code 與 Codex 完成兩輪派工，agy host 尚未完成。
 
-Reviewer 在 Phase 4 實作版本開啟兩個原生 CLI 測試旗標後重跑全套，**73 項通過**（155.31 秒）。Ruff、ty 與提交前檢查均通過。下表另外記錄使用者實際派工時會走到的 host 路徑。
+Reviewer 在加入 agy worker 後重跑完整回歸套件，**91 項通過**（174.31 秒）。Ruff 與 ty 也通過。agy 的合成權限測試使用免登入的替身，以下真實派工測試使用本機既有登入。
 
 | 實際 host → worker | 方法與觀察 | 結果 |
 | --- | --- | --- |
 | Claude Code → Codex | CLI-only bundle 由原生 `--plugin-dir` 載入。從 Skill 與 Bash 的工具紀錄比對兩輪完整 JSON、同一個 session 與 workspace。另測真實 MCP 完成通知。 | 通過 |
+| Claude Code → agy | 新的 Claude host 載入 CLI-only plugin，從實際工具紀錄核對 skill、discovery、首輪派工及未重送代號的追問。兩輪均回傳 `HOST-3de202ad`，同一個 agy conversation 及 workspace。 | 通過 |
 | Codex → Claude Code | 新的 Codex host 讀取暫存 profile 已安裝的派工 skill，以 CLI 完成兩輪。這次的正式登入實測確認了讀檔與派工。不同 profile 的自動 catalog 發現另以原生 `debug prompt-input` 核對。原生 Codex app-server 的 MCP 呼叫另測得到 `-32021` 與背景 CLI 指引。 | 通過 |
-| agy → 本機 backend | 既有登入能回答簡短問題。已安裝的 plugin 在新對話中被讀取，CLI discovery 成功。普通沙箱內，Codex 讀取 `~/.codex/config.toml` 收到 `Operation not permitted`，Claude 執行檔則無法由該 shell 的 PATH 找到。工作區 MCP 探測使用協定 2026-07-28，當次 client 能力沒有 Tasks，實際工具呼叫先被 host 的原生權限拒絕。 | skill 與 discovery 通過。預設沙箱下的兩輪真實派工受阻 |
-| CLI／支援 Tasks 的 STDIO client → 兩個 backend | 分別檢查原生 start、resume、本輪工具、失效 ID 與工作檔案。 | 通過 |
+| agy → 本機 backend | 新對話讀取已安裝的 skill，並完成 CLI discovery。agy 1.5.19 host 可找到 agy worker，但原生沙箱拒絕子行程開啟 `~/.gemini/antigravity-cli/installation_id`，首輪未取得 session。派工給 Codex 時同一沙箱拒絕讀取 `~/.codex/config.toml`，Claude 則無法從該 shell 的 PATH 找到。另測 workspace MCP 時，工具呼叫遭 host 的既有權限拒絕。 | skill 與 discovery 通過。預設沙箱下的兩輪派工受阻 |
+| CLI／支援 Tasks 的 STDIO client → Claude、Codex、agy | 逐一檢查原生 start、resume、失效 ID 與工作檔案。agy 另以 MCP → CLI → MCP 驗證同一份檔案和兩個隨機代號。 | 通過 |
 
-同一台機器，同一個帳號，就可能因發起派工的 host 或啟動模式得到不同結果。表中的 agy 指 main-agent host。它自身的登入已確認有效。原生 host 測試記錄與安裝方式見 [Phase 4 驗收](../changes/20261126_phase_04_host_backend_dispatch/ACCEPTANCE.md)與[plugin 安裝說明](../plugins/README.md)。
+表格左側的 agy 是發起派工的 main-agent host，右側的 agy 是由 runner 啟動的 worker。兩個方向使用各自的啟動環境。原生 host 測試記錄與安裝方式見 [Phase 4 驗收](../changes/20261126_phase_04_host_backend_dispatch/ACCEPTANCE.md)與[plugin 安裝說明](../plugins/README.md)。
 
 ## 安裝與辨識 backend
 
@@ -25,11 +26,11 @@ export PATH="$PWD/.venv/bin:$PATH"
 .venv/bin/dry-worker backends --json
 ```
 
-核對每列的 `installed`、`available` 與 `reason`。這台機器上的 Claude Code 和 Codex 應可派工。agy 在 Phase 4 作為 main-agent host，安裝了 agy CLI 時，worker discovery 應仍回報 `adapter_missing`。Runner 沿用 harness 的本機登入與原生權限。
+核對每列的 `installed`、`available` 與 `reason`。在啟動 runner 的環境中可以找到 Claude Code、Codex 或 agy 時，對應的 worker 應出現 `installed: true` 與 `available: true`。各 harness 於實際派工時使用本機既有登入與原生權限。
 
 ## 親自走一次首輪與續接
 
-以下指令使用 zsh 或 bash，將輸出固定留在這次檢驗的暫存目錄。把 `backend` 改為 `codex` 後重跑，即可比較兩個 backend。兩次派工都透過實際 CLI。
+以下指令使用 zsh 或 bash，將輸出留在這次檢驗的暫存目錄。把 `backend` 改為 `codex` 或 `agy` 即可用同一套步驟驗證該 worker。兩次派工都透過實際 CLI。
 
 ```sh
 backend=claude
@@ -87,6 +88,43 @@ MCP 自動化中的「取得結果」使用標準 `tasks/get`。要檢查取消�
 在可受理 Tasks 的 host，分別記錄受理 handle 與終態結果。在缺少該能力的 host，`list_backends` 仍可用，派工前收到 `-32021`，應包含缺少的擴充名稱與該操作的 CLI 替代指引。為驗證 MCP 而送的請求應保留拒絕結果。已取得 handle 的工作由 host 跟進到終態。
 
 ## Phase 4 的原生 worker 與 host
+
+agy 1.5.19 的 reviewer 案例從 MCP `start(backend="agy")` 開始。首輪請 worker 記住一個隨機代號、在 `review.txt` 寫入另一個值，並給兩個雨天活動點子。從 CLI `resume` 只送追問與第二個代號，worker 正確回憶首輪代號並讀出檔案。最後經 MCP `resume` 取回兩個代號，兩次 MCP 操作有不同 taskId，三輪的原生 session ID 與 cwd 都相同。另用不存在的 UUID 追問時收到 `session_unavailable`，結果沒有回傳可誤用的新 ID。
+
+從 repo 根目錄可用以下簡短案例重跑 MCP 首輪與 CLI 續接。程式使用專案驗收用的 STDIO client，兩輪都啟動本機 agy。
+
+```sh
+PYTHONPATH=tests/integration .venv/bin/python - <<'PY'
+import asyncio, os, tempfile
+from pathlib import Path
+from uuid import uuid4
+from session_acceptance import ENTRY, binding, cli
+from tasks_stdio import mcp_stdio
+
+async def verify():
+    root = Path(tempfile.mkdtemp())
+    env = dict(os.environ, DRY_WORKER_WORKSPACE_ROOT=str(root / "workspaces"))
+    label = "AGY-" + uuid4().hex[:10]
+    async with mcp_stdio(ENTRY, root, env=env) as mcp:
+        task = await mcp.start(backend="agy", task=f"請記住 {label}，只回覆這個代號。")
+        first = (await mcp.terminal(task, timeout=180))["result"]["structuredContent"]
+    assert first["status"] == "completed" and label in first["response"], first
+    code, follow = await cli(env, root, "resume", "上輪的代號是什麼？", **binding(first))
+    assert code == 0 and binding(follow) == binding(first) and label in follow["response"], follow
+    print(follow["session_id"], follow["response"])
+
+asyncio.run(verify())
+PY
+```
+
+檢驗 `--web` 時發現第一版加入的 `read_url(*)` allow 會放寬本機既有 deny。修正後，adapter 用非互動的原生 `/permissions` 查詢已有規則，保留原有 CLI deny，並讓 agy 依該帳號的有效權限執行。實際受限帳號在開啟及關閉 `--web` 的兩輪都出現 curl 無法連線；允許、詢問與拒絕三種設定另用免登入 fixture 驗證。agy 本身仍可能提供 `search_web`，結果會提示呼叫端。[Antigravity 權限規則](https://antigravity.google/docs/permissions)
+
+可用下列指令重測。若原生規則允許連線，檢查回傳 workspace 的 `page.html` 是否有 `<title>Example Domain</title>`。若環境拒絕連線，核對 worker 回覆的 curl 退出碼與檔案內容。worker 回合的 `completed` 也可能表示它成功回報了工具錯誤。
+
+```sh
+printf '%s' '在一般沙箱用 curl -fsSL --max-time 8 https://example.com/ > page.html，回報 curl 的退出碼。' |
+  .venv/bin/dry-worker start --backend agy --web --json
+```
 
 Codex worker 使用本機既有登入、模型及原生權限。這個 driver 會先用 CLI 派工，再用 MCP 續接。
 
@@ -161,4 +199,4 @@ Reviewer 用 Codex 0.172.0 的 `codex exec --skip-git-repo-check --json` 從 std
 | 逐輪授權與可用工具 | 同一 Codex 對話經 CLI → MCP → CLI 保留兩個隨機代號與 `note.txt`。另以 `web=true` 查 Python PEP 20，原生 JSONL 出現 `web_search` 並回傳標題及官方連結。 |
 | 安裝後的發行物 | 使用 `uv build --offline --wheel` 成功建置 wheel，從 wheel 直接載入 backend discovery，驗證 Claude、Codex 與 agy 的派工狀態，以及隨附設定資源。 |
 
-本次未納入選用的 Skills over MCP 發行實驗。手動 Git patch 工作流程與 agy worker adapter 各有獨立範圍。
+選用的 Skills over MCP 發行實驗與手動 Git patch 工作流程另行驗收。

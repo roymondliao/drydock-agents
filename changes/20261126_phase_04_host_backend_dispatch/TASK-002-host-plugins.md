@@ -40,8 +40,8 @@ scope: host-plugins
 
 ## Out of scope
 
-agy worker adapter 排在 v1.1。
+agy worker adapter 見 [TASK-003](./TASK-003-agy-worker.md)。
 
 ## Implementation record
 
-共用 skill、三種原生 plugin 與 trace 驗證已實作。Claude 與 Codex host 兩輪通過。agy 已驗證原生安裝、讀 skill 與 discovery，沙箱與 MCP deny 阻擋兩輪派工。詳見 [驗收紀錄](./ACCEPTANCE.md)。
+共用 skill、三種原生 plugin 與 trace 驗證已實作。Claude 與 Codex host 兩輪通過。agy 已驗證原生安裝、讀 skill 與 discovery，巢狀 agy 已進入原生啟動，但沙箱禁止讀取 `installation_id`。既有 MCP deny 另阻擋 MCP 路徑。詳見 [驗收紀錄](./ACCEPTANCE.md)。
