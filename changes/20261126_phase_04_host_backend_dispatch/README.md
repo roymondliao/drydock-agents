@@ -1,7 +1,7 @@
 ---
 id: FEATURE-20261126-PHASE-04-HOST-BACKEND-DISPATCH
 title: "Phase 4｜在不同 host 派工給可用的 backend"
-status: planned
+status: blocked
 created: 2026-11-26
 depends_on: [FEATURE-20261126-PHASE-02-SESSION-CONTINUATION]
 related_features: [FEATURE-20261126-PHASE-01-ISOLATED-RESPONSE]
@@ -20,10 +20,11 @@ scope:
 
 | 文件 | 責任 | 狀態 |
 | --- | --- | --- |
-| [README](./README.md) | 需求、範圍、整體驗收與 task 相依關係 | planned |
+| [README](./README.md) | 需求、範圍、整體驗收與 task 相依關係 | blocked |
 | [System Design](./DESIGN.md) | 系統邊界與元件責任 | draft |
 | [LLD](./LLD.md) | 介面、執行流程與驗證契約 | draft |
-| `TASK-*.md` | 各項實作、檔案範圍與驗收 | planned |
+| `TASK-*.md` | 各項實作、檔案範圍與驗收 | 見 task |
+| [ACCEPTANCE](./ACCEPTANCE.md) | 本次實測、重跑命令與阻擋 | recorded |
 
 ## 功能需求
 
@@ -33,15 +34,15 @@ scope:
 
 | Task | 交付範圍 | 前置依賴 | 狀態 |
 | --- | --- | --- | --- |
-| [TASK-001](./TASK-001-codex-worker.md) | 接入 Codex worker | Phase 2 | planned |
-| [TASK-002](./TASK-002-host-plugins.md) | 從各 host 安裝及派工 | Phase 2，可先用 Claude worker | planned |
+| [TASK-001](./TASK-001-codex-worker.md) | 接入 Codex worker | Phase 2 | completed |
+| [TASK-002](./TASK-002-host-plugins.md) | 從各 host 安裝及派工 | Phase 2，可先用 Claude worker | blocked |
 
 ## 驗收條件
 
 - [ ] 在有 shell 權限的 host 驗證純 CLI 路徑：安裝本機 plugin 指引，停用 dry-worker 的 MCP 連線，從新 session 透過 CLI 查詢 backend、派工並取回全文。另以未安裝 plugin 的環境直接執行已安裝的 CLI，確認命令可獨立使用。派工 skill 只載入 main-agent host。
 - [ ] 逐 host 記錄安裝來源、host 版本、所選 backend、Tasks 能力，以及 start／resume 的實際入口和結果。遇到 `-32021` 時確認本輪尚未啟動；允許改走背景 CLI 時，保留原操作與續接資訊。
-- [ ] Claude、Codex 各能從非 Git workspace 完成 start 與 resume。兩輪使用相同的原生 ID 與 cwd，追問能使用前文。覆蓋跨入口及至少一組 host 與 worker 不同的組合。
-- [ ] 對每個 backend 核對實際工具、檔案與網路邊界、有效模型與 effort，以及設定錯誤、session 失效與程序中斷。記錄 host、CLI 版本、安裝方式與各路徑結果。
+- [x] Claude、Codex 各能從非 Git workspace 完成 start 與 resume。兩輪使用相同的原生 ID 與 cwd，追問能使用前文。覆蓋跨入口及至少一組 host 與 worker 不同的組合。
+- [x] 對每個 backend 核對實際工具、檔案與網路邊界、有效模型與 effort，以及設定錯誤、session 失效與程序中斷。記錄 host、CLI 版本、安裝方式與各路徑結果。
 
 ## 選用實驗：Skills over MCP
 
@@ -49,4 +50,4 @@ scope:
 
 ## Delivery evidence
 
-待驗收。
+Codex adapter 與三種原生 plugin 已實作。Claude 與 Codex host 的實際兩輪已通過。agy 的 CLI 路徑在原生設定讀取前遭沙箱阻擋，MCP 路徑受既有 deny 拒絕。詳見 [本次驗收](./ACCEPTANCE.md)。

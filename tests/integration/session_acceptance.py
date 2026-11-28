@@ -55,6 +55,8 @@ async def cli(env, cwd, operation, prompt, **options):
     arguments = []
     for key, value in options.items():
         option = "--" + key.replace("_", "-")
+        if value is False:
+            continue
         if value is True:
             arguments.append(option)
         else:

@@ -28,7 +28,7 @@ async def test_backend_path_version_and_failure_independence(tmp_path, monkeypat
         and claude.executable == str(tmp_path / "claude")
     )
     assert claude.version == "2.1.332"
-    assert codex.version == "0.147.0" and codex.reason == "adapter_missing"
+    assert codex.version == "0.147.0" and codex.available and codex.reason is None
     assert agy.installed and not agy.available and agy.version is None
     assert agy.reason == "adapter_missing" and agy.remedy
     install(tmp_path, "claude", "echo '2.1.331 (Claude Code)'")

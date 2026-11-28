@@ -1,0 +1,6 @@
+{
+  "name": "drydock-agents",
+  "version": "0.1.0",
+  "description": "Dispatch and resume local dry workers from Codex.",
+  "skills": "./skills/"
+}

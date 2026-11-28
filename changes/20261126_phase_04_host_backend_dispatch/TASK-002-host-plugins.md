@@ -1,7 +1,7 @@
 ---
 id: TASK-002
 title: "從各 host 安裝及派工"
-status: planned
+status: blocked
 phase: phase-04-host-backend-dispatch
 depends_on: []
 blocks: []
@@ -44,4 +44,4 @@ agy worker adapter 排在 v1.1。
 
 ## Implementation record
 
-待實作。
+共用 skill、三種原生 plugin 與 trace 驗證已實作。Claude 與 Codex host 兩輪通過。agy 已驗證原生安裝、讀 skill 與 discovery，沙箱與 MCP deny 阻擋兩輪派工。詳見 [驗收紀錄](./ACCEPTANCE.md)。

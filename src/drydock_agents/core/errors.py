@@ -47,6 +47,10 @@ _MESSAGES = {
         "The runner could not use its configuration: {reason}. No worker was started.",
         "Check {setting} in the runner environment or {path}, then retry.",
     ),
+    "codex_dry_config_unavailable": (
+        "Codex configuration could not be checked for dry-mode MCP settings. No worker was started.",
+        "Check the effective configuration with codex mcp list in the runner environment.",
+    ),
     "recursive_dispatch": (
         "A worker attempted to launch another runner. No nested worker was started.",
         "Return the remaining work to the main agent so it can dispatch it directly.",
@@ -69,7 +73,7 @@ _MESSAGES = {
     ),
     "resume_session_unavailable": (
         "The harness could not confirm continuation of the requested session.",
-        "Check the original session ID and the Claude profile used by the runner before retrying.",
+        "Check the original session ID and the native {backend} profile used by the runner before retrying.",
     ),
     "execution_timeout": (
         "The run reached its {timeout_s}-second time limit.",
@@ -103,6 +107,14 @@ _MESSAGES = {
         "The harness could not connect to the model service.",
         "Check connectivity from the runner environment before dispatching again.",
     ),
+    "worker_warning": (
+        "{backend} reported a native warning.",
+        "See warnings[].detail in this round's JSON result for the original warning.",
+    ),
+    "worker_reconnected": (
+        "{backend} reconnected and this round completed successfully.",
+        "Use the returned response. This round does not need to be dispatched again.",
+    ),
     "worker_failed": (
         "The harness reported a failure or exited abnormally.",
         "Check the response, exit information and workspace before deciding which work to retry.",
@@ -125,6 +137,8 @@ def diagnostic(code: str, **context) -> Diagnostic:
     # Operation-specific guidance shares the existing public codes.
     public_code = {
         "model_connection_failed": "worker_start_failed",
+        "worker_reconnected": "worker_warning",
+        "codex_dry_config_unavailable": "configuration_invalid",
         "resume_workspace_unavailable": "workspace_unavailable",
         "resume_session_unavailable": "session_unavailable",
     }.get(code, code)

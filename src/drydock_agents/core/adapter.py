@@ -35,4 +35,9 @@ class Adapter(Protocol):
         self, task: TaskResult, cwd: Path, *, session_id: str | None = None
     ) -> tuple[Command, dict]: ...
 
+    async def prepare_command(
+        self, task: TaskResult, cwd: Path, *, session_id: str | None = None
+    ) -> tuple[Command, dict]:
+        return self.command(task, cwd, session_id=session_id)
+
     def parse(self, output: Output, task: TaskResult) -> WorkerResult: ...

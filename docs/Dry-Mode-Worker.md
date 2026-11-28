@@ -123,7 +123,7 @@ Phase 4 另評估經 MCP 提供同一份派工 skill。已註冊本機 server �
 | Codex | `codex plugin marketplace add <source>`，再執行 `codex plugin add <plugin>@<marketplace>`。本機 0.172.0 已核對兩個子命令的 help。 |
 | agy | `agy plugin install <local-plugin-dir>`，也可使用符合其 plugin 結構的 GitHub repository URL。用 `agy plugin list` 確認。[官方安裝說明](https://antigravity.google/docs/cli/plugins) |
 
-發行物包含各 host 需要的 manifest 與目錄結構，以及 Claude Code、Codex 的 marketplace 索引。發行時提供可直接執行的完整指令與 runner 前置條件。驗收時從每個 host 的新 session 透過 skill 派出一個最小任務，同時確認 dry worker 沒有再次載入派工 skill。
+用 `python plugins/package.py <新目錄>` 產生三種 manifest、marketplace 索引與相同的 skill。驗證純 CLI 路徑時使用 `--cli-only`，正式 bundle 則提供本機 MCP 註冊。[安裝步驟](../plugins/README.md)
 
 ## 介面
 
@@ -259,13 +259,8 @@ Runner 用 backend 名稱從 registry 選取 adapter。各 adapter 隨附自己�
 
 **Codex**
 
-- 要關的 features：plugins、apps、plugin\_discovery\_prefetch、remote\_plugin、plugin\_sharing、browser\_use、browser\_use\_external、computer\_use、image\_generation、in\_app\_browser、skill\_search、skill\_mcp\_dependency\_install、multi\_agent。
-- `-c 'mcp_servers={}'` 不會關掉 MCP。table 是合併而不是取代，每個 server 都要各自關。
-- 不能對不存在的 server 寫 `enabled=false`。實際碰過寫了不存在的 server 後，啟動時出現 `account/read failed ... invalid data (code -32603)`。
-- 用 `-c features.<name>=false`，不用 `--disable`。舊版遇到不認得的 feature 時，`--disable` 會直接 exit 1。
-- `model_reasoning_summary=none` 讓輸出更乾淨。
-- Profile 格式跟版本有關：新版是獨立的 `dry.config.toml`，舊版是 `config.toml` 裡的 `[profiles.dry]`。
-- 專案裡的 `.codex/config.toml` 優先於 profile，可能重新啟用 MCP。
+- Adapter 停用 plugins、apps、hooks 與附加工具，並停用 skill 指令。使用 `project_doc_max_bytes=0` 排除專案 `AGENTS.md`。0.172.0 的使用者全域 `AGENTS.md` 仍可載入，結果標示 `context_filter=partial`。
+- 原生 `codex mcp list --json` 解析有效設定，只取啟用的 endpoint 名稱，以單次命令覆寫停用。原生登入、模型預設、沙箱與使用者權限持續適用。[Phase 4 驗收](../changes/20261126_phase_04_host_backend_dispatch/ACCEPTANCE.md)
 
 **Claude Code**
 

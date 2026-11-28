@@ -1,7 +1,7 @@
 ---
 id: TASK-001
 title: "接入 Codex worker"
-status: planned
+status: completed
 phase: phase-04-host-backend-dispatch
 depends_on: []
 blocks: []
@@ -36,8 +36,8 @@ scope: codex-worker
 
 ## Acceptance criteria
 
-- [ ] Claude、Codex 各能從非 Git workspace 完成 start 與 resume。兩輪使用相同的原生 ID 與 cwd，追問能使用前文。覆蓋跨入口及至少一組 host 與 worker 不同的組合。
-- [ ] 對每個 backend 核對實際工具、檔案與網路邊界、有效模型與 effort，以及設定錯誤、session 失效與程序中斷。記錄 host、CLI 版本、安裝方式與各路徑結果。
+- [x] Claude、Codex 各能從非 Git workspace 完成 start 與 resume。兩輪使用相同的原生 ID 與 cwd，追問能使用前文。覆蓋跨入口及至少一組 host 與 worker 不同的組合。
+- [x] 對每個 backend 核對實際工具、檔案與網路邊界、有效模型與 effort，以及設定錯誤、session 失效與程序中斷。記錄 host、CLI 版本、安裝方式與各路徑結果。
 
 ## Out of scope
 
@@ -45,4 +45,4 @@ agy worker adapter 排在 v1.1。
 
 ## Implementation record
 
-待實作。
+Codex adapter 已實作並驗證真實跨入口續接、逐輪 web／effort、診斷與原生串流重連及取消。公開 CLI 另驗證原生 worker SIGKILL、既有產物保留與沒有重送。合成原生沙箱驗證 workspace 內寫入、workspace 外拒絕，以及 loopback 網路拒絕。Claude 權限相關證據沿用早期 phase，驗收範圍見 [驗收紀錄](./ACCEPTANCE.md)。

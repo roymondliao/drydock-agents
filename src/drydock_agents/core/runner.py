@@ -88,7 +88,7 @@ class Runner:
                 )
                 result.workspace = str(workspace)
                 check_deadline()
-                command, result.permissions = adapter.command(
+                command, result.permissions = await adapter.prepare_command(
                     result, workspace, session_id=resume.session_id if resume else None
                 )
                 check_deadline()

@@ -2,7 +2,7 @@ from importlib.resources import files
 from pathlib import Path
 
 from drydock_agents.adapters.claude.output import parse_json_result
-from drydock_agents.core.adapter import Command, Output, WorkerResult
+from drydock_agents.core.adapter import Adapter, Command, Output, WorkerResult
 from drydock_agents.core.schemas import TaskResult
 
 BASE_TOOLS = ("Read", "Grep", "Glob", "Edit", "Write", "Bash")
@@ -10,7 +10,7 @@ WEB_TOOLS = ("WebFetch", "WebSearch")
 WEB_PERMISSION_RULES = (*WEB_TOOLS, "Bash(curl *)", "Bash(wget *)")
 
 
-class ClaudeAdapter:
+class ClaudeAdapter(Adapter):
     def command(
         self, task: TaskResult, cwd: Path, *, session_id: str | None = None
     ) -> tuple[Command, dict]:

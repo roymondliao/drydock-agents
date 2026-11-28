@@ -1,0 +1,166 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from drydock_agents.adapters.codex import CodexAdapter
+from drydock_agents.core.adapter import Output
+from drydock_agents.core.schemas import Status, TaskResult
+
+THREAD = "01a220a1-015e-79e1-a074-359fc76acf21"
+STARTED = {"type": "thread.started", "thread_id": THREAD}
+COMPLETED = {
+    "type": "turn.completed",
+    "usage": {"input_tokens": 25, "output_tokens": 9},
+}
+RECONNECT = {"type": "error", "message": "Reconnecting... 1/2"}
+
+
+@pytest.fixture
+def task():
+    return TaskResult(
+        status=Status.RUNNING,
+        backend="codex",
+        executable="/fixture/codex",
+        effort="backend_default",
+        web=False,
+        timeout_s=900,
+        host="fixture",
+    )
+
+
+def message(text, item_id="1"):
+    return {
+        "type": "item.completed",
+        "item": {"id": item_id, "type": "agent_message", "text": text},
+    }
+
+
+def output(*events, exit_code=0, stderr=b""):
+    return Output(
+        b"\n".join(json.dumps(event, ensure_ascii=False).encode() for event in events),
+        stderr,
+        exit_code,
+    )
+
+
+def test_codex_valid_final_turn_preserves_recoverable_stream_error(task):
+    result = CodexAdapter().parse(
+        output(
+            STARTED,
+            RECONNECT,
+            message("第一段 🌐"),
+            message("RECOVERY_OK\n", "2"),
+            COMPLETED,
+        ),
+        task,
+    )
+    assert result.error is None
+    assert result.session_id == THREAD
+    assert result.response == "第一段 🌐\n\nRECOVERY_OK\n"
+    assert result.usage == COMPLETED["usage"]
+    assert len(result.warnings) == 1
+    assert result.warnings[0].severity == "warning"
+    assert result.warnings[0].detail == RECONNECT["message"]
+    assert result.warnings[0].code == "worker_warning"
+    assert "completed successfully" in result.warnings[0].message
+    assert "Use the returned response" in result.warnings[0].remedy
+
+
+def test_codex_generic_warning_points_to_json_detail(task):
+    warning = {"type": "warning", "message": "Native metadata warning"}
+    result = CodexAdapter().parse(
+        output(STARTED, warning, message("OK"), COMPLETED), task
+    )
+    assert result.error is None
+    (notice,) = result.warnings
+    assert notice.code == "worker_warning"
+    assert notice.detail == warning["message"]
+    assert "warnings[].detail" in notice.remedy
+
+
+@pytest.mark.parametrize(
+    "exit_code, terminal",
+    [
+        (0, {"type": "turn.failed", "error": {"message": "terminal native failure"}}),
+        (7, COMPLETED),
+    ],
+)
+def test_codex_terminal_turn_failure_or_nonzero_exit(task, exit_code, terminal):
+    result = CodexAdapter().parse(
+        output(STARTED, RECONNECT, message("partial"), terminal, exit_code=exit_code),
+        task,
+    )
+    assert result.error is not None and result.error.code == "worker_failed"
+    assert result.response == "partial"
+    assert result.session_id == THREAD
+
+
+def test_codex_malformed_tail_and_no_id_are_visible(task):
+    raw = output(STARTED, message("部分"))
+    result = CodexAdapter().parse(
+        Output(raw.stdout + b'\n{"unfinished":', b"", 0), task
+    )
+    assert result.error is not None and result.error.code == "worker_output_invalid"
+    assert result.response == "部分"
+    without_id = CodexAdapter().parse(output(message("部分"), COMPLETED), task)
+    assert (
+        without_id.error is not None and without_id.error.code == "session_unavailable"
+    )
+
+
+@pytest.mark.parametrize(
+    "stderr, code",
+    [
+        (
+            b"Error: no rollout found for thread id 000 (code -32600)",
+            "session_unavailable",
+        ),
+        (b"HTTP 401 Unauthorized", "authentication_failed"),
+        (
+            b"[ReasoningEffortParam] [reasoning.effort] [invalid_enum_value] Invalid value",
+            "unsupported_effort",
+        ),
+    ],
+)
+def test_codex_native_stderr_diagnostics(task, stderr, code):
+    result = CodexAdapter().parse(output(exit_code=1, stderr=stderr), task)
+    assert result.error is not None and result.error.code == code
+    if code == "session_unavailable":
+        assert "codex profile" in result.error.remedy
+        assert "Claude" not in result.error.remedy
+
+
+def test_codex_command_has_round_settings_and_preserves_native_policy(
+    task, tmp_path: Path
+):
+    adapter = CodexAdapter()
+    initial, permissions = adapter.command(task, tmp_path)
+    assert initial.argv[:4] == (
+        "/fixture/codex",
+        "exec",
+        "--skip-git-repo-check",
+        "--json",
+    )
+    assert 'web_search="disabled"' in initial.argv
+    assert "project_doc_max_bytes=0" in initial.argv
+    assert "features.hooks=false" in initial.argv
+    assert "skills.include_instructions=false" in initial.argv
+    assert not any(
+        "sandbox" in arg or "approval" in arg or "model" in arg for arg in initial.argv
+    )
+    assert initial.env_overrides == {"DRY_WORKER_DEPTH": "1"}
+    assert permissions["context_filter"] == "partial"
+    assert "global_agents_instructions" in permissions["context_limitations"]
+
+    resumed, _ = adapter.command(
+        task.model_copy(update={"web": True, "model": "new-model", "effort": "high"}),
+        tmp_path,
+        session_id=THREAD,
+    )
+    assert resumed.argv[1:3] == ("exec", "resume")
+    assert resumed.argv[-4:] == ("--model", "new-model", THREAD, "-")
+    assert (
+        'web_search="live"' in resumed.argv
+        and 'model_reasoning_effort="high"' in resumed.argv
+    )

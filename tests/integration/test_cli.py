@@ -11,14 +11,22 @@ RESPONSE = f"第一段 🌱\n\n{PROMPT}\n第二段　再見。\n"
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "backend, expected",
+    [("agy", "does not support"), ("codex", "cannot find")],
+)
 async def test_unsupported_backend_fails_with_stdin_still_open(
-    fixture_entry, fixture_env
+    fixture_entry, fixture_env, backend, expected
 ):
+    if backend == "agy":
+        executable = fixture_env / "bin/agy"
+        executable.write_text("#!/bin/sh\necho 1.5.17\n")
+        executable.chmod(0o700)
     cli = await asyncio.create_subprocess_exec(
         *fixture_entry,
         "start",
         "--backend",
-        "codex",
+        backend,
         "--json",
         cwd=fixture_env,
         stdin=asyncio.subprocess.PIPE,
@@ -30,8 +38,10 @@ async def test_unsupported_backend_fails_with_stdin_still_open(
         assert cli.stdout is not None and cli.stderr is not None
         error = json.loads(await cli.stdout.read())["error"]
         assert error["code"] == "backend_unavailable"
-        assert "claude" in error["message"]
-        assert "does not support" in (await cli.stderr.read()).decode()
+        assert error["backend"] == backend
+        assert "claude" in error["supported"]
+        assert expected in error["message"]
+        assert expected in (await cli.stderr.read()).decode()
         assert not (fixture_env / "workspaces").exists()
     finally:
         if cli.returncode is None:
