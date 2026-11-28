@@ -1,7 +1,7 @@
 ---
 id: TASK-001
 title: "從 CLI 續接原生 session"
-status: planned
+status: completed
 phase: phase-02-session-continuation
 depends_on: []
 blocks: [TASK-002]
@@ -38,10 +38,10 @@ scope: resume-session
 
 ## Acceptance criteria
 
-- [ ] CLI 以原生 session ID 與原 workspace 完成追問，取得引用前文的全文。兩輪均已回收 worker，原檔案可讀。
-- [ ] 省略 web、model 或 effort 時套用本輪預設。明確指定時只傳本輪授權及覆寫。
-- [ ] 首輪 JSON 的 `round` 維持 1。續接回傳原 session ID 與 workspace，`round` 為 null。
-- [ ] 失效或不符的 session ID、不可用的 workspace 與登入失敗分別回報診斷及下一步。失敗時保留可取得的輸出與既有成果。
+- [x] CLI 以原生 session ID 與原 workspace 完成追問，取得引用前文的全文。兩輪均已回收 worker，原檔案可讀。
+- [x] 省略 web、model 或 effort 時套用本輪預設。明確指定時只傳本輪授權及覆寫。
+- [x] 首輪 JSON 的 `round` 維持 1。續接回傳原 session ID 與 workspace，`round` 為 null。
+- [x] 失效或不符的 session ID、不可用的 workspace 與登入失敗分別回報診斷及下一步。失敗時保留可取得的輸出與既有成果。
 
 ## Out of scope
 
@@ -49,4 +49,4 @@ MCP 入口由 TASK-002 交付。並行對話與交接由 Phase 3 驗收。
 
 ## Implementation record
 
-待實作。
+完整的原生與 fixture 證據、重現指令及尚未驗證項目見[驗收紀錄](./ACCEPTANCE.md)。

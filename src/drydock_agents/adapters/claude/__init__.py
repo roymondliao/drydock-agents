@@ -11,7 +11,9 @@ WEB_PERMISSION_RULES = (*WEB_TOOLS, "Bash(curl *)", "Bash(wget *)")
 
 
 class ClaudeAdapter:
-    def command(self, task: TaskResult, cwd: Path) -> tuple[Command, dict]:
+    def command(
+        self, task: TaskResult, cwd: Path, *, session_id: str | None = None
+    ) -> tuple[Command, dict]:
         tools = BASE_TOOLS + WEB_TOOLS if task.web else BASE_TOOLS
         dry_settings = files("drydock_agents.adapters.claude").joinpath(
             "dry-settings.json"
@@ -30,6 +32,8 @@ class ClaudeAdapter:
             "--settings",
             dry_settings.read_text(encoding="utf-8"),
         )
+        if session_id is not None:
+            argv += ("--resume", session_id)
         if task.model is not None:
             argv += ("--model", task.model)
         # Claude's Edit rule covers Write and anchors at the worker's starting cwd.

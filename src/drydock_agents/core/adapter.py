@@ -31,6 +31,8 @@ class WorkerResult:
 
 
 class Adapter(Protocol):
-    def command(self, task: TaskResult, cwd: Path) -> tuple[Command, dict]: ...
+    def command(
+        self, task: TaskResult, cwd: Path, *, session_id: str | None = None
+    ) -> tuple[Command, dict]: ...
 
     def parse(self, output: Output, task: TaskResult) -> WorkerResult: ...

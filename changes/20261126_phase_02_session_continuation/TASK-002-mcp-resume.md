@@ -1,7 +1,7 @@
 ---
 id: TASK-002
 title: "MCP 背景續接與跨入口驗收"
-status: planned
+status: completed
 phase: phase-02-session-continuation
 depends_on: [TASK-001]
 blocks: []
@@ -29,7 +29,7 @@ MCP 背景續接與跨入口驗收。
 
 - `src/drydock_agents/interfaces/mcp_server.py`
 - `src/drydock_agents/core/errors.py`
-- `tests/integration/test_mcp.py`、`tests/integration/codex_acceptance.py` 及相關 fixtures
+- `tests/integration/test_resume.py`、`tests/integration/session_acceptance.py` 及相關 fixtures
 
 ## Validation
 
@@ -37,9 +37,9 @@ MCP 背景續接與跨入口驗收。
 
 ## Acceptance criteria
 
-- [ ] MCP resume 回傳新 handle，host 可繼續工作並以 `tasks/get` 取得追問全文。兩筆 MCP handle 不同，三輪的原生 ID 與 workspace 相同。
-- [ ] CLI 與 MCP 對等交付本輪的回覆、警告與錯誤。透過另一入口追問時保有前文，並可使用原檔案。
-- [ ] 缺少 Tasks 能力時原生 worker 啟動次數為零，`-32021` 保留所缺能力。允許替代入口時，背景 CLI 使用原 ID 及 workspace 完成本次追問。
+- [x] MCP resume 回傳新 handle，host 可繼續工作並以 `tasks/get` 取得追問全文。兩筆 MCP handle 不同，三輪的原生 ID 與 workspace 相同。
+- [x] CLI 與 MCP 對等交付本輪的回覆、警告與錯誤。透過另一入口追問時保有前文，並可使用原檔案。
+- [x] 缺少 Tasks 能力時原生 worker 啟動次數為零，`-32021` 保留所缺能力。允許替代入口時，背景 CLI 使用原 ID 及 workspace 完成本次追問。
 
 ## Out of scope
 
@@ -47,4 +47,4 @@ MCP 背景續接與跨入口驗收。
 
 ## Implementation record
 
-待實作。
+完整的原生與 fixture 證據、重現指令及尚未驗證項目見[驗收紀錄](./ACCEPTANCE.md)。

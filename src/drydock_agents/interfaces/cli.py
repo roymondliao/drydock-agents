@@ -20,6 +20,7 @@ from drydock_agents.core.errors import (
 from drydock_agents.core.runner import Runner
 from drydock_agents.core.schemas import (
     TIMEOUT_SECONDS,
+    ResumeRequest,
     StartRequest,
     Status,
     TaskResult,
@@ -131,6 +132,49 @@ def start(
 ) -> None:
     """Read a task from stdin and wait for the first worker response."""
 
+    _run_round(
+        StartRequest,
+        as_json,
+        backend=backend,
+        model=model,
+        effort=effort,
+        web=web,
+        timeout_s=timeout_s,
+    )
+
+
+@app.command()
+def resume(
+    backend: str = typer.Option(..., help="Backend from the previous result."),
+    session_id: str = typer.Option(..., "--session-id", help="Native session UUID."),
+    workspace: str = typer.Option(
+        ..., help="Absolute workspace path from the previous result."
+    ),
+    model: str | None = typer.Option(None, help="Override the model for this round."),
+    effort: str | None = typer.Option(None, help="Override the effort for this round."),
+    web: bool = typer.Option(False, "--web", help="Request web access for this round."),
+    timeout_s: int = typer.Option(
+        TIMEOUT_SECONDS, "--timeout-s", help="Round timeout in seconds."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Write machine-readable JSON."),
+) -> None:
+    """Send a follow-up from stdin to the original native session and workspace."""
+    _run_round(
+        ResumeRequest,
+        as_json,
+        backend=backend,
+        session_id=session_id,
+        workspace=workspace,
+        model=model,
+        effort=effort,
+        web=web,
+        timeout_s=timeout_s,
+    )
+
+
+def _run_round(
+    request_type: type[StartRequest], as_json: bool, *, backend: str, **options: object
+) -> None:
     async def dispatch(runner: Runner, request: StartRequest) -> TaskResult:
         loop = asyncio.get_running_loop()
         dispatch_task = asyncio.current_task()
@@ -163,13 +207,8 @@ def start(
                     "invalid_input", reason="task input must be UTF-8", field="task"
                 )
             ) from exc
-        request = StartRequest(
-            task=task,
-            backend=backend,
-            model=model,
-            effort=effort,
-            web=web,
-            timeout_s=timeout_s,
+        request = request_type.model_validate(
+            {"task": task, "backend": backend, **options}
         )
         result = asyncio.run(dispatch(runner, request))
         _result(result, as_json)

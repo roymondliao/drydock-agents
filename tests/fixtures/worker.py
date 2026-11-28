@@ -18,10 +18,34 @@ if sys.argv[1:] == ["grandchild"]:
     time.sleep(3600)
     sys.exit()
 
-assert not list(Path.cwd().iterdir())
-assert os.environ["DRY_WORKER_DEPTH"] == "1"
+resume = "--resume" in sys.argv
+session_id = (
+    "33696e60-5377-433e-b659-b382988fe012"
+    if os.environ.get("FIXTURE_SESSION_CONTINUATION")
+    else "fixture-session"
+)
 prompt = sys.stdin.buffer.read().decode("utf-8")
-Path("received.txt").write_bytes(prompt.encode("utf-8"))
+response = "第一段 🌱\n\n" + prompt + "\n第二段　再見。\n"
+if resume:
+    if launch_log := os.environ.get("FIXTURE_RESUME_LAUNCH_LOG"):
+        with Path(launch_log).open("a", encoding="utf-8") as log:
+            log.write("resume\n")
+    provided = sys.argv[sys.argv.index("--resume") + 1]
+    if provided != session_id:
+        print(f"No conversation found with session ID: {provided}", file=sys.stderr)
+        sys.exit(1)
+    original = Path("received.txt").read_bytes().decode("utf-8")
+    response = original + "\n追問：" + prompt
+    if os.environ.get("FIXTURE_CAPTURE_RESUME"):
+        Path("resume-argv.json").write_text(json.dumps(sys.argv[1:]))
+    if os.environ.get("FIXTURE_MISMATCH"):
+        session_id = "626ad25f-c5a4-4b24-9df9-b973bf68143e"
+    if os.environ.get("FIXTURE_MISSING_SESSION"):
+        session_id = None
+else:
+    assert not list(Path.cwd().iterdir())
+    Path("received.txt").write_bytes(prompt.encode("utf-8"))
+assert os.environ["DRY_WORKER_DEPTH"] == "1"
 if expected_profile := os.environ.get("FIXTURE_EXPECT_NATIVE_PROFILE"):
     assert os.environ["CLAUDE_CONFIG_DIR"] == expected_profile
 if termination := os.environ.get("FIXTURE_SIGKILL_OUTPUT"):
@@ -86,8 +110,8 @@ print(
             ]
             if os.environ.get("FIXTURE_PERMISSION_DENIAL")
             else [],
-            "session_id": "fixture-session",
-            "result": "第一段 🌱\n\n" + prompt + "\n第二段　再見。\n",
+            "session_id": session_id,
+            "result": response,
             "usage": {"input_tokens": 11, "output_tokens": 22},
         },
         ensure_ascii=False,

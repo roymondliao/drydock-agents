@@ -10,8 +10,8 @@ from drydock_agents.interfaces import cli
 
 
 class FixtureAdapter(ClaudeAdapter):
-    def command(self, task, cwd):
-        command, metadata = super().command(task, cwd)
+    def command(self, task, cwd, *, session_id=None):
+        command, metadata = super().command(task, cwd, session_id=session_id)
         script = Path(__file__).with_name("worker.py")
         return replace(
             command, argv=(sys.executable, str(script), *command.argv[1:])

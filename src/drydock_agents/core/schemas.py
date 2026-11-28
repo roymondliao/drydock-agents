@@ -1,4 +1,6 @@
 from enum import StrEnum
+from pathlib import Path
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -43,6 +45,28 @@ class StartRequest(BaseModel):
         return value
 
 
+class ResumeRequest(StartRequest):
+    session_id: str
+    workspace: str
+
+    @field_validator("session_id")
+    @classmethod
+    def full_uuid(cls, value: str) -> str:
+        try:
+            if str(UUID(value)) == value.lower():
+                return value.lower()
+        except ValueError:
+            pass
+        raise ValueError("must be a full native session UUID")
+
+    @field_validator("workspace")
+    @classmethod
+    def absolute_workspace(cls, value: str) -> str:
+        if "\0" in value or not Path(value).is_absolute():
+            raise ValueError("must be an absolute workspace path")
+        return value
+
+
 class BackendInfo(BaseModel):
     backend: str
     executable: str | None = None
@@ -54,7 +78,7 @@ class BackendInfo(BaseModel):
 
 
 class TaskResult(BaseModel):
-    round: int = 1
+    round: int | None = 1
     status: Status
     backend: str
     executable: str

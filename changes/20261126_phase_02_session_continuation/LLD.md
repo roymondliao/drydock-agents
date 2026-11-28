@@ -8,7 +8,7 @@ status: draft
 
 ## Contract status
 
-本文件定義待實作的 CLI 與 MCP `resume`。首輪沿用 [Phase 1 的 start 與結果格式](../20261126_phase_01_isolated_response/LLD.md)。本階段支援的 worker backend 為 Claude。
+本文件定義 CLI 與 MCP `resume`。首輪沿用 [Phase 1 的 start 與結果格式](../20261126_phase_01_isolated_response/LLD.md)。本階段支援的 worker backend 為 Claude。
 
 ## 續接介面
 
@@ -28,6 +28,8 @@ printf '%s' '第二個做法遇到下雨，可以怎麼調整？' |
 
 CLI 預設輸出完整回答，`--json` 輸出結構化結果。MCP 的 `resume` 採用 `TaskConfig(mode="required")`。Host 取得新 `taskId` 後即可繼續工作，在背景依 `pollIntervalMs` 呼叫 `tasks/get`，將本輪結果送回 main agent。已取得 handle 的 host 應跟進該次呼叫，避免重複送出同一句追問。
 
+Main agent 必須傳回同一次結果中的綁定資料。Runner 驗證 workspace 與回傳的 session ID，原生對話查找由 Claude 處理。[Claude CLI 續接參數](https://code.claude.com/docs/en/cli-reference)
+
 ## Session lifecycle
 
 1. CLI 與 MCP 共用輸入驗證與 Runner 執行路徑。沿用 start 的 backend discovery、併行上限與遞迴防護。
@@ -43,7 +45,7 @@ CLI 預設輸出完整回答，`--json` 輸出結構化結果。MCP 的 `resume`
 | 欄位格式錯誤、backend 不可派工 | 沿用 `invalid_input` 或 `backend_unavailable`，指出應更正的欄位或可用 backend。 |
 | 原 workspace 不可用 | `workspace_unavailable` 說明原因，提示確認原路徑、root 或擁有者。保留既有檔案，避免誤用新 cwd。 |
 | Claude 找不到指定對話 | `session_unavailable` 說明無法續接，提示核對原 ID 與 Claude profile。由 main agent 決定是否另派新任務並提供必要脈絡。 |
-| 成功格式的原生輸出缺 ID，或回傳了不同的 ID | 保留可取得的文字並回報 `session_unavailable`，訊息指出缺少或不符的 ID。只有相符的結果才算成功續接。 |
+| 成功格式的原生輸出缺 ID，或回傳了不同的 ID | 保留可取得的文字並回報 `session_unavailable`，訊息指出缺少或不符的 ID，結果的 `session_id` 回傳 null 以免誤續接。只有相符的結果才算成功續接。 |
 | 登入失敗、逾時、工具遭拒 | 沿用 Phase 1 的專屬診斷、remedy 與 warnings，保留可確認的退出事實。 |
 | MCP client 缺少 Tasks 能力 | 保留協定錯誤 `-32021` 與 `data.requiredCapabilities`。訊息明示本輪尚未啟動。允許替代入口時，以同一組參數走背景 CLI `resume`；MCP 專項驗證則記錄拒絕結果。 |
 
@@ -58,3 +60,5 @@ CLI 沿用 Phase 1 退出碼，完成為 0，worker 執行失敗或逾時為 1�
 | MCP start → CLI resume → MCP resume | 在同一份原生設定與 workspace root 下跨入口追問。兩次 MCP 呼叫各有不同 handle，可分別取得全文；CLI 直接取得自己的結果，三輪使用同一原生 ID 與 cwd。 |
 | 缺少 Tasks 能力 | Legacy client 嘗試 MCP resume 得到 `-32021`，啟動次數為零。允許 fallback 時用 CLI resume 只執行一次該輪。 |
 | 失敗與工作檔案 | 分別以不存在的原生 ID、遺失或超出 root 的 cwd、登入失敗驗證不同診斷。以 fixture 核對原生回傳 ID 不符時無成功續接，既有成果保留，沒有自動改派。 |
+
+[實測、重現指令與未驗證項目](./ACCEPTANCE.md)

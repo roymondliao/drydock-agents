@@ -11,13 +11,14 @@ from mcp_types import MISSING_REQUIRED_CLIENT_CAPABILITY, CallToolRequestParams
 from pydantic import ValidationError, WithJsonSchema
 
 from drydock_agents.core.errors import (
-    MCP_TASKS_REQUIRED_MESSAGE,
+    mcp_tasks_required_message,
     WorkerError,
     validation_error,
 )
 from drydock_agents.core.runner import Runner
 from drydock_agents.core.schemas import (
     TIMEOUT_SECONDS,
+    ResumeRequest,
     StartRequest,
 )
 
@@ -43,14 +44,18 @@ class _WorkerTasks(TasksExtension):
             return await super().intercept_tool_call(params, context, call_next)
         except MCPError as exc:
             if (
-                params.name == "start"
+                params.name in ("start", "resume")
                 and exc.code == MISSING_REQUIRED_CLIENT_CAPABILITY
                 and isinstance(exc.data, dict)
                 and exc.data.get("requiredCapabilities")
                 == {"extensions": {TASKS_EXTENSION_ID: {}}}
             ):
                 raise MCPError(
-                    code=exc.code, message=MCP_TASKS_REQUIRED_MESSAGE, data=exc.data
+                    code=exc.code,
+                    message=mcp_tasks_required_message(
+                        "resume" if params.name == "resume" else "start"
+                    ),
+                    data=exc.data,
                 ) from exc
             raise
 
@@ -94,15 +99,49 @@ def make_server(runner: Runner) -> FastMCP:
         rejected before launch: report the missing Tasks capability. For a task
         that permits a CLI fallback, use dry-worker start in the host's background
         CLI. For an MCP-only test, report the error and stop."""
+        return await run_round(
+            StartRequest,
+            task=task,
+            backend=backend,
+            model=model,
+            effort=effort,
+            web=web,
+            timeout_s=timeout_s,
+        )
+
+    @server.tool(task=TaskConfig(mode="required"))
+    async def resume(
+        task: JsonString,
+        backend: JsonString,
+        session_id: JsonString,
+        workspace: JsonString,
+        model: JsonOptionalString = None,
+        effort: JsonOptionalString = None,
+        web: JsonBoolean = False,
+        timeout_s: JsonInteger = TIMEOUT_SECONDS,
+    ) -> dict:
+        """Send a follow-up to the original session and workspace as a background Task.
+
+        Supply backend, session_id, and workspace from the previous result.
+        Model, effort, web, and timeout apply only to this round.
+        A missing Tasks capability means no worker started. When fallback is
+        authorized, run dry-worker resume in the host's background CLI.
+        """
+        return await run_round(
+            ResumeRequest,
+            task=task,
+            backend=backend,
+            session_id=session_id,
+            workspace=workspace,
+            model=model,
+            effort=effort,
+            web=web,
+            timeout_s=timeout_s,
+        )
+
+    async def run_round(request_type: type[StartRequest], **options: Any) -> dict:
         try:
-            request = StartRequest(
-                task=task,
-                backend=backend,
-                model=model,
-                effort=effort,
-                web=web,
-                timeout_s=timeout_s,
-            )
+            request = request_type.model_validate(options)
             return (await runner.run(request)).model_dump(mode="json")
         except ValidationError as exc:
             return {

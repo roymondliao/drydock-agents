@@ -29,6 +29,17 @@ def _native_error(message: str, task: TaskResult) -> Diagnostic:
         )
     ):
         code, layer = "authentication_failed", "model_service"
+    elif task.round is None and any(
+        word in normalized
+        for word in (
+            "no conversation found",
+            "no session found",
+            "session not found",
+            "could not find session",
+            "unable to find session",
+        )
+    ):
+        code = "resume_session_unavailable"
     elif any(
         word in normalized
         for word in (
@@ -56,7 +67,10 @@ def _native_error(message: str, task: TaskResult) -> Diagnostic:
         code,
         detail=message,
         backend=task.backend,
-        field="effort" if code == "unsupported_effort" else None,
+        field={
+            "unsupported_effort": "effort",
+            "resume_session_unavailable": "session_id",
+        }.get(code),
         value=task.effort if code == "unsupported_effort" else None,
         host=task.host,
         layer=layer,

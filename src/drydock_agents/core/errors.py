@@ -5,11 +5,16 @@ from typing import Literal
 from pydantic import BaseModel, ValidationError
 
 
-MCP_TASKS_REQUIRED_MESSAGE = (
-    "此次 MCP 請求未宣告 io.modelcontextprotocol/tasks 背景任務能力，worker 尚未啟動。"
-    "若本次目的是驗證 MCP 派工，請回報此結果。"
-    "若任務允許改用 CLI，請透過 host 在背景執行 dry-worker start，並收取 stdout 與退出碼。"
-)
+def mcp_tasks_required_message(operation: Literal["start", "resume"]) -> str:
+    fallback = (
+        "，沿用原 backend、session ID 與 workspace" if operation == "resume" else ""
+    )
+    return (
+        "此次 MCP 請求未宣告 io.modelcontextprotocol/tasks 背景任務能力，worker 尚未啟動。"
+        "若本次目的是驗證 MCP 派工，請回報此結果。"
+        f"若任務允許改用 CLI，請透過 host 在背景執行 dry-worker {operation}"
+        f"{fallback}，並收取 stdout 與退出碼。"
+    )
 
 
 class Diagnostic(BaseModel):
@@ -57,6 +62,14 @@ _MESSAGES = {
     "workspace_unavailable": (
         "The runner could not prepare a private work directory. No worker was started.",
         "Choose a writable, owner-only workspace_root and retry.",
+    ),
+    "resume_workspace_unavailable": (
+        "The runner could not reuse the original private workspace. No worker was started.",
+        "Check the original workspace path, the configured workspace root, and ownership and permissions.",
+    ),
+    "resume_session_unavailable": (
+        "The harness could not confirm continuation of the requested session.",
+        "Check the original session ID and the Claude profile used by the runner before retrying.",
     ),
     "execution_timeout": (
         "The run reached its {timeout_s}-second time limit.",
@@ -109,8 +122,12 @@ def diagnostic(code: str, **context) -> Diagnostic:
     message, remedy = _MESSAGES[code]
     model = context.get("model")
     model_description = f"model {model}" if model else "the harness default model"
-    # Preserve the public process-start code for model connection failures.
-    public_code = "worker_start_failed" if code == "model_connection_failed" else code
+    # Operation-specific guidance shares the existing public codes.
+    public_code = {
+        "model_connection_failed": "worker_start_failed",
+        "resume_workspace_unavailable": "workspace_unavailable",
+        "resume_session_unavailable": "session_unavailable",
+    }.get(code, code)
     return Diagnostic(
         code=public_code,
         message=message.format(model_description=model_description, **context),

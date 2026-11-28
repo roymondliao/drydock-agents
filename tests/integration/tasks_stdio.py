@@ -46,9 +46,10 @@ class McpSession:
         return await self.receive(await self.send(method, params, modern=modern))
 
     async def start(self, **arguments):
-        reply = await self.request(
-            "tools/call", {"name": "start", "arguments": arguments}
-        )
+        return await self.call_task("start", **arguments)
+
+    async def call_task(self, tool, **arguments):
+        reply = await self.request("tools/call", {"name": tool, "arguments": arguments})
         result = reply["result"]
         assert result["resultType"] == "task" and result["taskId"], reply
         return result

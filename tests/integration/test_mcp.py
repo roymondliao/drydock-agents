@@ -18,7 +18,11 @@ async def test_required_tasks_handshake_handle_and_result(
         discovered = (await mcp.request("server/discover", {}))["result"]
         assert TASKS in discovered["capabilities"]["extensions"]
         listing = (await mcp.request("tools/list", {}))["result"]
-        assert {tool["name"] for tool in listing["tools"]} == {"start", "list_backends"}
+        assert {tool["name"] for tool in listing["tools"]} == {
+            "start",
+            "resume",
+            "list_backends",
+        }
         call = {"name": "start", "arguments": {"task": PROMPT, "backend": "claude"}}
         refused = await mcp.request("tools/call", call, modern=False)
         assert refused["error"]["code"] == -32021

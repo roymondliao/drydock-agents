@@ -7,12 +7,13 @@ from drydock_agents.core.discovery import Backend, Discovery
 from drydock_agents.core.errors import WorkerError, diagnostic
 from drydock_agents.core.execution import run_process
 from drydock_agents.core.schemas import (
+    ResumeRequest,
     StartRequest,
     Status,
     TaskResult,
 )
 from drydock_agents.core.settings import Settings, guard_recursion
-from drydock_agents.core.workspace import create_workspace
+from drydock_agents.core.workspace import create_workspace, resume_workspace
 
 
 class Runner:
@@ -32,7 +33,9 @@ class Runner:
         if len(self._active) >= self.settings.max_workers:
             raise WorkerError(diagnostic("worker_limit"))
 
+        resume = request if isinstance(request, ResumeRequest) else None
         result = TaskResult(
+            round=None if resume else 1,
             status=Status.ACCEPTED,
             backend=request.backend,
             executable=executable,
@@ -43,7 +46,9 @@ class Runner:
             timeout_s=request.timeout_s,
             host=self.host,
         )
-        worker = asyncio.create_task(self._perform(adapter, result, request.task))
+        worker = asyncio.create_task(
+            self._perform(adapter, result, request.task, resume)
+        )
         self._active.add(worker)
         try:
             await worker
@@ -58,7 +63,13 @@ class Runner:
             worker.cancel()
         await asyncio.gather(*workers, return_exceptions=True)
 
-    async def _perform(self, adapter: Adapter, result: TaskResult, prompt: str) -> None:
+    async def _perform(
+        self,
+        adapter: Adapter,
+        result: TaskResult,
+        prompt: str,
+        resume: ResumeRequest | None,
+    ) -> None:
         now = asyncio.get_running_loop().time
         started = now()
         deadline = started + result.timeout_s
@@ -70,10 +81,16 @@ class Runner:
         try:
             async with asyncio.timeout_at(deadline):
                 result.status = Status.PREPARING
-                workspace = create_workspace(self.settings.workspace_root, str(uuid4()))
+                workspace = (
+                    resume_workspace(self.settings.workspace_root, resume.workspace)
+                    if resume
+                    else create_workspace(self.settings.workspace_root, str(uuid4()))
+                )
                 result.workspace = str(workspace)
                 check_deadline()
-                command, result.permissions = adapter.command(result, workspace)
+                command, result.permissions = adapter.command(
+                    result, workspace, session_id=resume.session_id if resume else None
+                )
                 check_deadline()
                 result.status = Status.RUNNING
 
@@ -91,7 +108,9 @@ class Runner:
                 result.usage = outcome.usage
                 result.error = outcome.error
                 result.warnings.extend(outcome.warnings)
-                result.status = Status.FAILED if outcome.error else Status.COMPLETED
+                if resume:
+                    self._verify_session(result, resume.session_id)
+                result.status = Status.FAILED if result.error else Status.COMPLETED
                 check_deadline()
         except TimeoutError:
             result.status = Status.TIMED_OUT
@@ -112,3 +131,21 @@ class Runner:
             result.error = diagnostic("runner_failed")
         finally:
             result.elapsed_s = now() - started
+
+    @staticmethod
+    def _verify_session(result: TaskResult, requested: str) -> None:
+        reported = result.session_id
+        if reported is not None and reported.lower() == requested:
+            return
+        result.session_id = None
+        if result.error is None or (
+            result.error.code == "session_unavailable" and result.error.detail is None
+        ):
+            result.error = diagnostic(
+                "resume_session_unavailable",
+                field="session_id",
+                backend=result.backend,
+                host=result.host,
+                layer="harness",
+                detail=f"Expected session {requested}; harness returned {reported!r}.",
+            )
