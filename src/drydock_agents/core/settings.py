@@ -6,12 +6,13 @@ from pydantic import Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from drydock_agents.core.errors import WorkerError, diagnostic
+from drydock_agents.core import profiles
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="DRY_WORKER_", extra="forbid")
     workspace_root: Path = Field(
-        default_factory=lambda: Path.home() / ".cache/dry-worker/workspaces"
+        default_factory=lambda: profiles.account_home() / ".cache/dry-worker/workspaces"
     )
     max_workers: int = Field(default=4, ge=1)
 
@@ -19,7 +20,8 @@ class Settings(BaseSettings):
     def load(cls) -> Settings:
         path = Path(
             os.environ.get(
-                "DRY_WORKER_CONFIG", Path.home() / ".config/dry-worker/config.toml"
+                "DRY_WORKER_CONFIG",
+                profiles.account_home() / ".config/dry-worker/config.toml",
             )
         )
         try:

@@ -128,7 +128,9 @@ def test_path_rule_after_native_read(tmp_path: Path) -> None:
                 env = {
                     "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
                     "SHELL": "/bin/bash",
+                    "HOME": str(profile),
                     "CLAUDE_CONFIG_DIR": str(profile),
+                    "CLAUDE_SECURESTORAGE_CONFIG_DIR": str(profile),
                     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
                     "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{server.server_port}",
                     "ANTHROPIC_API_KEY": "local-fixture",

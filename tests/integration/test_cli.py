@@ -66,7 +66,7 @@ def test_cli_start_delivers_directly_without_records(worker_cli, fixture_env):
     assert workspace.parent == fixture_env / "workspaces"
     assert list(workspace.parent.rglob("*")) == [workspace, workspace / "received.txt"]
     assert "diagnostics" not in started
-    assert started["config_dir"] is None
+    assert started["config_dir"] == str(fixture_env / "account/.drydock-agents/claude")
     assert stat.S_IMODE(workspace.stat().st_mode) == 0o700
     assert started["permissions"]["policy"] == "native"
     get = worker_cli("get", "obsolete", "--json")
@@ -164,7 +164,10 @@ def test_unknown_version_and_existing_profile_allow_dispatch(
     )
     profile = str(fixture_env / "installed-claude-profile")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", profile)
-    monkeypatch.setenv("FIXTURE_EXPECT_NATIVE_PROFILE", profile)
+    monkeypatch.setenv(
+        "FIXTURE_EXPECT_NATIVE_PROFILE",
+        str(fixture_env / "account/.drydock-agents/claude"),
+    )
     monkeypatch.setenv("FIXTURE_UNKNOWN_VERSION", "1")
     started = worker_cli(
         "start", "--backend", "claude", "--json", prompt=PROMPT.encode()

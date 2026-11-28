@@ -5,6 +5,7 @@ from drydock_agents.adapters.codex.output import parse_jsonl_result
 from drydock_agents.core.adapter import Adapter, Command, Output, WorkerResult
 from drydock_agents.core.errors import WorkerError, diagnostic
 from drydock_agents.core.execution import run_process
+from drydock_agents.core.profiles import profile_command
 from drydock_agents.core.schemas import TaskResult
 
 DRY_FEATURES = (
@@ -46,7 +47,7 @@ async def _mcp_override(task: TaskResult, cwd: Path) -> tuple[str, ...]:
     )
     detail = "Codex could not list effective MCP endpoints."
     try:
-        output = await run_process(query)
+        output = await run_process(profile_command(query, task))
         if output.returncode == 0:
             detail = "Codex did not return a valid effective MCP listing."
             servers = json.loads(output.stdout)
@@ -96,7 +97,7 @@ class CodexAdapter(Adapter):
             argv += ("--model", task.model)
         if session_id is not None:
             argv += (session_id,)
-        return Command(argv + ("-",), cwd, WORKER_ENV), {
+        return profile_command(Command(argv + ("-",), cwd, WORKER_ENV), task), {
             "policy": "native",
             "context_filter": "partial",
             "context_limitations": ["global_agents_instructions"],

@@ -6,6 +6,7 @@ from drydock_agents.core.adapter import Adapter, Output
 from drydock_agents.core.discovery import Backend, Discovery
 from drydock_agents.core.errors import WorkerError, diagnostic
 from drydock_agents.core.execution import run_process
+from drydock_agents.core.profiles import profile_diagnostic, select_profile
 from drydock_agents.core.schemas import (
     ResumeRequest,
     StartRequest,
@@ -27,7 +28,6 @@ class Runner:
 
     async def run(self, request: StartRequest) -> TaskResult:
         adapter, executable = self.discovery.resolve(request.backend)
-        version = await self.discovery.version(executable)
         if self.closing:
             raise WorkerError(diagnostic("runner_closing"))
         if len(self._active) >= self.settings.max_workers:
@@ -39,7 +39,6 @@ class Runner:
             status=Status.ACCEPTED,
             backend=request.backend,
             executable=executable,
-            version=version,
             model=request.model,
             effort=request.effort or "backend_default",
             web=request.web,
@@ -81,6 +80,10 @@ class Runner:
         try:
             async with asyncio.timeout_at(deadline):
                 result.status = Status.PREPARING
+                select_profile(result)
+                result.version = await self.discovery.version(
+                    result.executable, task=result
+                )
                 workspace = (
                     resume_workspace(self.settings.workspace_root, resume.workspace)
                     if resume
@@ -107,6 +110,10 @@ class Runner:
                 result.model = outcome.model or result.model
                 result.usage = outcome.usage
                 result.error = outcome.error
+                if outcome.error and outcome.error.code == "authentication_failed":
+                    result.error = profile_diagnostic(
+                        "worker_profile_authentication_failed", result
+                    )
                 result.warnings.extend(outcome.warnings)
                 if resume:
                     self._verify_session(result, resume.session_id)

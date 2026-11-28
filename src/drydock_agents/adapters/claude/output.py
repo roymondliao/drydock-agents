@@ -1,4 +1,5 @@
 import json
+import re
 
 from drydock_agents.core.adapter import Output, WorkerResult
 from drydock_agents.core.errors import (
@@ -18,13 +19,14 @@ def _native_error(message: str, task: TaskResult) -> Diagnostic:
         for word in ("unavailable", "required", "failed", "operation not permitted")
     ):
         code, layer = "isolation_unavailable", "bash_sandbox"
-    elif any(
+    elif re.search(r"\bapi error:\s*401\b", normalized) or any(
         word in normalized
         for word in (
             "not logged in",
             "please run /login",
             "invalid api key",
             "authentication",
+            "failed to authenticate",
             "unauthorized",
         )
     ):

@@ -124,7 +124,12 @@ async def _run_process(
     payload = (command.encode_input(stdin) if command.encode_input else stdin).encode(
         "utf-8"
     )
-    env = os.environ | command.env_overrides if command.env_overrides else None
+    env = None
+    if command.env_overrides or command.env_remove:
+        env = {
+            key: os.environ[key] for key in os.environ if key not in command.env_remove
+        }
+        env.update(command.env_overrides or {})
     launch = asyncio.create_task(
         asyncio.create_subprocess_exec(
             *command.argv,
@@ -133,6 +138,7 @@ async def _run_process(
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            # Some headless harnesses also try /dev/tty when stdin is piped.
             start_new_session=True,
         )
     )

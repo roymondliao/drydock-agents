@@ -13,7 +13,7 @@ import pytest
 
 from drydock_agents.adapters import BACKENDS
 from drydock_agents.core.runner import Runner
-from drydock_agents.core.schemas import StartRequest, Status
+from drydock_agents.core.schemas import ResumeRequest, StartRequest, Status
 from drydock_agents.core.settings import Settings
 
 pytestmark = pytest.mark.skipif(
@@ -25,11 +25,16 @@ pytestmark = pytest.mark.skipif(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scenario", ["reconnect", "cancel", "worker-killed"])
 async def test_native_codex_stream_lifecycle(
-    tmp_path: Path, monkeypatch, fixture_entry, scenario: str
+    tmp_path: Path, monkeypatch, fixture_entry, scenario: str, account_profiles
 ):
     assert shutil.which("codex") is not None
-    profile = tmp_path / "profile"
-    profile.mkdir()
+    profile = account_profiles / "codex"
+    daily = tmp_path / "daily-codex"
+    daily.mkdir()
+    daily_state = tmp_path / "daily-codex-state"
+    daily_state.mkdir()
+    monkeypatch.setenv("CODEX_HOME", str(daily))
+    monkeypatch.setenv("CODEX_SQLITE_HOME", str(daily_state))
     observed = []
     finished = "RECOVERY_OK"
     workspace_root = tmp_path / "workspaces"
@@ -162,7 +167,6 @@ async def test_native_codex_stream_lifecycle(
                 if disconnected:
                     loop.call_soon_threadsafe(client_disconnected.set)
 
-    monkeypatch.setenv("CODEX_HOME", str(profile))
     with ThreadingHTTPServer(("127.0.0.1", 0), Responses) as server:
         policy = (
             'sandbox_mode="workspace-write"\napproval_policy="never"\n'
@@ -280,13 +284,36 @@ async def test_native_codex_stream_lifecycle(
                 assert observed == [("gpt-5.4", "medium")]
                 return
             result = await runner.run(request)
+            assert result.status == Status.COMPLETED
+            assert result.session_id is not None and result.workspace is not None
+            resume = ResumeRequest(
+                backend="codex",
+                session_id=result.session_id,
+                workspace=result.workspace,
+                task="Reply again",
+            )
+            overridden = await runner.run(
+                resume.model_copy(update={"model": "gpt-5.4-mini", "effort": "low"})
+            )
+            restored = await runner.run(resume)
+            assert overridden.status == restored.status == Status.COMPLETED
+            assert overridden.session_id == restored.session_id == result.session_id
         finally:
             server.shutdown()
             thread.join()
+            assert not list(daily.iterdir())
+            assert not list(daily_state.iterdir())
 
-    assert observed == [("gpt-5.4", "medium"), ("gpt-5.4", "medium")]
+    assert observed == [
+        ("gpt-5.4", "medium"),
+        ("gpt-5.4", "medium"),
+        ("gpt-5.4-mini", "low"),
+        ("gpt-5.4", "medium"),
+    ]
     assert result.status == Status.COMPLETED
     assert result.exit_code == 0 and result.response == finished
+    assert list(profile.glob("state_*.sqlite"))
+    assert list((profile / "sessions").rglob("*.jsonl"))
     assert any(
         warning.detail and "Reconnecting" in warning.detail
         for warning in result.warnings

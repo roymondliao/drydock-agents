@@ -11,6 +11,7 @@ from drydock_agents.core.errors import (
     tool_denied_warning,
 )
 from drydock_agents.core.execution import run_process
+from drydock_agents.core.profiles import profile_command, profile_diagnostic
 from drydock_agents.core.schemas import TaskResult
 
 WEB_RULES = ("read_url(*)", "execute_url(*)")
@@ -157,11 +158,17 @@ async def _existing_deny(task: TaskResult, cwd: Path) -> tuple[str, ...]:
         WORKER_ENV,
     )
     try:
-        output = await run_process(query)
+        output = await run_process(profile_command(query, task))
         if output.returncode == 0:
             return _global_deny(output.stdout)
         stderr = output.stderr.decode(errors="replace").strip()
         detail = _failure_detail(None, stderr)
+        if "authentication required" in detail.lower() or (
+            b"authentication required" in output.stdout.lower()
+        ):
+            raise WorkerError(
+                profile_diagnostic("worker_profile_authentication_failed", task)
+            )
         if detail.lower().startswith("failed to start:"):
             error = _native_error(detail, task)
             if error.code == "worker_start_failed":
@@ -231,14 +238,15 @@ class AgyAdapter(Adapter):
             argv += (f"--effort={task.effort}",)
         if session_id is not None:
             argv += ("--conversation", session_id)
-        return Command(
+        command = Command(
             argv,
             cwd,
             WORKER_ENV,
             encode_input=_encode_input,
             accept_input=_confirm_conversation(session_id) if session_id else None,
             session_file=("--settings", json.dumps({"permissions": {"deny": deny}})),
-        ), {
+        )
+        return profile_command(command, task), {
             "policy": "native",
             "context_filter": "partial",
             "context_limitations": [

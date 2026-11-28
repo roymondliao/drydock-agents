@@ -19,15 +19,17 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.mark.asyncio
 async def test_native_codex_effective_mcp_and_startup_context(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, account_profiles
 ):
     executable = shutil.which("codex")
     assert executable is not None
-    profile = tmp_path / "profile"
-    profile.mkdir()
+    profile = account_profiles / "codex"
+    daily = tmp_path / "daily"
+    daily.mkdir()
+    (daily / "AGENTS.md").write_text("PHASE5_DAILY_INSTRUCTIONS_3823\n")
     cwd = tmp_path / "workspace"
     cwd.mkdir()
-    monkeypatch.setenv("CODEX_HOME", str(profile))
+    monkeypatch.setenv("CODEX_HOME", str(daily))
     (profile / "config.toml").write_text(
         'model = "fixture-model"\nmodel_reasoning_effort = "medium"\n'
         'sandbox_mode = "read-only"\napproval_policy = "on-request"\n'
@@ -60,37 +62,50 @@ async def test_native_codex_effective_mcp_and_startup_context(
         "PHASE4_SKILL_BODY_9512\n"
     )
 
-    def run(*args):
+    def run(*args, env=None):
         return subprocess.run(
-            (executable, *args), cwd=cwd, check=True, capture_output=True, timeout=15
+            (executable, *args),
+            cwd=cwd,
+            env=env,
+            check=True,
+            capture_output=True,
+            timeout=15,
         ).stdout
 
-    listing = json.loads(run("mcp", "list", "--json"))
-    assert {server["name"] for server in listing if server["enabled"]} == {
-        "custom.stdio",
-        "proxy",
-    }
-    baseline = run("debug", "prompt-input", "synthetic input")
-    assert b"PHASE4_GLOBAL_INSTRUCTIONS_6157" in baseline
-    assert b"PHASE4_PROJECT_INSTRUCTIONS_2723" in baseline
-    assert b"PHASE4_SKILL_DESCRIPTION_0861" in baseline
+    assert b"PHASE5_DAILY_INSTRUCTIONS_3823" in run(
+        "debug", "prompt-input", "synthetic input"
+    )
 
     task = TaskResult(
         status=Status.PREPARING,
         backend="codex",
         executable=executable,
+        config_dir=str(profile),
         effort="backend_default",
         web=False,
         timeout_s=900,
         host="test",
     )
     command, info = await CodexAdapter().prepare_command(task, cwd)
+    assert command.env_overrides is not None
+    env = {key: os.environ[key] for key in os.environ if key not in command.env_remove}
+    env.update(command.env_overrides)
+    listing = json.loads(run("mcp", "list", "--json", env=env))
+    assert {server["name"] for server in listing if server["enabled"]} == {
+        "custom.stdio",
+        "proxy",
+    }
+    baseline = run("debug", "prompt-input", "synthetic input", env=env)
+    assert b"PHASE4_GLOBAL_INSTRUCTIONS_6157" in baseline
+    assert b"PHASE4_PROJECT_INSTRUCTIONS_2723" in baseline
+    assert b"PHASE4_SKILL_DESCRIPTION_0861" in baseline
     flags = command.argv[4:-1]
-    scoped_mcp = json.loads(run("mcp", "list", "--json", *flags))
+    scoped_mcp = json.loads(run("mcp", "list", "--json", *flags, env=env))
     assert {server["name"] for server in scoped_mcp} == {"custom.stdio", "proxy", "off"}
     assert not any(server["enabled"] for server in scoped_mcp)
 
-    observed = run("debug", "prompt-input", *flags, "synthetic input")
+    observed = run("debug", "prompt-input", *flags, "synthetic input", env=env)
+    assert b"PHASE5_DAILY_INSTRUCTIONS_3823" not in observed
     assert b"PHASE4_PROJECT_INSTRUCTIONS_2723" not in observed
     assert b"PHASE4_SKILL_DESCRIPTION_0861" not in observed
     assert b"PHASE4_SKILL_BODY_9512" not in observed
@@ -105,6 +120,7 @@ async def test_native_codex_effective_mcp_and_startup_context(
             "app-server",
             *overrides,
             cwd=cwd,
+            env=env,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,

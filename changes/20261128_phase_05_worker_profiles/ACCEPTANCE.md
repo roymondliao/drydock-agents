@@ -1,0 +1,44 @@
+# Phase 5 驗收
+
+本次在 `feature/phase-05-worker-profiles` 實作。三個 backend 的自動化使用暫存 OS 帳號路徑替身、免登入 fixture 或原生離線／loopback 工具。沒有現成的已登入專用 profile，因此未執行正式登入、更新登入或使用公網模型驗收。
+
+## 已觀察的行為
+
+| 情境 | 結果 |
+| --- | --- |
+| CLI、STDIO MCP 與同一原生 binding | 免登入 fixture 覆蓋三個 backend 各自的 CLI→MCP 與 MCP→CLI，同一對話取得前輪原文、沿用 workspace，從不同啟動 cwd 找到同一個固定 profile。兩次 start 有不同 workspace 與 ID。並行 Claude／agy fixture 各自保持子程序環境。 |
+| Claude 原生 loopback | Reviewer 以隔離的 OS 帳號路徑及本機模型服務各跑 CLI→MCP 與 MCP→CLI。兩輪同 ID，第二個模型請求包含首輪隨機代號。專案既有原生 synthetic 測試觀察 workspace 指令、普通 hooks 與 plugin 的載入對照、dry 工具限制，以及專用與日常配置入口。 |
+| Codex 原生 loopback | Reviewer 以 Codex 0.172.0 各跑 CLI→MCP 與 MCP→CLI，兩輪同 thread ID，第二個模型請求包含首輪隨機代號。修正 `CODEX_SQLITE_HOME` 後重跑兩個方向，日常 SQLite 目錄為空。套件測試另以原生有效 MCP 列舉、prompt-input 及 app-server 確認選到 worker profile、保留模型／effort、sandbox 與配置，日常全域 AGENTS.md 的標記成功排除。 |
+| agy 原生離線 | Reviewer 的 `plugin list` 對照組可見暫存日常 plugin，套用實際 adapter 的 HOME 後不可見。專用 .gemini 的 native deny 仍交由 Phase 4 原生 scope 流程處理。免登入 fixture 驗證 `/permissions` 與 start／resume 共用 HOME、原有 deny 保留。 |
+| 過期、缺目錄與存取錯誤 | 免登入 fixture 對 CLI 與 MCP 比對結構化診斷，涵蓋未設、不可存取及三個 backend 的認證失效。Remedy 指向絕對 profile 路徑及 [backend 專節](../../docs/Worker-Profiles.md)。無授權時未換回日常 profile。Reviewer 的 JSON 401 對照通過。Claude 非 JSON 的 `Failed to authenticate. API Error: 401 Error response` 另用 fixture 驗證 CLI／MCP 都回 `authentication_failed` 與 Claude 專節。 |
+| 逐輪預設 | Fixture 三個 backend 省略參數時讀 native fixture 的專用預設，明確覆寫有效，後續省略回到原生預設。Codex 的原生 loopback 請求另驗證專用模型與 effort 實際使用。 |
+
+## agy 無控制終端
+
+本機 agy 1.5.19 的原生輔助程式在 stdin 非終端時仍會嘗試開啟控制終端。核對此版本的 native `printmode.interactiveInput`、`openControllingTTY` 與 `waitForAuth` 分支後，以管線及獨立程序 session 執行原生 `-p /permissions` 與 stream-json 入口。兩者均 exit 1 並回 `authentication required`，沒有授權網址、啟動瀏覽器或輸入授權碼訊號。Phase 4 的調查曾從一般 shell 啟動同一查詢並進入登入流程。此處的獨立程序 session 會斷開該控制終端。Fixture 同時驗證子程序是 session leader、三個 FD 都不是 TTY，且無法開啟 `/dev/tty`。測試不送模型 prompt 或任何登入請求。[原生 headless 認證行為](https://antigravity.google/docs/cli/headless/)
+
+## Codex 原生狀態路徑
+
+0.172.0 的 `CODEX_HOME` 指向設定與 native session；`CODEX_SQLITE_HOME` 是獨立 SQLite override。本次只移除繼承的 SQLite selector。原生 `sqlite_home`、`log_dir` 和管理要求仍由 Codex 決定，處理 SQLite 與日誌。另核對 TUI 專用的診斷 log 選項與本案的 `exec`、MCP 前置查詢無關。原生 loopback 的回歸讓日常 `CODEX_HOME` 與 `CODEX_SQLITE_HOME` 各自指向空的合成目錄，派工後都保持空白，專用目錄才產生 SQLite 與 session。[Codex 0.172.0 設定欄位](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/config/src/config_toml.rs) · [原生環境變數](https://learn.chatgpt.com/docs/config-file/environment-variables)
+
+## 重跑命令
+
+從 repo 根目錄執行。原生 opt-in 需讓 PATH 找到 Claude Code 2.1.332、Codex 0.172.0、agy 1.5.19，並在允許本機 loopback 的環境執行。agy 用無控制終端的離線拒絕測試。合成政策用 fixture。
+
+```sh
+.venv/bin/python -m pytest -q tests/integration/test_worker_profiles.py
+DRY_WORKER_TEST_NATIVE_CLAUDE=1 DRY_WORKER_TEST_NATIVE_CODEX=1 \
+  DRY_WORKER_TEST_NATIVE_AGY=1 .venv/bin/python -m pytest -q
+ruff check src tests plugins
+ruff format --check src tests plugins
+ty check src tests plugins
+git diff --check
+```
+
+## 獨立 code review
+
+Code review 在三個原生測試旗標開啟時獨立重跑當時全套 102 項，全部通過。另以本機代理回傳非 JSON 的 HTTP 401，重現 Claude 將認證錯誤回報為一般 worker 失敗。修正後，真實 Claude CLI 的相同案例回傳 `authentication_failed` 與專用目錄的設定指引，新增的 CLI／MCP 回歸案例也通過。Ruff、ty、離線 wheel 建置及模組載入均通過。
+
+## 未驗收範圍
+
+仍待有已初始化的專用 profile 才能驗證三家原生認證持續有效、失效後由使用者更新、實際付費或雲端模型與 agy 完整已登入跨入口續接。未測組織專屬憑證儲存、其他版本或外層 host 的現有權限。已確認的隔離範圍是 harness 個人設定來源。工作目錄內容、OS 憑證庫、組織政策與 shell 工具的外層權限仍依原生機制。

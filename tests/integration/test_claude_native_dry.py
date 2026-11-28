@@ -105,7 +105,9 @@ def test_native_claude_filters_startup_instructions_hooks_and_plugins(
     env = {
         "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
         "SHELL": "/bin/bash",
+        "HOME": str(profile.parent),
         "CLAUDE_CONFIG_DIR": str(profile),
+        "CLAUDE_SECURESTORAGE_CONFIG_DIR": str(profile),
     }
 
     marketplace = tmp_path / "marketplace"

@@ -144,6 +144,8 @@ CLI 與 MCP 共用以下操作語意。Phase 1 提供首輪派工，Phase 2 規�
 
 首輪派工及 Phase 2 的續接都可省略 `model` 與 `effort`。每個省略的欄位由使用者本機的原生 harness 套用預設。只指定其中一個時，adapter 只傳該參數。舊 runner 設定檔中的 `[backends.<name>]` 仍可保留，派工時會忽略這個區塊。
 
+Phase 1–4 使用原本的日常 profile。[Phase 5](../changes/20261128_phase_05_worker_profiles/LLD.md) 讓每個 backend 使用固定的專用 profile，由使用者在該環境完成原生登入、選擇模型預設並設定必要的權限。CLI 與 MCP 共用此設定。專用 profile 隔離個人客製來源；各 adapter 的逐輪工具設定、workspace 指令與管理政策仍須分別驗證。[設定指引](./Worker-Profiles.md)
+
 結果優先顯示原生輸出可辨識的模型，其次為本次明確指定的模型；兩者皆無時回傳 `null`。省略 effort 時結果標示 `backend_default`。
 
 Runner 驗證輸入格式與工作期限。Claude 原生決定模型的存取、effort 是否接受及實際套用值。Runner 於回覆附上要求的 effort 與原生結果可知的模型，並把原生拒絕與診斷交回呼叫端。
@@ -301,6 +303,7 @@ PoC 與 v1 的實作任務依[系統設計的 vertical slices](./System-Design.m
    - CLI
    - MCP server（派工、續接、透過標準 Tasks 收取結果與取消執行）
    - 派工 skill 與 Claude Code、Codex、agy 三個 main-agent host 的安裝方式和驗收步驟
+   - [Phase 5](../changes/20261128_phase_05_worker_profiles/README.md) 將 worker profile 與日常個人設定分開，並驗證三個 backend 一次設定後的跨入口派工與續接
 3. **量測**：同一組任務分別用完整模式和 dry 模式跑，記錄成功率、對話輪數、token、工具呼叫次數，以及跟任務無關的動作次數。
 
 ## 參考資料

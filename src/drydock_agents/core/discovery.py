@@ -7,12 +7,13 @@ from pathlib import Path
 
 from drydock_agents.core.adapter import Adapter, Command
 from drydock_agents.core.execution import run_process
+from drydock_agents.core.profiles import profile_command
 from drydock_agents.core.errors import (
     WorkerError,
     backend_guidance,
     backend_unavailable,
 )
-from drydock_agents.core.schemas import BackendInfo
+from drydock_agents.core.schemas import BackendInfo, TaskResult
 
 _VERSION = re.compile(r"\bv?(\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.\-]+)?)\b")
 
@@ -76,11 +77,14 @@ class Discovery:
             info.version = await self.version(info.executable)
         return info
 
-    async def version(self, executable: str) -> str | None:
+    async def version(
+        self, executable: str, *, task: TaskResult | None = None
+    ) -> str | None:
         try:
             async with asyncio.timeout(self.timeout):
+                command = Command((executable, "--version"), Path.cwd())
                 output = await run_process(
-                    Command((executable, "--version"), Path.cwd())
+                    profile_command(command, task) if task else command
                 )
         except OSError, TimeoutError:
             return None

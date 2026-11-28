@@ -71,6 +71,22 @@ _MESSAGES = {
         "All worker slots on this runner are in use. This request did not start.",
         "Wait for an active worker to finish, then submit this request again.",
     ),
+    "worker_profile_missing": (
+        "The dedicated {backend} profile does not exist at {value}. No worker was started.",
+        "Have the user set up the dedicated profile at {value} using {guide}.",
+    ),
+    "worker_profile_unavailable": (
+        "The runner cannot use the dedicated {backend} profile at {value}. No worker was started.",
+        "Check ownership, directory permissions and host access for {value}. See {guide}.",
+    ),
+    "worker_profile_authentication_failed": (
+        "Native {backend} authentication is unavailable for the dedicated profile at {value}.",
+        "Have the user check or renew native authentication at {value} using {guide}.",
+    ),
+    "worker_profile_authentication_unknown": (
+        "The runner could not verify native {backend} authentication at {value}. No worker was started.",
+        "Use the native status and setup guidance for {value} in {guide}.",
+    ),
     "workspace_unavailable": (
         "The runner could not prepare a private work directory. No worker was started.",
         "Choose a writable, owner-only workspace_root and retry.",
@@ -81,7 +97,7 @@ _MESSAGES = {
     ),
     "resume_session_unavailable": (
         "The harness could not confirm continuation of the requested session.",
-        "Check the original session ID and the native {backend} profile used by the runner before retrying.",
+        "Check the original session ID in the native {backend} profile. See docs/Worker-Profiles.md.",
     ),
     "execution_timeout": (
         "The run reached its {timeout_s}-second time limit.",
@@ -150,6 +166,7 @@ def diagnostic(code: str, **context) -> Diagnostic:
     public_code = {
         "model_connection_failed": "worker_start_failed",
         "worker_reconnected": "worker_warning",
+        "worker_profile_authentication_failed": "authentication_failed",
         "agy_web_search_available": "worker_warning",
         "agy_profile_unavailable": "worker_start_failed",
         "agy_permissions_unavailable": "configuration_invalid",

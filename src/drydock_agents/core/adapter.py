@@ -15,6 +15,7 @@ class Command:
     encode_input: Callable[[str], str] | None = None
     accept_input: Callable[[bytes], bool] | None = None
     session_file: tuple[str, str] | None = None
+    env_remove: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)

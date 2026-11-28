@@ -6,12 +6,38 @@ from pathlib import Path
 
 import pytest
 
+from drydock_agents.core import profiles
+
 FIXTURES = Path(__file__).parent / "fixtures"
-CLI = [sys.executable, "-c", "from drydock_agents.interfaces.cli import main; main()"]
+CLI = [
+    sys.executable,
+    "-c",
+    """
+import os
+from pathlib import Path
+from drydock_agents.core import profiles
+from drydock_agents.interfaces.cli import main
+profiles.account_home = lambda: Path(os.environ["FIXTURE_ACCOUNT_HOME"])
+main()
+""",
+]
 
 
 @pytest.fixture
-def fixture_env(tmp_path, monkeypatch):
+def account_profiles(tmp_path, monkeypatch):
+    home = tmp_path / "account"
+    home.mkdir()
+    root = home / ".drydock-agents"
+    root.mkdir(mode=0o700)
+    for backend in ("claude", "codex", "agy"):
+        (root / backend).mkdir(mode=0o700)
+    monkeypatch.setenv("FIXTURE_ACCOUNT_HOME", str(home))
+    monkeypatch.setattr(profiles, "account_home", lambda: home)
+    return root
+
+
+@pytest.fixture
+def fixture_env(tmp_path, monkeypatch, account_profiles):
     executables = tmp_path / "bin"
     executables.mkdir()
     claude = executables / "claude"

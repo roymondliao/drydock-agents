@@ -106,6 +106,8 @@ Phase 1 透過 uv_build 安裝專案套件。`dry-worker` 與既有 `drydock-age
 
 ## Workspace 與網路權限
 
+Phase 1–4 沿用本機使用者原有的 harness profile。[Phase 5](../changes/20261128_phase_05_worker_profiles/README.md) 由共用 runner 選取固定的 `~/.drydock-agents/{claude,codex,agy}/`，供同一使用者的 CLI 與 MCP 派工共用。每個 backend 的原生登入只需在專用環境設定一次，授權失效時由使用者重新登入。省略 model 或 effort 時改用該 worker profile 的原生預設。Profile 跨任務保留，每個新任務仍使用獨立 workspace。[設定指引](./Worker-Profiles.md)
+
 CLI 與 MCP 共用 Claude adapter，以 `--safe-mode` 停用 worker 的一般 hooks 與本機安裝的 plugins。管理政策及其 hooks 由 Claude 執行。
 
 每次 start 建立獨立的私有 cwd，resume 重用原 cwd，作為 worker 的起始目錄。Claude adapter 在非互動派工時透過原生權限預先允許這個目錄內的檔案編輯與建立。有效權限由原生 harness 與外層 host 決定。Harness 沿用使用者的登入及原生 session 儲存，runner 將可取得的 session ID 隨回覆交回 main agent。
@@ -145,5 +147,6 @@ MCP host 可送出標準 `tasks/cancel`，CLI host 可向背景程序送出 SIGT
 | [2．在原生 session 追問](../changes/20261126_phase_02_session_continuation/README.md) | 從 CLI 或 MCP 針對回覆的細節追問。 | 跨入口沿用原生 session 與 workspace，回答引用前文，工具依本輪授權，程序退出後工作檔案仍可讀。 |
 | [3．並行任務與交接](../changes/20261126_phase_03_recovery_handoff/README.md) | 同時委派兩個問題，依各自回覆決定續接或改派。 | 兩份回覆送達正確呼叫端，中斷由 main agent 決定下一步，一個 session 失效不影響另一個。 |
 | [4．從不同 host 選擇 worker](../changes/20261126_phase_04_host_backend_dispatch/README.md) | 經原生 plugin 派工給 Claude Code、Codex 或 agy worker。 | 分別記錄三個 host 的實際派工與原生限制，三種 backend 各驗證對話與隔離。 |
+| [5．一次設定專用 worker profile](../changes/20261128_phase_05_worker_profiles/README.md) | 每個 backend 完成一次原生設定，從 CLI 或 MCP 派工並跨入口續接。 | 同一原生對話能引用前文，worker 排除日常個人設定；未登入的背景派工回傳設定指引。 |
 
 需要交付軟體修改時，呼叫端可以組合通用派工與 Git、測試、版本審查。此案例有獨立的需求與驗收，可另行排程。[選用的 patch 工作流程](../changes/20261126_optional_patch_workflow/README.md)
