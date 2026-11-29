@@ -35,6 +35,18 @@ class Diagnostic(BaseModel):
 # Keys are stable machine-readable codes. Messages describe the observed
 # condition; remedies tell the caller what it can safely do next.
 _MESSAGES = {
+    "backend_selection_invalid": (
+        "Invalid backend selection in {setting}. {reason}.",
+        "Correct the selection in DRY_WORKER_BACKENDS or ~/.drydock-agents/config.toml. See docs/Worker-Profiles.md.",
+    ),
+    "init_requires_terminal": (
+        "dry-worker init needs an interactive terminal.",
+        "Run dry-worker init in your terminal or configure DRY_WORKER_BACKENDS in the MCP host.",
+    ),
+    "init_login_failed": (
+        "The native {backend} setup did not complete. The saved backend selection was kept.",
+        "See {guide} for {value}, then rerun dry-worker init.",
+    ),
     "invalid_input": (
         "The dispatch request was rejected before launch: {reason}.",
         "Correct {field} and submit the request again.",
@@ -81,7 +93,7 @@ _MESSAGES = {
     ),
     "worker_profile_authentication_failed": (
         "Native {backend} authentication is unavailable for the dedicated profile at {value}.",
-        "Have the user check or renew native authentication at {value} using {guide}.",
+        "Have the user run dry-worker init or check native authentication at {value} using {guide}.",
     ),
     "worker_profile_authentication_unknown": (
         "The runner could not verify native {backend} authentication at {value}. No worker was started.",
@@ -190,10 +202,15 @@ class WorkerError(Exception):
 
 def backend_guidance(backend: str, reason: str) -> tuple[str, str]:
     reasons = {
+        "backend_disabled": f"The {backend} backend is disabled for this process.",
         "unknown_backend": f"The runner does not recognize {backend!r}.",
         "adapter_missing": f"This release does not support dispatching workers to {backend}.",
         "cli_missing": f"The runner cannot find the {backend} CLI on its PATH.",
     }
+    if reason == "backend_disabled":
+        return reasons[
+            reason
+        ], "Run dry-worker init or adjust DRY_WORKER_BACKENDS for this process."
     remedy = (
         f"Check that {backend} is installed and visible on the runner's PATH."
         if reason == "cli_missing"
@@ -205,6 +222,16 @@ def backend_guidance(backend: str, reason: str) -> tuple[str, str]:
 def backend_unavailable(backend: str, reason: str, available: list[str]) -> Diagnostic:
     message, remedy = backend_guidance(backend, reason)
     message += " No worker was started."
+    if reason == "backend_disabled":
+        return Diagnostic(
+            code="backend_disabled",
+            backend=backend,
+            field="backend",
+            value=backend,
+            supported=available,
+            message=message,
+            remedy=remedy,
+        )
     if available:
         message += f" Available backends: {', '.join(available)}."
         alternative = f"Submit with backend={available[0]} if it suits the task."

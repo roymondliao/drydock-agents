@@ -36,6 +36,11 @@ class WorkerResult:
 
 
 class Adapter(Protocol):
+    @property
+    def login_args(self) -> tuple[str, ...]: ...
+
+    async def check_setup(self, task: TaskResult, cwd: Path) -> None: ...
+
     def command(
         self, task: TaskResult, cwd: Path, *, session_id: str | None = None
     ) -> tuple[Command, dict]: ...

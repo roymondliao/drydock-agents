@@ -4,7 +4,7 @@ title: "Codex 查詢與派工使用同一個專用 profile"
 status: implemented
 phase: phase-05-worker-profiles
 depends_on: [TASK-001]
-blocks: []
+blocks: [TASK-004]
 scope: codex-profile
 ---
 

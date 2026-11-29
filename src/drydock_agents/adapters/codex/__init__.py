@@ -5,7 +5,7 @@ from drydock_agents.adapters.codex.output import parse_jsonl_result
 from drydock_agents.core.adapter import Adapter, Command, Output, WorkerResult
 from drydock_agents.core.errors import WorkerError, diagnostic
 from drydock_agents.core.execution import run_process
-from drydock_agents.core.profiles import profile_command
+from drydock_agents.core.profiles import profile_command, profile_diagnostic
 from drydock_agents.core.schemas import TaskResult
 
 DRY_FEATURES = (
@@ -70,6 +70,26 @@ async def _mcp_override(task: TaskResult, cwd: Path) -> tuple[str, ...]:
 
 
 class CodexAdapter(Adapter):
+    login_args = ("login",)
+
+    async def check_setup(self, task: TaskResult, cwd: Path) -> None:
+        query = Command((task.executable, "login", "status"), cwd, WORKER_ENV)
+        try:
+            output = await run_process(profile_command(query, task))
+        except OSError as exc:
+            raise WorkerError(
+                profile_diagnostic("worker_profile_authentication_unknown", task)
+            ) from exc
+        if output.returncode == 0:
+            return
+        lines = (output.stdout + b"\n" + output.stderr).lower().splitlines()
+        code = (
+            "worker_profile_authentication_failed"
+            if b"not logged in" in lines
+            else "worker_profile_authentication_unknown"
+        )
+        raise WorkerError(profile_diagnostic(code, task))
+
     def command(
         self,
         task: TaskResult,

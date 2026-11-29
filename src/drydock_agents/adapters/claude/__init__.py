@@ -15,6 +15,8 @@ WEB_PERMISSION_RULES = (*WEB_TOOLS, "Bash(curl *)", "Bash(wget *)")
 
 
 class ClaudeAdapter(Adapter):
+    login_args = ("auth", "login")
+
     def command(
         self, task: TaskResult, cwd: Path, *, session_id: str | None = None
     ) -> tuple[Command, dict]:
@@ -56,6 +58,10 @@ class ClaudeAdapter(Adapter):
     async def prepare_command(
         self, task: TaskResult, cwd: Path, *, session_id: str | None = None
     ) -> tuple[Command, dict]:
+        await self.check_setup(task, cwd)
+        return self.command(task, cwd, session_id=session_id)
+
+    async def check_setup(self, task: TaskResult, cwd: Path) -> None:
         query = Command(
             (task.executable, "auth", "status", "--json"),
             cwd,
@@ -72,7 +78,7 @@ class ClaudeAdapter(Adapter):
                     profile_diagnostic("worker_profile_authentication_failed", task)
                 )
             if output.returncode == 0 and status.get("loggedIn") is True:
-                return self.command(task, cwd, session_id=session_id)
+                return
         raise WorkerError(
             profile_diagnostic("worker_profile_authentication_unknown", task)
         )

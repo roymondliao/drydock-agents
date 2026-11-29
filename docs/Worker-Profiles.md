@@ -2,7 +2,35 @@
 
 `dry-worker` 按執行 runner 的作業系統帳號取得家目錄。CLI 與 MCP 共用 `~/.drydock-agents/{claude,codex,agy}/`。先設定實際要使用的 backend。已有的日常登入和個人客製留在原 profile；專用 profile 的原生預設會套用到未指定 model 或 effort 的輪次。
 
-## 建立目錄
+## 用 CLI 選擇 worker
+
+在自己的終端執行 `dry-worker init`。對已安裝的 backend 逐項回答 Y/n，按 Enter 沿用括號內預設。重跑採用目前清單作為預設。全部選否會停用所有 backend，已有 profile、登入及 session 會保留。
+
+原生查詢顯示尚未登入時，選 `login` 開啟該 harness 的授權流程，或選 `skip` 保存選擇並延後授權。使用無需登入的 Codex 離線 provider 時也可選 `skip`。選 `cancel`、按 Ctrl+C，或所選的登入流程失敗時，上一份啟用清單仍可使用。已完成的原生登入與準備好的私有目錄會保留。使用各 backend 專節可手動設定模型、權限或登入。
+
+## CLI 與 MCP 的啟用清單
+
+`init` 將選擇原子寫入 OS 帳號的 `~/.drydock-agents/config.toml`。
+
+```toml
+enabled_backends = ["claude", "codex"]
+```
+
+若要讓個別 MCP server 只用 Codex，可在 host 的 `mcpServers.dry-worker` 物件加入下列 `env`。保留該 host 現有的 command 與 args。[本 repo 的 MCP 設定範例](../.mcp.json)
+
+```json
+{
+  "env": {
+    "DRY_WORKER_BACKENDS": "codex"
+  }
+}
+```
+
+`DRY_WORKER_BACKENDS` 接受逗號分隔名稱，例如 `claude,codex`。env 優先，只作用於該程序，MCP 不回寫共用檔案。使用檔案的長駐 server 在下一次查詢、首輪或續接採用最新清單，已在執行的 worker 照常完成。空字串 env 或 `enabled_backends = []` 代表全部停用。兩處皆未指定時仍可用既有的手動 profile。
+
+MCP 可以只用 env 選擇 backend。第一次派工若缺少該專用目錄會建立私有目錄。啟動 server、查詢清單和派工均為非互動，需授權時請由使用者在終端執行 `dry-worker init` 或照下列 backend 專節操作。
+
+## 手動建立目錄
 
 下面的登入與設定步驟由使用者在自己的終端執行。請先選擇要用的 backend，再建立對應目錄。安裝 runner 或查詢 `backends` 不會建立 profile。
 
@@ -57,4 +85,4 @@ printf '%s' '請建議三個迎新活動。' | dry-worker start --backend claude
 
 MCP 已設定且支援 Tasks 時，使用同樣的 backend。把結果的 `backend`、`session_id`、`workspace` 一起傳給下一輪的 CLI 或 MCP `resume`。結果的 `config_dir` 可確認使用的專用目錄。啟用前只存在於日常 profile 的對話可能回 `session_unavailable`。Main agent 應交回此事，由使用者決定是否重開對話。
 
-`backends` 回報可執行檔及 adapter。收到 `worker_profile_missing`、`worker_profile_unavailable` 或 `authentication_failed` 時，將診斷指引交給使用者。外層 host 無權存取 profile 時，可改用本來有權存取該目錄的 runner。Profile 隔離針對已知原生設定及認證入口；組織管理設定、OS 憑證庫與外層限制仍由原生機制處理。
+`backends` 與 MCP 的 `list_backends` 分別列出安裝、啟用和派工可用狀態。清單不查詢登入。收到 `worker_profile_missing`、`worker_profile_unavailable` 或 `authentication_failed` 時，將診斷指引交給使用者。外層 host 無權存取 profile 時，可改用本來有權存取該目錄的 runner。Profile 隔離針對已知原生設定及認證入口；組織管理設定、OS 憑證庫與外層限制仍由原生機制處理。

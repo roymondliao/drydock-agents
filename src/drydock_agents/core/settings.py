@@ -1,12 +1,93 @@
+import json
 import os
 import tomllib
+from collections.abc import Collection
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from pydantic import Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from drydock_agents.core.errors import WorkerError, diagnostic
 from drydock_agents.core import profiles
+
+
+BACKENDS_ENV = "DRY_WORKER_BACKENDS"
+
+
+def _selection_error(setting: str, reason: str) -> WorkerError:
+    return WorkerError(
+        diagnostic(
+            "backend_selection_invalid",
+            setting=setting,
+            reason=reason,
+            field=setting,
+        )
+    )
+
+
+def validate_backends(
+    names: object, supported: Collection[str], setting: str
+) -> tuple[str, ...]:
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        raise _selection_error(setting, "expected a list of backend names")
+    for name in names:
+        if name not in supported:
+            raise _selection_error(setting, f"unknown or unsupported backend {name!r}")
+    return tuple(dict.fromkeys(names))
+
+
+def parse_backends(
+    value: str, supported: Collection[str], setting: str
+) -> tuple[str, ...]:
+    names = [name.strip() for name in value.split(",")] if value.strip() else []
+    return validate_backends(names, supported, setting)
+
+
+def load_enabled_backends(
+    supported: Collection[str], *, override: str | None
+) -> tuple[str, ...] | None:
+    if override is not None:
+        return parse_backends(override, supported, BACKENDS_ENV)
+    path = profiles.profile_root() / "config.toml"
+    try:
+        with path.open("rb") as file:
+            data = tomllib.load(file)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise _selection_error(
+            str(path), "could not read the backend selection file"
+        ) from exc
+    if "enabled_backends" not in data:
+        return None
+    return validate_backends(
+        data["enabled_backends"], supported, f"{path} (enabled_backends)"
+    )
+
+
+def save_enabled_backends(names: tuple[str, ...]) -> Path:
+    root = profiles.profile_root()
+    path = root / "config.toml"
+    temporary = None
+    try:
+        profiles.private_directory(root, create=True)
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=root, prefix=".config-", delete=False
+        ) as file:
+            temporary = Path(file.name)
+            file.write(f"enabled_backends = {json.dumps(names)}\n")
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary, path)
+    except OSError as exc:
+        raise _selection_error(
+            str(path), "could not save the backend selection"
+        ) from exc
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    return path
 
 
 class Settings(BaseSettings):

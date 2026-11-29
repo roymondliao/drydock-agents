@@ -57,6 +57,7 @@ def fixture_env(tmp_path, monkeypatch, account_profiles):
     monkeypatch.setenv("DRY_WORKER_WORKSPACE_ROOT", str(tmp_path / "workspaces"))
     monkeypatch.setenv("PATH", str(executables))
     monkeypatch.delenv("DRY_WORKER_DEPTH", raising=False)
+    monkeypatch.delenv("DRY_WORKER_BACKENDS", raising=False)
     return tmp_path
 
 

@@ -124,17 +124,11 @@ async def _run_process(
     payload = (command.encode_input(stdin) if command.encode_input else stdin).encode(
         "utf-8"
     )
-    env = None
-    if command.env_overrides or command.env_remove:
-        env = {
-            key: os.environ[key] for key in os.environ if key not in command.env_remove
-        }
-        env.update(command.env_overrides or {})
     launch = asyncio.create_task(
         asyncio.create_subprocess_exec(
             *command.argv,
             cwd=command.cwd,
-            env=env,
+            env=command_environment(command),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -166,3 +160,11 @@ async def _run_process(
             asyncio.create_task(_reap_and_capture(process, io, on_exit))
         )
     return output
+
+
+def command_environment(command: Command) -> dict[str, str] | None:
+    if not command.env_overrides and not command.env_remove:
+        return None
+    return {
+        key: os.environ[key] for key in os.environ if key not in command.env_remove
+    } | (command.env_overrides or {})

@@ -21,9 +21,25 @@
 
 0.172.0 的 `CODEX_HOME` 指向設定與 native session；`CODEX_SQLITE_HOME` 是獨立 SQLite override。本次只移除繼承的 SQLite selector。原生 `sqlite_home`、`log_dir` 和管理要求仍由 Codex 決定，處理 SQLite 與日誌。另核對 TUI 專用的診斷 log 選項與本案的 `exec`、MCP 前置查詢無關。原生 loopback 的回歸讓日常 `CODEX_HOME` 與 `CODEX_SQLITE_HOME` 各自指向空的合成目錄，派工後都保持空白，專用目錄才產生 SQLite 與 session。[Codex 0.172.0 設定欄位](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/config/src/config_toml.rs) · [原生環境變數](https://learn.chatgpt.com/docs/config-file/environment-variables)
 
+## TASK-004 啟用清單與 init
+
+- 本次 PTY fixture 以暫存 OS 帳號與 harness stub 測試逐項 Y/n、env 與既有清單預選、原生授權參數及環境、重跑保留有效登入、認證失敗、明確取消和 SIGINT 保留原檔。另驗證全部停用，以及 Codex 無 OAuth 時選 `skip` 並完成派工。
+- 本次 STDIO MCP fixture 使用同一個長駐 server 建立 Claude session，在另一個 CLI 用 `init` 原子更新清單後，原 server 的清單立即反映變更，Claude 的新首輪與既有 session 續接均回 `backend_disabled`，stub 啟動次數不變。另一個設 env 的 server 可繼續使用 Claude。重新啟用後原 binding 可續接。另驗證無效清單拒絕派工、MCP-only 的私有目錄建立、未登入時非互動診斷、env 不回寫，及 MCP→CLI 續接。
+- Reviewer 獨立以實際 PTY 跑通預選、重跑、授權失敗與取消保留原檔，以及全部停用後重新啟用。使用隔離的 Codex profile 與臨時 localhost provider，原生 `codex login status` 回報 `Not logged in` 後，選 `skip` 可保存清單，未發出登入請求。由 CLI→MCP、MCP→CLI 各跑兩輪均通過。Reviewer 另驗證兩個 server 的 env 隔離、不回寫、MCP-only 建目錄與跨 CLI 續接。
+
+- Reviewer 在完整回歸中重現 agy 取消測試的競態。MCP 已回報 `cancelled`，測試在子程序離開前就斷言失敗。修正後以 worker 寫出的 PID 確認程序在五秒內退出，目標案例連續八次通過。
+
+Development 以預設組合執行測試，101 項通過，8 項原生測試需另行啟用。Reviewer 開啟 Claude、Codex 與 agy 三個原生測試旗標後，在最終版本重跑全套，109 項全部通過（303.93 秒）。Repo 指定的 Ruff 0.15.5、格式檢查、ty 0.0.78 與 `git diff --check` 均通過。互動登入流程用測試替身驗證，真實帳號授權仍待驗收。
+
+```sh
+DRY_WORKER_TEST_NATIVE_CLAUDE=0 DRY_WORKER_TEST_NATIVE_CODEX=0 \
+  DRY_WORKER_TEST_NATIVE_AGY=0 .venv/bin/python -m pytest -q
+.venv/bin/python -m pytest -q tests/integration/test_worker_profiles.py
+```
+
 ## 重跑命令
 
-從 repo 根目錄執行。原生 opt-in 需讓 PATH 找到 Claude Code 2.1.332、Codex 0.172.0、agy 1.5.19，並在允許本機 loopback 的環境執行。agy 用無控制終端的離線拒絕測試。合成政策用 fixture。
+從 repo 根目錄執行。以下原生 opt-in 對應 TASK-001 至 TASK-003 的既有驗收，需讓 PATH 找到 Claude Code 2.1.332、Codex 0.172.0、agy 1.5.19，並在允許本機 loopback 的環境執行。agy 用無控制終端的離線拒絕測試。合成政策用 fixture。
 
 ```sh
 .venv/bin/python -m pytest -q tests/integration/test_worker_profiles.py
@@ -37,7 +53,7 @@ git diff --check
 
 ## 獨立 code review
 
-Code review 在三個原生測試旗標開啟時獨立重跑當時全套 102 項，全部通過。另以本機代理回傳非 JSON 的 HTTP 401，重現 Claude 將認證錯誤回報為一般 worker 失敗。修正後，真實 Claude CLI 的相同案例回傳 `authentication_failed` 與專用目錄的設定指引，新增的 CLI／MCP 回歸案例也通過。Ruff、ty、離線 wheel 建置及模組載入均通過。
+TASK-001 至 TASK-003 的 code review 在三個原生測試旗標開啟時獨立重跑當時全套 102 項，全部通過。另以本機代理回傳非 JSON 的 HTTP 401，重現 Claude 將認證錯誤回報為一般 worker 失敗。修正後，真實 Claude CLI 的相同案例回傳 `authentication_failed` 與專用目錄的設定指引，新增的 CLI／MCP 回歸案例也通過。Ruff、ty、離線 wheel 建置及模組載入均通過。
 
 ## 未驗收範圍
 

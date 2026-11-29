@@ -4,7 +4,7 @@ title: "CLI 與 MCP 共用 Claude worker profile"
 status: implemented
 phase: phase-05-worker-profiles
 depends_on: []
-blocks: [TASK-002, TASK-003]
+blocks: [TASK-002, TASK-003, TASK-004]
 scope: claude-profile
 ---
 

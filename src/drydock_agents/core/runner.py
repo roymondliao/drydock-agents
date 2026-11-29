@@ -1,4 +1,5 @@
 import asyncio
+import os
 from collections.abc import Mapping
 from uuid import uuid4
 
@@ -13,7 +14,12 @@ from drydock_agents.core.schemas import (
     Status,
     TaskResult,
 )
-from drydock_agents.core.settings import Settings, guard_recursion
+from drydock_agents.core.settings import (
+    BACKENDS_ENV,
+    Settings,
+    guard_recursion,
+    load_enabled_backends,
+)
 from drydock_agents.core.workspace import create_workspace, resume_workspace
 
 
@@ -21,13 +27,25 @@ class Runner:
     def __init__(self, settings: Settings, backends: Mapping[str, Backend], host: str):
         guard_recursion()
         self.settings = settings
-        self.discovery = Discovery(backends)
+        self._backends = backends
+        self._supported = {
+            name for name, entry in backends.items() if entry.adapter is not None
+        }
+        self._enabled_override = os.environ.get(BACKENDS_ENV)
         self.host = host
         self._active: set[asyncio.Task[None]] = set()
         self.closing = False
 
+    @property
+    def discovery(self) -> Discovery:
+        enabled = load_enabled_backends(
+            self._supported, override=self._enabled_override
+        )
+        return Discovery(self._backends, enabled=enabled)
+
     async def run(self, request: StartRequest) -> TaskResult:
-        adapter, executable = self.discovery.resolve(request.backend)
+        discovery = self.discovery
+        adapter, executable = discovery.resolve(request.backend)
         if self.closing:
             raise WorkerError(diagnostic("runner_closing"))
         if len(self._active) >= self.settings.max_workers:
@@ -46,7 +64,7 @@ class Runner:
             host=self.host,
         )
         worker = asyncio.create_task(
-            self._perform(adapter, result, request.task, resume)
+            self._perform(discovery, adapter, result, request.task, resume)
         )
         self._active.add(worker)
         try:
@@ -64,6 +82,7 @@ class Runner:
 
     async def _perform(
         self,
+        discovery: Discovery,
         adapter: Adapter,
         result: TaskResult,
         prompt: str,
@@ -80,10 +99,10 @@ class Runner:
         try:
             async with asyncio.timeout_at(deadline):
                 result.status = Status.PREPARING
-                select_profile(result)
-                result.version = await self.discovery.version(
-                    result.executable, task=result
+                select_profile(
+                    result, create=self.host == "mcp" and discovery.enabled is not None
                 )
+                result.version = await discovery.version(result.executable, task=result)
                 workspace = (
                     resume_workspace(self.settings.workspace_root, resume.workspace)
                     if resume

@@ -4,7 +4,7 @@ title: "agy 從專用 HOME 派工與續接"
 status: implemented
 phase: phase-05-worker-profiles
 depends_on: [TASK-001]
-blocks: []
+blocks: [TASK-004]
 scope: agy-profile
 ---
 

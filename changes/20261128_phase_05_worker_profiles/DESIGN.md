@@ -32,6 +32,10 @@ status: draft
 
 專用 profile 處理個人設定來源。既有 adapter 的逐輪工具控制仍有作用；workspace 指令、組織政策、內建工具及原生 OS 認證儲存各自驗證。例如 agy 的內建搜尋在 Phase 4 仍可用，不能僅依目錄位置推論它已停用。[Phase 4 原生驗收](../20261126_phase_04_host_backend_dispatch/ACCEPTANCE.md#agy-worker)
 
+### D004 共用啟用清單
+
+CLI 的 `init` 逐項詢問要啟用的 backend，準備專用目錄並引導原生登入。使用者可略過授權並保存選擇，例如專用 Codex profile 使用不需登入的 provider。CLI 與 MCP 用同一份 OS 使用者清單。個別 MCP server 可由程序環境覆寫，檔案來源則在每次查詢或派工時讀取最新選擇。安裝狀態、啟用選擇與認證狀態分別由 discovery、共用設定及原生 harness 決定。[TASK-004](./TASK-004-init-and-enabled-backends.md)
+
 ## Compatibility and delivery
 
 使用既有 CLI、MCP Tasks 與原生 sandbox。Phase 4 的 host 權限限制另行追蹤。切換前建立的 session 若無法從新 profile 確認，沿用既有失效續接診斷。[LLD](./LLD.md) · [驗收條件](./README.md#驗收條件)

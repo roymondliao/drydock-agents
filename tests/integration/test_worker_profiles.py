@@ -1,8 +1,15 @@
 import asyncio
+import errno
 import json
+import os
+import pty
+import select
 import shlex
+import signal
 import subprocess
 import sys
+import time
+import tomllib
 
 import pytest
 from tasks_stdio import mcp_stdio
@@ -30,6 +37,15 @@ for key in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CODEX_SQLITE_HOME",
             "CODEX_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "AGY_ADC_AUTH"):
     assert key not in os.environ
 assert os.environ["HTTPS_PROXY"] == "http://proxy.invalid"
+auth = profile / "fixture-auth"
+if args == {"claude": ["auth", "login"], "codex": ["login"], "agy": []}[backend]:
+    assert all(os.isatty(n) for n in (0, 1, 2)) and Path.cwd() == profile
+    with open(os.environ["FIXTURE_TRACE"], "a") as trace:
+        trace.write(backend + " interactive-login\n")
+    if os.getenv("FIXTURE_LOGIN_FAIL") == backend:
+        raise SystemExit(1)
+    auth.touch()
+    raise SystemExit(0)
 assert os.getsid(0) == os.getpid() and not any(os.isatty(n) for n in (0, 1, 2))
 try:
     terminal = os.open("/dev/tty", os.O_RDONLY)
@@ -45,14 +61,18 @@ if args == ["--version"]:
 with open(os.environ["FIXTURE_TRACE"], "a") as trace:
     trace.write(backend + " " + args[0] + "\n")
 expired = bool(os.getenv("FIXTURE_EXPIRED"))
+needs_login = backend in os.getenv("FIXTURE_SETUP_NEEDED", "").split(",") and not auth.exists()
 if args[:2] == ["auth", "status"]:
-    print(json.dumps({"loggedIn": not expired}))
-    raise SystemExit(int(expired))
+    print(json.dumps({"loggedIn": not (expired or needs_login)}))
+    raise SystemExit(int(expired or needs_login))
+if args == ["login", "status"]:
+    print("Not logged in" if needs_login else "Logged in", file=sys.stderr)
+    raise SystemExit(int(needs_login))
 if args[:2] == ["mcp", "list"]:
     print("[]")
     raise SystemExit(0)
 if args[:2] == ["-p", "/permissions"]:
-    if expired:
+    if expired or needs_login:
         print(json.dumps({"status": "ERROR", "error": "Authentication required"}))
         raise SystemExit(1)
     print(json.dumps({"status": "SUCCESS", "command": {"name": "permissions", "data": {
@@ -93,7 +113,8 @@ if barrier := os.environ.get("FIXTURE_PROFILE_BARRIER"):
     while len(list(barrier.iterdir())) < 2:
         assert time.monotonic() < deadline, "worker did not overlap the other backend"
         time.sleep(0.02)
-defaults = json.loads((profile / "fixture-defaults.json").read_text())
+options = profile / "fixture-defaults.json"
+defaults = json.loads(options.read_text()) if options.exists() else {"model": f"{backend}-default", "effort": "medium"}
 model = next((value.split("=", 1)[1] for value in args if value.startswith("--model=")), None)
 if "--model" in args:
     model = args[args.index("--model") + 1]
@@ -294,3 +315,267 @@ async def test_profile_failure_agrees_across_cli_and_mcp(
         assert not (fixture_env / "workspaces").exists()
     if backend == "agy" and condition == "expired":
         assert (fixture_env / "trace").read_text().splitlines() == ["agy -p", "agy -p"]
+
+
+def run_init(fixture_entry, cwd, answers):
+    master, terminal = pty.openpty()
+    try:
+        with subprocess.Popen(
+            [*fixture_entry, "init"],
+            cwd=cwd,
+            stdin=terminal,
+            stdout=terminal,
+            stderr=terminal,
+        ) as process:
+            os.close(terminal)
+            terminal = None
+            output = bytearray()
+            deadline = time.monotonic() + 15
+            try:
+                if answers is not None:
+                    os.write(master, answers.encode())
+                while True:
+                    ready, _, _ = select.select(
+                        [master], [], [], max(0, deadline - time.monotonic())
+                    )
+                    assert ready, output.decode(errors="replace")
+                    try:
+                        chunk = os.read(master, 4096)
+                    except OSError as exc:
+                        if exc.errno != errno.EIO:
+                            raise
+                        break
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+                    if answers is None and b"Enable codex" in output:
+                        process.send_signal(signal.SIGINT)
+                        answers = ""
+                return process.wait(timeout=2), output.decode(errors="replace")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+    finally:
+        os.close(master)
+        if terminal is not None:
+            os.close(terminal)
+
+
+async def mcp_round(mcp, operation, **request):
+    handle = await mcp.call_task(operation, **request)
+    return (await mcp.terminal(handle))["result"]["structuredContent"]
+
+
+async def mcp_backends(mcp):
+    reply = await mcp.request("tools/call", {"name": "list_backends", "arguments": {}})
+    return {
+        info["backend"]: info for info in reply["result"]["structuredContent"]["result"]
+    }
+
+
+def test_init_uses_terminal_defaults_and_preserves_selection_on_abort(
+    fixture_entry, fixture_env, profile_workers, monkeypatch
+):
+    path = profile_workers / "config.toml"
+    monkeypatch.setenv("FIXTURE_SETUP_NEEDED", "claude,codex,agy")
+    monkeypatch.setenv("DRY_WORKER_BACKENDS", "codex")
+    code, output = run_init(fixture_entry, fixture_env, "\ny\nn\nlogin\nlogin\n")
+    assert code == 0, output
+    assert "takes precedence" in output
+    assert tomllib.loads(path.read_text()) == {"enabled_backends": ["codex", "claude"]}
+    assert path.stat().st_mode & 0o777 == 0o600
+    monkeypatch.delenv("DRY_WORKER_BACKENDS")
+    initial = path.read_bytes()
+    code, output = run_init(fixture_entry, fixture_env, "\n\n\n")
+    assert code == 0, output
+    assert path.read_bytes() == initial
+    trace = fixture_env / "trace"
+    assert trace.read_text().count("interactive-login") == 2
+
+    code, output = run_init(fixture_entry, fixture_env, "n\nn\ny\ncancel\n")
+    assert code == 1, output
+    assert path.read_bytes() == initial
+    assert trace.read_text().count("interactive-login") == 2
+    code, output = run_init(fixture_entry, fixture_env, None)
+    assert code == 1, output
+    assert path.read_bytes() == initial
+
+    monkeypatch.setenv("FIXTURE_LOGIN_FAIL", "agy")
+    code, output = run_init(fixture_entry, fixture_env, "n\nn\ny\nlogin\n")
+    assert code == 2 and "[init_login_failed]" in output, output
+    assert path.read_bytes() == initial
+    code, output = run_init(fixture_entry, fixture_env, "n\nn\nn\n")
+    assert code == 0, output
+    assert tomllib.loads(path.read_text()) == {"enabled_backends": []}
+    assert all(
+        (profile_workers / name / "fixture-auth").exists()
+        for name in ("claude", "codex")
+    )
+
+
+def test_init_can_skip_login_for_callable_offline_codex(
+    fixture_entry, fixture_env, profile_workers, monkeypatch
+):
+    monkeypatch.setenv("FIXTURE_SETUP_NEEDED", "codex")
+    code, output = run_init(fixture_entry, fixture_env, "y\nn\nn\nskip\n")
+    assert code == 0 and "Skipped native sign-in" in output, output
+    assert tomllib.loads((profile_workers / "config.toml").read_text()) == {
+        "enabled_backends": ["codex"]
+    }
+    code, result = run_cli(
+        fixture_entry, fixture_env, "start", backend="codex", task="offline"
+    )
+    assert code == 0 and result["response"] == "offline|offline|codex-default|medium"
+    trace = (fixture_env / "trace").read_text()
+    assert "codex login\n" in trace and "interactive-login" not in trace
+
+
+@pytest.mark.asyncio
+async def test_live_mcp_file_selection_refresh_and_server_override(
+    fixture_entry, fixture_env, profile_workers
+):
+    code, output = run_init(fixture_entry, fixture_env, "y\ny\nn\n")
+    assert code == 0, output
+    path = profile_workers / "config.toml"
+    async with (
+        mcp_stdio(fixture_entry, fixture_env) as shared,
+        mcp_stdio(
+            fixture_entry,
+            fixture_env,
+            env=os.environ | {"DRY_WORKER_BACKENDS": "codex"},
+        ) as codex,
+        mcp_stdio(
+            fixture_entry,
+            fixture_env,
+            env=os.environ | {"DRY_WORKER_BACKENDS": "claude"},
+        ) as claude,
+    ):
+        before = await mcp_backends(shared)
+        assert before["claude"]["enabled"] and before["claude"]["available"]
+        assert before["agy"]["installed"] and not before["agy"]["enabled"]
+        first = await mcp_round(shared, "start", backend="claude", task="first")
+        assert first["status"] == "completed", first
+        previous_file = path.read_bytes()
+        trace_path = fixture_env / "trace"
+        previous_trace = trace_path.read_text()
+        for operation, options in (
+            ("start", {"backend": "claude"}),
+            ("resume", binding(first)),
+        ):
+            result = await mcp_round(codex, operation, task="refused", **options)
+            assert result["error"]["code"] == "backend_disabled", result
+        assert trace_path.read_text() == previous_trace
+        assert path.read_bytes() == previous_file
+        second = await mcp_round(codex, "start", backend="codex", task="other")
+        assert second["status"] == "completed", second
+        code, resumed = run_cli(
+            fixture_entry, fixture_env, "resume", **binding(second), task="round two"
+        )
+        assert code == 0 and binding(resumed) == binding(second)
+        code, output = run_init(fixture_entry, fixture_env, "\nn\n\n")
+        assert code == 0, output
+        assert tomllib.loads(path.read_text()) == {"enabled_backends": ["codex"]}
+        listing = await mcp_backends(shared)
+        assert listing["claude"]["installed"] and not listing["claude"]["enabled"]
+        assert listing["claude"]["reason"] == "backend_disabled"
+        assert (await mcp_backends(claude))["claude"]["available"]
+        previous_trace = trace_path.read_text()
+        for operation, options in (
+            ("start", {"backend": "claude"}),
+            ("resume", binding(first)),
+        ):
+            result = await mcp_round(shared, operation, task="refused", **options)
+            assert result["error"]["code"] == "backend_disabled", result
+        code, refused = run_cli(
+            fixture_entry, fixture_env, "resume", **binding(first), task="refused"
+        )
+        assert code == 2 and refused["error"]["code"] == "backend_disabled"
+        assert trace_path.read_text() == previous_trace
+        overridden = await mcp_round(
+            claude, "resume", **binding(first), task="still enabled"
+        )
+        assert binding(overridden) == binding(first)
+        code, output = run_init(fixture_entry, fixture_env, "\ny\n\n")
+        assert code == 0, output
+        continued = await mcp_round(
+            shared, "resume", **binding(first), task="back again"
+        )
+        assert binding(continued) == binding(first)
+        assert continued["response"] == "first|back again|claude-default|medium"
+
+
+@pytest.mark.asyncio
+async def test_mcp_env_only_prepares_profile_without_interaction_or_writeback(
+    fixture_entry, fixture_env, profile_workers, monkeypatch
+):
+    profile = profile_workers / "agy"
+    (profile / "fixture-defaults.json").unlink()
+    profile.rmdir()
+    path = profile_workers / "config.toml"
+    monkeypatch.setenv("FIXTURE_SETUP_NEEDED", "agy")
+    async with mcp_stdio(
+        fixture_entry, fixture_env, env=os.environ | {"DRY_WORKER_BACKENDS": "agy"}
+    ) as mcp:
+        listing = await mcp_backends(mcp)
+        assert listing["agy"]["available"] and not listing["claude"]["enabled"]
+        assert not profile.exists() and not path.exists()
+        failure = await mcp_round(mcp, "start", backend="agy", task="await setup")
+        assert failure["error"]["code"] == "authentication_failed", failure
+        assert "dry-worker init" in failure["error"]["remedy"]
+        assert profile.stat().st_mode & 0o777 == 0o700
+        assert not path.exists()
+        (profile / "fixture-auth").touch()
+        result = await mcp_round(mcp, "start", backend="agy", task="authorized fixture")
+        assert result["status"] == "completed", result
+    code, resumed = run_cli(
+        fixture_entry, fixture_env, "resume", **binding(result), task="legacy CLI"
+    )
+    assert code == 0 and binding(resumed) == binding(result)
+    assert not path.exists()
+    assert "interactive-login" not in (fixture_env / "trace").read_text()
+
+
+@pytest.mark.asyncio
+async def test_invalid_selection_fails_closed_and_env_takes_precedence(
+    fixture_entry, fixture_env, profile_workers, monkeypatch
+):
+    path = profile_workers / "config.toml"
+    path.write_text('enabled_backends = ["claude", "typo"]\n')
+    code, error = run_cli(
+        fixture_entry, fixture_env, "start", backend="claude", task="blocked"
+    )
+    assert code == 2 and error["error"]["code"] == "backend_selection_invalid"
+    async with mcp_stdio(fixture_entry, fixture_env) as mcp:
+        error = await mcp.request(
+            "tools/call", {"name": "list_backends", "arguments": {}}
+        )
+        assert error["result"]["isError"]
+        detail = error["result"]["content"][0]["text"]
+        assert (
+            "[backend_selection_invalid]" in detail and "DRY_WORKER_BACKENDS" in detail
+        )
+        refused = await mcp_round(mcp, "start", backend="claude", task="blocked")
+        assert refused["error"]["code"] == "backend_selection_invalid"
+    monkeypatch.setenv("DRY_WORKER_BACKENDS", "claude,typo")
+    code, error = run_cli(
+        fixture_entry, fixture_env, "start", backend="claude", task="blocked"
+    )
+    assert code == 2 and error["error"]["code"] == "backend_selection_invalid"
+    monkeypatch.setenv("DRY_WORKER_BACKENDS", "")
+    code, error = run_cli(
+        fixture_entry, fixture_env, "start", backend="claude", task="blocked"
+    )
+    assert code == 2 and error["error"]["code"] == "backend_disabled"
+    assert not (fixture_env / "trace").exists()
+    monkeypatch.setenv("DRY_WORKER_BACKENDS", "claude")
+    code, result = run_cli(
+        fixture_entry, fixture_env, "start", backend="claude", task="override"
+    )
+    assert code == 0 and result["status"] == "completed"
+    assert path.read_text() == 'enabled_backends = ["claude", "typo"]\n'
+
+
+def test_init_requires_a_terminal(worker_cli, profile_workers):
+    result = worker_cli("init", prompt=b"y\ny\ny\n")
+    assert result.returncode == 2 and b"init_requires_terminal" in result.stderr
+    assert not (profile_workers / "config.toml").exists()

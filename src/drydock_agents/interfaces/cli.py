@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import signal
 import sys
 from collections.abc import Callable
@@ -11,6 +12,7 @@ from rich.table import Table
 from typer._click.exceptions import NoArgsIsHelpError, UsageError
 
 from drydock_agents.adapters import BACKENDS
+from drydock_agents.core.discovery import Discovery
 from drydock_agents.core.errors import (
     Diagnostic,
     WorkerError,
@@ -18,6 +20,7 @@ from drydock_agents.core.errors import (
     validation_error,
 )
 from drydock_agents.core.runner import Runner
+from drydock_agents.core.initialization import initialize_backend
 from drydock_agents.core.schemas import (
     TIMEOUT_SECONDS,
     ResumeRequest,
@@ -25,7 +28,13 @@ from drydock_agents.core.schemas import (
     Status,
     TaskResult,
 )
-from drydock_agents.core.settings import Settings, guard_recursion
+from drydock_agents.core.settings import (
+    BACKENDS_ENV,
+    Settings,
+    guard_recursion,
+    load_enabled_backends,
+    save_enabled_backends,
+)
 
 app = typer.Typer(
     help="Dispatch a dry-mode worker in a private workspace and read its response.",
@@ -83,6 +92,67 @@ def _result(result: TaskResult, as_json: bool) -> None:
 
 
 @app.command()
+def init() -> None:
+    """Choose enabled backends and set up their native worker profiles."""
+
+    def operation() -> int:
+        guard_recursion()
+        if not sys.stdin.isatty() or not sys.stdout.isatty():
+            raise WorkerError(diagnostic("init_requires_terminal"))
+        supported = {
+            name for name, entry in BACKENDS.items() if entry.adapter is not None
+        }
+        current = load_enabled_backends(
+            supported, override=os.environ.get(BACKENDS_ENV)
+        )
+        discovery = Discovery(BACKENDS)
+        out.print("Choose installed backends. Press Ctrl+C to cancel setup.")
+        selected = tuple(
+            info.backend
+            for info in asyncio.run(discovery.list_backends())
+            if info.available
+            and typer.confirm(
+                f"Enable {info.backend} ({info.version or 'version unknown'})?",
+                default=info.backend in (current or ()),
+            )
+        )
+
+        def confirm_login(backend: str) -> bool:
+            while True:
+                action = (
+                    typer.prompt(
+                        f"Native sign-in for {backend} (login/skip/cancel)",
+                        default="cancel",
+                    )
+                    .strip()
+                    .lower()
+                )
+                if action in {"login", "skip", "cancel"}:
+                    break
+                out.print("Enter login, skip, or cancel.")
+            if action == "cancel":
+                raise typer.Abort()
+            if action == "skip":
+                out.print(
+                    f"Skipped native sign-in for {backend}. Its profile can be set up separately."
+                )
+                return False
+            if backend == "agy":
+                out.print("Complete sign-in in agy, then exit agy to continue setup.")
+            return True
+
+        for backend in selected:
+            initialize_backend(discovery, backend, confirm_login)
+        path = save_enabled_backends(selected)
+        out.print(f"Saved enabled backends to {path}.")
+        if BACKENDS_ENV in os.environ:
+            out.print("DRY_WORKER_BACKENDS still takes precedence when set.")
+        return 0
+
+    _command(operation, False)
+
+
+@app.command()
 def backends(
     as_json: bool = typer.Option(False, "--json", help="Write machine-readable JSON."),
 ) -> None:
@@ -94,7 +164,7 @@ def backends(
         if as_json:
             _json([result.model_dump(mode="json") for result in results])
         else:
-            table = Table("Backend", "Executable", "Version", "Status")
+            table = Table("Backend", "Executable", "Version", "Enabled", "Status")
             for result in results:
                 status = (
                     "available"
@@ -102,7 +172,13 @@ def backends(
                     else f"{result.reason}. {result.remedy}"
                 )
                 version = (result.version or "unknown") if result.installed else "—"
-                table.add_row(result.backend, result.executable, version, status)
+                table.add_row(
+                    result.backend,
+                    result.executable,
+                    version,
+                    "yes" if result.enabled else "no",
+                    status,
+                )
             out.print(table)
         return 0
 

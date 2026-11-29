@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import signal
 import sys
 from pathlib import Path
@@ -140,7 +141,7 @@ async def test_agy_large_init_cross_entry_and_wrong_id_never_receives_prompt(
 
 @pytest.mark.asyncio
 async def test_agy_tasks_cancel_reaps_worker_waiting_for_init(
-    fake_agy, fixture_entry, monkeypatch, wait_for_child, assert_reaped
+    fake_agy, fixture_entry, monkeypatch, wait_for_child
 ):
     workspace = fake_agy / "workspaces/isolated"
     workspace.parent.mkdir(mode=0o700)
@@ -158,13 +159,19 @@ async def test_agy_tasks_cancel_reaps_worker_waiting_for_init(
         cancelled = await mcp.request("tasks/cancel", {"taskId": handle["taskId"]})
         assert "error" not in cancelled
         assert (await mcp.terminal(handle))["status"] == "cancelled"
-        async with asyncio.timeout(5):
-            while True:
-                try:
-                    assert_reaped(pid)
-                    break
-                except AssertionError:
+        # Tasks can report cancellation while the worker is still being reaped.
+        try:
+            async with asyncio.timeout(5):
+                while True:
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        break
                     await asyncio.sleep(0.05)
+        except TimeoutError:
+            pytest.fail(
+                f"agy worker PID {pid} still exists 5 seconds after cancellation"
+            )
 
 
 def test_agy_native_fixture_crash_retains_partial_and_confirmed_binding(

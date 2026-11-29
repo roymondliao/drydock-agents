@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
 from fastmcp import Context, FastMCP
+from fastmcp.exceptions import ToolError
 from fastmcp.server.extensions import ToolCallContinuation, ToolCallOutcome
 from fastmcp.utilities.tasks import TASKS_EXTENSION_ID, TaskConfig
 from fastmcp_tasks import TasksExtension
@@ -75,11 +76,13 @@ def make_server(runner: Runner) -> FastMCP:
 
     @server.tool
     async def list_backends() -> list[dict]:
-        """Report installed harnesses, known versions, and dispatch availability."""
-        return [
-            backend.model_dump(mode="json")
-            for backend in await runner.discovery.list_backends()
-        ]
+        """Report installed harnesses, enabled backends, and dispatch availability."""
+        try:
+            discovered = await runner.discovery.list_backends()
+        except WorkerError as exc:
+            issue = exc.error
+            raise ToolError(f"[{issue.code}] {issue.message} {issue.remedy}") from exc
+        return [backend.model_dump(mode="json") for backend in discovered]
 
     @server.tool(task=TaskConfig(mode="required"))
     async def start(

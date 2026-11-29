@@ -72,6 +72,7 @@ class BackendInfo(BaseModel):
     executable: str | None = None
     version: str | None = None
     installed: bool = False
+    enabled: bool = False
     available: bool = False
     reason: str | None = None
     remedy: str | None = None

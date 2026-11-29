@@ -1,7 +1,7 @@
 import asyncio
 import re
 import shutil
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,9 +25,16 @@ class Backend:
 
 
 class Discovery:
-    def __init__(self, backends: Mapping[str, Backend], timeout: float = 3):
+    def __init__(
+        self,
+        backends: Mapping[str, Backend],
+        timeout: float = 3,
+        *,
+        enabled: Collection[str] | None = None,
+    ):
         self.backends = backends
         self.timeout = timeout
+        self.enabled = enabled
 
     async def list_backends(self) -> list[BackendInfo]:
         return list(
@@ -44,14 +51,20 @@ class Discovery:
             )
         location = shutil.which(entry.executable)
         executable = str(Path(location).absolute()) if location else None
+        enabled = entry.adapter is not None and (
+            self.enabled is None or backend in self.enabled
+        )
         info = BackendInfo(
             backend=backend,
             executable=executable,
             installed=location is not None,
-            available=location is not None and entry.adapter is not None,
+            enabled=enabled,
+            available=location is not None and enabled,
         )
         if entry.adapter is None:
             info.reason = "adapter_missing"
+        elif not enabled:
+            info.reason = "backend_disabled"
         elif location is None:
             info.reason = "cli_missing"
         if info.reason:
@@ -62,7 +75,8 @@ class Discovery:
         info = self._locate(backend)
         entry = self.backends.get(backend)
         if (
-            entry is not None
+            info.available
+            and entry is not None
             and entry.adapter is not None
             and info.executable is not None
         ):

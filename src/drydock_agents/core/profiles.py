@@ -66,6 +66,23 @@ def account_home() -> Path:
     return Path(pwd.getpwuid(os.getuid()).pw_dir)
 
 
+def profile_root() -> Path:
+    return account_home() / ".drydock-agents"
+
+
+def private_directory(directory: Path, *, create: bool = False) -> None:
+    if create:
+        directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.lstat()
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.getuid()
+        or info.st_mode & 0o077
+        or not os.access(directory, os.R_OK | os.W_OK | os.X_OK)
+    ):
+        raise OSError("Expected an accessible owner-only profile directory")
+
+
 def profile_diagnostic(code: str, task: TaskResult) -> Diagnostic:
     path = task.config_dir or f"~/.drydock-agents/{task.backend}"
     section = {"claude": "claude-code", "codex": "codex", "agy": "antigravity-cli"}[
@@ -82,21 +99,14 @@ def profile_diagnostic(code: str, task: TaskResult) -> Diagnostic:
     )
 
 
-def select_profile(task: TaskResult) -> None:
+def select_profile(task: TaskResult, *, create: bool = False) -> None:
     try:
-        path = account_home() / ".drydock-agents" / task.backend
+        path = profile_root() / task.backend
         if not path.is_absolute():
             raise OSError("OS account home must be absolute")
         task.config_dir = str(path)
         for directory in (path.parent, path):
-            info = directory.lstat()
-            if (
-                not stat.S_ISDIR(info.st_mode)
-                or info.st_uid != os.getuid()
-                or info.st_mode & 0o077
-                or not os.access(directory, os.R_OK | os.W_OK | os.X_OK)
-            ):
-                raise OSError("Expected an accessible owner-only profile directory")
+            private_directory(directory, create=create)
     except FileNotFoundError as exc:
         raise WorkerError(profile_diagnostic("worker_profile_missing", task)) from exc
     except (KeyError, OSError) as exc:
