@@ -34,7 +34,7 @@ status: draft
 
 ### D004 共用啟用清單
 
-CLI 的 `init` 逐項詢問要啟用的 backend，準備專用目錄並引導原生登入。使用者可略過授權並保存選擇，例如專用 Codex profile 使用不需登入的 provider。CLI 與 MCP 用同一份 OS 使用者清單。個別 MCP server 可由程序環境覆寫，檔案來源則在每次查詢或派工時讀取最新選擇。安裝狀態、啟用選擇與認證狀態分別由 discovery、共用設定及原生 harness 決定。[TASK-004](./TASK-004-init-and-enabled-backends.md)
+CLI 的 `init` 用鍵盤多選。已有磁碟清單時可完成並離開、設定選中的 backend，或明確停用選中的 backend。設定成功後加入清單，停用保留專用 profile 與原生 session。選擇 `skip` 可保存清單並略過授權，例如專用 Codex profile 使用免登入 provider。更新以磁碟上最新清單為基礎套用增減。CLI 與 MCP 派工共用同一份 OS 使用者清單。個別程序可用 env 覆寫派工，檔案來源在每次查詢或派工時讀取最新選擇。安裝狀態、啟用選擇與認證狀態分別由 discovery、共用設定及原生 harness 決定。[TASK-004](./TASK-004-init-and-enabled-backends.md)
 
 ## Compatibility and delivery
 

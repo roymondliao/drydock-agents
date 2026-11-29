@@ -31,7 +31,11 @@ TASK-001 至 TASK-004 已實作。Phase 4 使用日常 profile 的實測保留�
 
 ## TASK-004 啟用清單與初始化
 
-CLI `dry-worker init` 在互動終端逐一詢問是否啟用已安裝且有 adapter 的 backend。預設勾選取自有效清單。若原生查詢回報需要授權，使用者可選 `login`、`skip` 或 `cancel`。選 `login` 使用專用環境啟動原生流程，結束後重新查詢。選 `skip` 可保存選擇並延後授權。取消、Ctrl+C 或選擇登入後發生失敗時，保留上一份清單。成功時以同目錄暫存檔原子替換 `~/.drydock-agents/config.toml`。檔案內容如下。
+CLI `dry-worker init` 用 `prompt_toolkit` 的公開 checkbox。方向鍵移動、空白鍵切換、Enter 確認、Ctrl+C 取消。首次從 PATH 偵測可設定項目。已有清單時顯示磁碟啟用項與有設定的程序 env 覆寫，Enter 預設選 Done。Set up workers 與 Disable workers 的初始勾選均為空，空選直接離開。Setup 顯示磁碟仍啟用但缺 PATH 的項目，只有可用項目能勾選設定。Disable 列出所有磁碟啟用項，含缺 PATH 的 worker。
+
+若原生查詢回報尚未登入，可選 `login`、`skip` 或 `cancel`。選 `login` 使用專用環境啟動原生流程並在結束後複查，agy 使用 `agy acp --login`。選 `skip` 可保存選擇並略過授權。多項設定均成功或明確略過後才保存。取消、Ctrl+C 或登入失敗時保留原檔。停用保留 profile、登入與 session。
+
+保存時以 OS 帳號的專用目錄作跨程序排他鎖，鎖內重讀最新清單。Setup 只加入本次處理項目，Disable 只移除選中的項目。內容有變才以同目錄暫存檔原子替換 `~/.drydock-agents/config.toml`。互動與原生登入期間不持鎖。完成 setup 後顯示處理的 worker。程序 env 只用於派工。檔案範例如下。
 
 ```toml
 enabled_backends = ["claude", "codex"]

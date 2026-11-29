@@ -33,7 +33,7 @@ from drydock_agents.core.settings import (
     Settings,
     guard_recursion,
     load_enabled_backends,
-    save_enabled_backends,
+    update_enabled_backends,
 )
 
 app = typer.Typer(
@@ -99,23 +99,63 @@ def init() -> None:
         guard_recursion()
         if not sys.stdin.isatty() or not sys.stdout.isatty():
             raise WorkerError(diagnostic("init_requires_terminal"))
+        from drydock_agents.interfaces.init_ui import (
+            choose_action,
+            choose_workers,
+            worker_summary,
+        )
+
         supported = {
             name for name, entry in BACKENDS.items() if entry.adapter is not None
         }
-        current = load_enabled_backends(
-            supported, override=os.environ.get(BACKENDS_ENV)
-        )
-        discovery = Discovery(BACKENDS)
-        out.print("Choose installed backends. Press Ctrl+C to cancel setup.")
-        selected = tuple(
-            info.backend
-            for info in asyncio.run(discovery.list_backends())
-            if info.available
-            and typer.confirm(
-                f"Enable {info.backend} ({info.version or 'version unknown'})?",
-                default=info.backend in (current or ()),
+        current = load_enabled_backends(supported, override=None)
+        if current is not None:
+            out.print(worker_summary("Enabled on disk: ", current))
+        if (override := os.environ.get(BACKENDS_ENV)) is not None:
+            out.print(
+                f"DRY_WORKER_BACKENDS override for this process: {override or '(none)'}"
             )
-        )
+
+        action = "Set up workers"
+        if current is not None:
+            action = choose_action()
+            if action == "Done":
+                return 0
+
+        disable = action == "Disable workers"
+        discovery = Discovery(BACKENDS)
+        if disable:
+            choices = [(name, None) for name in (current or ())]
+            prompt = "Select workers to disable"
+        else:
+            discovered = asyncio.run(discovery.list_backends())
+            missing = [
+                info.backend
+                for info in discovered
+                if info.backend in (current or ()) and not info.installed
+            ]
+            if missing:
+                out.print(
+                    worker_summary("Enabled on disk but missing from PATH: ", missing)
+                )
+            choices = [
+                (info.backend, info.version) for info in discovered if info.available
+            ]
+            prompt = (
+                "Select workers to enable"
+                if current is None
+                else "Select workers to set up"
+            )
+        if not choices:
+            out.print(
+                "No enabled workers to disable."
+                if disable
+                else "No supported workers found on PATH."
+            )
+            return 0
+        selected = choose_workers(prompt, choices, show_versions=not disable)
+        if not selected:
+            return 0
 
         def confirm_login(backend: str) -> bool:
             while True:
@@ -137,16 +177,15 @@ def init() -> None:
                     f"Skipped native sign-in for {backend}. Its profile can be set up separately."
                 )
                 return False
-            if backend == "agy":
-                out.print("Complete sign-in in agy, then exit agy to continue setup.")
             return True
 
-        for backend in selected:
-            initialize_backend(discovery, backend, confirm_login)
-        path = save_enabled_backends(selected)
-        out.print(f"Saved enabled backends to {path}.")
-        if BACKENDS_ENV in os.environ:
-            out.print("DRY_WORKER_BACKENDS still takes precedence when set.")
+        if not disable:
+            for backend in selected:
+                initialize_backend(discovery, backend, confirm_login)
+        if path := update_enabled_backends(supported, selected, disable=disable):
+            out.print(f"Saved enabled backends to {path}.")
+        if not disable:
+            out.print(worker_summary("Processed workers: ", selected))
         return 0
 
     _command(operation, False)

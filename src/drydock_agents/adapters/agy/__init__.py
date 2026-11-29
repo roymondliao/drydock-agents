@@ -212,7 +212,7 @@ def _tool_warning(step: dict) -> Diagnostic | None:
 
 
 class AgyAdapter(Adapter):
-    login_args = ()
+    login_args = ("acp", "--login")
 
     async def check_setup(self, task: TaskResult, cwd: Path) -> None:
         await _existing_deny(task, cwd)

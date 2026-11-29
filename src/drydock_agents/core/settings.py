@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 import tomllib
@@ -66,28 +67,54 @@ def load_enabled_backends(
     )
 
 
-def save_enabled_backends(names: tuple[str, ...]) -> Path:
+def update_enabled_backends(
+    supported: Collection[str], selected: list[str], *, disable: bool
+) -> Path | None:
+    if not selected:
+        return None
     root = profiles.profile_root()
     path = root / "config.toml"
-    temporary = None
     try:
         profiles.private_directory(root, create=True)
+        # The directory stays in place across atomic replacements of config.toml.
+        lock = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            current = load_enabled_backends(supported, override=None)
+            if disable:
+                names = tuple(name for name in (current or ()) if name not in selected)
+                if current is None:
+                    return None
+            else:
+                names = tuple(
+                    dict.fromkeys((*current, *selected) if current else selected)
+                )
+            if names == current:
+                return None
+            _write_enabled_backends(path, names)
+        finally:
+            os.close(lock)
+    except OSError as exc:
+        raise _selection_error(
+            str(path), "could not save the backend selection"
+        ) from exc
+    return path
+
+
+def _write_enabled_backends(path: Path, names: tuple[str, ...]) -> None:
+    temporary = None
+    try:
         with NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=root, prefix=".config-", delete=False
+            mode="w", encoding="utf-8", dir=path.parent, prefix=".config-", delete=False
         ) as file:
             temporary = Path(file.name)
             file.write(f"enabled_backends = {json.dumps(names)}\n")
             file.flush()
             os.fsync(file.fileno())
         os.replace(temporary, path)
-    except OSError as exc:
-        raise _selection_error(
-            str(path), "could not save the backend selection"
-        ) from exc
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
-    return path
 
 
 class Settings(BaseSettings):

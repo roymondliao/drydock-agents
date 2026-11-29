@@ -23,13 +23,17 @@
 
 ## TASK-004 啟用清單與 init
 
-- 本次 PTY fixture 以暫存 OS 帳號與 harness stub 測試逐項 Y/n、env 與既有清單預選、原生授權參數及環境、重跑保留有效登入、認證失敗、明確取消和 SIGINT 保留原檔。另驗證全部停用，以及 Codex 無 OAuth 時選 `skip` 並完成派工。
+- 現版 PTY fixture 以暫存 OS 帳號與 harness stub 傳送實際方向鍵、空白鍵、Enter 和 Ctrl+C。核對初次多選、空選、Done、磁碟與 env 狀態、缺 PATH 的名稱提示與停用、setup 處理摘要、續接、認證取消與多選中途失敗保留原檔。兩個重疊的 PTY 各自新增和停用，磁碟清單包含兩項變更。
+- Codex `skip` 仍可保存後以離線 provider 派工。agy 的 PTY fixture 核對 `acp --login` 精確參數、專用 HOME、無需輸入退出指令、原生權限複查與保存清單。
+- Reviewer 獨立以現版 PTY 驗證三選、`env=codex` 時只處理已啟用的 agy 且 inode、mtime 和內容均保持原樣、缺 PATH 項目保留及停用、空選和取消，以及兩個重疊的 `init` 都保留其變更。
 - 本次 STDIO MCP fixture 使用同一個長駐 server 建立 Claude session，在另一個 CLI 用 `init` 原子更新清單後，原 server 的清單立即反映變更，Claude 的新首輪與既有 session 續接均回 `backend_disabled`，stub 啟動次數不變。另一個設 env 的 server 可繼續使用 Claude。重新啟用後原 binding 可續接。另驗證無效清單拒絕派工、MCP-only 的私有目錄建立、未登入時非互動診斷、env 不回寫，及 MCP→CLI 續接。
-- Reviewer 獨立以實際 PTY 跑通預選、重跑、授權失敗與取消保留原檔，以及全部停用後重新啟用。使用隔離的 Codex profile 與臨時 localhost provider，原生 `codex login status` 回報 `Not logged in` 後，選 `skip` 可保存清單，未發出登入請求。由 CLI→MCP、MCP→CLI 各跑兩輪均通過。Reviewer 另驗證兩個 server 的 env 隔離、不回寫、MCP-only 建目錄與跨 CLI 續接。
+- 前版逐項提示的獨立紀錄。Reviewer 以實際 PTY 跑通預選、重跑、授權失敗與取消保留原檔，以及全部停用後重新啟用。使用隔離的 Codex profile 與臨時 localhost provider，原生 `codex login status` 回報 `Not logged in` 後，選 `skip` 可保存清單，未發出登入請求。由 CLI→MCP、MCP→CLI 各跑兩輪均通過。Reviewer 另驗證兩個 server 的 env 隔離、不回寫、MCP-only 建目錄與跨 CLI 續接。
 
 - Reviewer 在完整回歸中重現 agy 取消測試的競態。MCP 已回報 `cancelled`，測試在子程序離開前就斷言失敗。修正後以 worker 寫出的 PID 確認程序在五秒內退出，目標案例連續八次通過。
 
-Development 以預設組合執行測試，101 項通過，8 項原生測試需另行啟用。Reviewer 開啟 Claude、Codex 與 agy 三個原生測試旗標後，在最終版本重跑全套，109 項全部通過（303.93 秒）。Repo 指定的 Ruff 0.15.5、格式檢查、ty 0.0.78 與 `git diff --check` 均通過。互動登入流程用測試替身驗證，真實帳號授權仍待驗收。
+現版 checkbox 的獨立回歸共 112 項通過。`test_worker_profiles.py` 19 項通過，其餘 93 項在 Claude、Codex 與 agy 三個 native opt-in 全開時通過。Reviewer 另核對缺 PATH 提示、`Processed workers: agy`、`uv lock --check --offline`、`uv sync --locked --offline --dry-run`，以及 wheel 包含 `init_ui` 和 `prompt-toolkit` 依賴。Ruff、格式檢查及 ty 均通過。
+
+前版逐項提示的回歸為 101 項通過、8 項原生 opt-in 跳過。Reviewer 在該版本開啟三個旗標重跑全套，109 項全部通過（303.93 秒）。互動登入流程用測試替身驗證，真實帳號授權仍待驗收。
 
 ```sh
 DRY_WORKER_TEST_NATIVE_CLAUDE=0 DRY_WORKER_TEST_NATIVE_CODEX=0 \

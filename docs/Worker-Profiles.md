@@ -4,7 +4,12 @@
 
 ## 用 CLI 選擇 worker
 
-在自己的終端執行 `dry-worker init`。對已安裝的 backend 逐項回答 Y/n，按 Enter 沿用括號內預設。重跑採用目前清單作為預設。全部選否會停用所有 backend，已有 profile、登入及 session 會保留。
+在自己的終端執行 `dry-worker init`。首次會顯示 **Select workers to enable**。用方向鍵移動、空白鍵勾選一項或多項、Enter 確認、Ctrl+C 取消。未勾選直接按 Enter 會離開，並保留原有設定。
+
+已有磁碟清單時，畫面會列出已啟用的 worker。若有 `DRY_WORKER_BACKENDS`，也會另外顯示該程序的覆寫值。Enter 預設選 **Done**，直接離開。
+
+- **Set up workers** 的勾選代表本次要處理的 worker。勾選 agy 只會設定 agy，並在成功後將它加入磁碟清單。已啟用但缺少 CLI 的名稱會提示缺 PATH，仍會保留在清單內。完成後會列出本次處理的 worker。
+- **Disable workers** 中勾選要停用的 worker，可一次停用多項。已記錄但缺少 CLI 的 worker 也可停用。已存在的 profile、登入及 session 都會保留。
 
 原生查詢顯示尚未登入時，選 `login` 開啟該 harness 的授權流程，或選 `skip` 保存選擇並延後授權。使用無需登入的 Codex 離線 provider 時也可選 `skip`。選 `cancel`、按 Ctrl+C，或所選的登入流程失敗時，上一份啟用清單仍可使用。已完成的原生登入與準備好的私有目錄會保留。使用各 backend 專節可手動設定模型、權限或登入。
 
@@ -26,7 +31,7 @@ enabled_backends = ["claude", "codex"]
 }
 ```
 
-`DRY_WORKER_BACKENDS` 接受逗號分隔名稱，例如 `claude,codex`。env 優先，只作用於該程序，MCP 不回寫共用檔案。使用檔案的長駐 server 在下一次查詢、首輪或續接採用最新清單，已在執行的 worker 照常完成。空字串 env 或 `enabled_backends = []` 代表全部停用。兩處皆未指定時仍可用既有的手動 profile。
+`DRY_WORKER_BACKENDS` 接受逗號分隔名稱，例如 `claude,codex`。env 只覆寫該程序的派工，不參與 `init` 的勾選或保存，MCP 不回寫共用檔案。使用檔案的長駐 server 在下一次查詢、首輪或續接採用最新清單，已在執行的 worker 照常完成。空字串 env 或 `enabled_backends = []` 代表全部停用。兩處皆未指定時仍可用既有的手動 profile。
 
 MCP 可以只用 env 選擇 backend。第一次派工若缺少該專用目錄會建立私有目錄。啟動 server、查詢清單和派工均為非互動，需授權時請由使用者在終端執行 `dry-worker init` 或照下列 backend 專節操作。
 
@@ -72,8 +77,10 @@ env -u CODEX_SQLITE_HOME -u CODEX_API_KEY -u CODEX_ACCESS_TOKEN -u OPENAI_API_KE
 ```sh
 profile="$root/agy"
 env -u GEMINI_API_KEY -u GOOGLE_API_KEY -u AGY_ADC_AUTH -u GOOGLE_APPLICATION_CREDENTIALS \
-  -u ANTIGRAVITY_CONFIG_REL_DIR -u AGY_CLI_CDE_AUTH_ACTION HOME="$profile" agy
+  -u ANTIGRAVITY_CONFIG_REL_DIR -u AGY_CLI_CDE_AUTH_ACTION HOME="$profile" agy acp --login
 ```
+
+選擇 `dry-worker init` 的 agy `login` 時也會執行同一原生命令。完成 Google 授權後，agy 會自行結束，`init` 會複查授權並保存啟用清單。[Antigravity ACP 登入](https://antigravity.google/docs/ide/extensions/acp/#flags)
 
 使用同一 HOME 執行互動式 `agy`，再用 `/model`、`/effort`、`/permissions` 設定選項。原生 agent 資料位於專用 HOME 下的 `.gemini/`。Runner 的前置權限查詢與派工都斷開控制終端。需要登入時，背景程序回傳診斷；上述手動登入是獨立操作。agy 的原生全域 deny 和本輪限制會合併，`--web` 繼續依原生 URL 權限。`search_web` 仍有 Phase 4 記錄的原生限制。[Antigravity headless](https://antigravity.google/docs/cli/headless/) · [Phase 4 agy 驗收](../changes/20261126_phase_04_host_backend_dispatch/ACCEPTANCE.md#agy-worker)
 

@@ -21,20 +21,20 @@ scope: init-and-enabled-backends
 
 ## Implementation
 
-1. CLI 新增 `dry-worker init`。透過共用 discovery 列出已安裝且有 adapter 的 backend，以 Y/n 逐項勾選。重跑時帶入既有清單；有 `DRY_WORKER_BACKENDS` 時用它預選。依最後選擇準備私有目錄，在相同的專用環境引導所需的原生授權。可略過授權並保存選擇，例如 Codex 離線 provider。將選擇寫入 `~/.drydock-agents/config.toml`。重跑保留已有效的登入；取消勾選保留該 backend 的 profile、設定與 session。
-2. 共用設定載入器解析 `DRY_WORKER_BACKENDS`（逗號分隔）與 TOML 的 `enabled_backends`（字串陣列）。程序環境優先。MCP 的 `env` 覆寫只作用於該 server，不回寫共用檔案。設定檔只保存選擇，認證由原生 harness 管理。檔案來源的長駐 MCP 在下次查詢或派工時使用更新後的清單。
+1. `dry-worker init` 以方向鍵和空白鍵多選，Enter 確認、Ctrl+C 取消。已有磁碟清單時顯示已啟用者與有設定的 env，預設 Done。Set up workers 的勾選只指定本次設定目標，全數成功後才加入最新清單。Disable workers 可多選並從最新清單移除，含已啟用但缺 PATH 的項目。取消、空選或失敗保留原檔，已存在的 profile、登入及 session 也會保留。可選 `skip` 略過原生授權，例如 Codex 離線 provider。並行保存會鎖定目錄、重讀並原子更新 `~/.drydock-agents/config.toml`。
+2. 共用設定載入器解析 `DRY_WORKER_BACKENDS`（逗號分隔）與 TOML 的 `enabled_backends`（字串陣列）。程序環境只在派工時優先。MCP 的 `env` 覆寫只作用於該 server，不回寫共用檔案。設定檔只保存選擇，認證由原生 harness 管理。檔案來源的長駐 MCP 在下次查詢或派工時使用更新後的清單。
 3. 兩個入口共用同一份有效清單。Discovery 區分「已安裝」和「本程序已啟用」，登入狀態依原生結果判斷。即使直接指定 backend 或持有舊 session，停用後的 `start` 與 `resume` 都應在啟動 worker 前拒絕，並提供調整設定的指引。
 4. MCP 可依明確設定的清單建立缺少的私有目錄並重用既有登入。需要互動授權時，回傳引導使用者執行 CLI 設定程序的診斷。啟動 MCP、查詢清單與背景派工都不開啟登入頁。
 
 ## Files
 
-- `src/drydock_agents/interfaces/cli.py`、`src/drydock_agents/interfaces/mcp_server.py`
+- `src/drydock_agents/interfaces/cli.py`、`src/drydock_agents/interfaces/init_ui.py`、`src/drydock_agents/interfaces/mcp_server.py`
 - `src/drydock_agents/core/` 的設定載入、profile、discovery、派工與診斷
 - [使用者設定指引](../../docs/Worker-Profiles.md)、[repo MCP 設定](../../.mcp.json) 的使用範例、`tests/unit/`、`tests/integration/`
 
 ## Validation
 
-使用暫存 OS 帳號目錄與免登入 harness 替身。先透過 CLI 初始化，再從兩個獨立的 STDIO MCP server 派工：一個繼承共用檔案，另一個用 env 縮小清單。另從沒有設定檔的環境測 MCP-only 路徑。核對可選 backend、實際啟動次數、profile 路徑與設定檔內容。
+使用暫存 OS 帳號目錄與免登入 harness 替身。先透過 CLI 初始化，再從兩個獨立的 STDIO MCP server 派工：一個繼承共用檔案，另一個用 env 縮小清單。另從沒有設定檔的環境測 MCP-only 路徑。核對可選 backend、實際啟動次數、profile 路徑與設定檔內容。讓兩個 PTY 的選單重疊後分別新增與停用，核對兩項變更都寫入。
 
 ## Acceptance criteria
 

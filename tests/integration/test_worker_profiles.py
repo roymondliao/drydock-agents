@@ -3,13 +3,16 @@ import errno
 import json
 import os
 import pty
+import re
 import select
 import shlex
-import signal
 import subprocess
 import sys
+import termios
+import threading
 import time
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from tasks_stdio import mcp_stdio
@@ -38,10 +41,10 @@ for key in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CODEX_SQLITE_HOME",
     assert key not in os.environ
 assert os.environ["HTTPS_PROXY"] == "http://proxy.invalid"
 auth = profile / "fixture-auth"
-if args == {"claude": ["auth", "login"], "codex": ["login"], "agy": []}[backend]:
+if args == {"claude": ["auth", "login"], "codex": ["login"], "agy": ["acp", "--login"]}[backend]:
     assert all(os.isatty(n) for n in (0, 1, 2)) and Path.cwd() == profile
     with open(os.environ["FIXTURE_TRACE"], "a") as trace:
-        trace.write(backend + " interactive-login\n")
+        trace.write(backend + " interactive-login " + " ".join(args) + "\n")
     if os.getenv("FIXTURE_LOGIN_FAIL") == backend:
         raise SystemExit(1)
     auth.touch()
@@ -317,12 +320,21 @@ async def test_profile_failure_agrees_across_cli_and_mcp(
         assert (fixture_env / "trace").read_text().splitlines() == ["agy -p", "agy -p"]
 
 
-def run_init(fixture_entry, cwd, answers):
+UP = b"\x1b[A"
+DOWN = b"\x1b[B"
+ENTER = b"\r"
+SETUP = ("Worker setup", DOWN + ENTER)
+DISABLE = ("Worker setup", DOWN * 2 + ENTER)
+
+
+def run_init(fixture_entry, cwd, *steps, before_selection=None):
     master, terminal = pty.openpty()
     try:
+        termios.tcsetwinsize(terminal, (24, 100))
         with subprocess.Popen(
             [*fixture_entry, "init"],
             cwd=cwd,
+            env=os.environ | {"TERM": "xterm-256color"},
             stdin=terminal,
             stdout=terminal,
             stderr=terminal,
@@ -330,10 +342,10 @@ def run_init(fixture_entry, cwd, answers):
             os.close(terminal)
             terminal = None
             output = bytearray()
+            search_from = 0
+            sent = 0
             deadline = time.monotonic() + 15
             try:
-                if answers is not None:
-                    os.write(master, answers.encode())
                 while True:
                     ready, _, _ = select.select(
                         [master], [], [], max(0, deadline - time.monotonic())
@@ -348,9 +360,15 @@ def run_init(fixture_entry, cwd, answers):
                     if not chunk:
                         break
                     output.extend(chunk)
-                    if answers is None and b"Enable codex" in output:
-                        process.send_signal(signal.SIGINT)
-                        answers = ""
+                    if sent < len(steps):
+                        prompt, keys = steps[sent]
+                        if prompt.encode() in output[search_from:]:
+                            if before_selection and prompt.startswith("Select workers"):
+                                before_selection()
+                            os.write(master, keys)
+                            sent += 1
+                            search_from = len(output)
+                assert sent == len(steps), output.decode(errors="replace")
                 return process.wait(timeout=2), output.decode(errors="replace")
             finally:
                 if process.poll() is None:
@@ -359,6 +377,10 @@ def run_init(fixture_entry, cwd, answers):
         os.close(master)
         if terminal is not None:
             os.close(terminal)
+
+
+def without_sgr(output: str) -> str:
+    return re.sub(r"\x1b\[[0-9;]*m", "", output)
 
 
 async def mcp_round(mcp, operation, **request):
@@ -373,52 +395,253 @@ async def mcp_backends(mcp):
     }
 
 
-def test_init_uses_terminal_defaults_and_preserves_selection_on_abort(
+def test_init_pty_markers_and_worker_colors(
+    fixture_entry, fixture_env, profile_workers, monkeypatch
+):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("PROMPT_TOOLKIT_COLOR_DEPTH", "DEPTH_4_BIT")
+    codex = fixture_env / "bin/codex"
+    codex.write_text(
+        '#!/bin/sh\n[ "$1" = --version ] || exit 1\n'
+        "printf 'codex version\\n' >> \"$FIXTURE_TRACE\"\nprintf '1.2.3\\n'\n"
+    )
+    code, output = run_init(
+        fixture_entry,
+        fixture_env,
+        ("Select workers to enable", DOWN + b" "),
+        ("\x1b[0;35;4mClaude Code", b"\x03"),
+    )
+    assert code == 1, output
+    assert "\x1b[0;36;4mCodex" in output
+    assert "\x1b[0;35mClaude Code" in output
+    assert "\x1b[0;32mAgy" in output
+    assert "\x1b[0;33;4m(1.2.3)" in output
+    assert "\x1b[0;33m(version unknown)" in output
+    assert "\x1b[0;4m[x]" in output
+    config = profile_workers / "config.toml"
+    assert not config.exists()
+    config.write_text('enabled_backends = ["codex", "claude", "agy"]\n')
+    trace = fixture_env / "trace"
+    for action, title in (
+        (SETUP, "Select workers to set up"),
+        (DISABLE, "Select workers to disable"),
+    ):
+        before = trace.read_bytes()
+        code, output = run_init(fixture_entry, fixture_env, action, (title, ENTER))
+        assert code == 0, output
+        assert "[x] Done" in output
+        assert "[ ] Set up workers" in output
+        assert "[ ] Disable workers" in output
+        assert "\x1b[0;36;4mCodex" in output
+        assert "\x1b[0;35mClaude Code" in output
+        assert "\x1b[0;32mAgy" in output
+        assert "\x1b[36mcodex\x1b[0m, \x1b[35mclaude\x1b[0m, \x1b[32magy" in output
+        if action == DISABLE:
+            assert trace.read_bytes() == before
+            assert "(1.2.3)" not in output and "(version unknown)" not in output
+        else:
+            assert "\x1b[0;33;4m(1.2.3)" in output
+            assert "\x1b[0;33m(version unknown)" in output
+
+    monkeypatch.setenv("NO_COLOR", "1")
+    code, output = run_init(
+        fixture_entry, fixture_env, SETUP, ("Select workers to set up", ENTER)
+    )
+    assert code == 0, output
+    assert not re.search(r"\x1b\[(?:0;)?(?:32|33|35|36)[;m]", output)
+    plain = without_sgr(output)
+    assert "[x] Done" in plain and "[ ] Set up workers" in plain
+    assert "[ ] Codex (1.2.3)" in plain
+    assert "[ ] Claude Code (version unknown)" in plain
+    assert "[ ] Agy (version unknown)" in plain
+
+    monkeypatch.delenv("NO_COLOR")
+    (fixture_env / "bin/claude").unlink()
+    code, output = run_init(
+        fixture_entry,
+        fixture_env,
+        SETUP,
+        ("Select workers to set up", DOWN + b" " + ENTER),
+    )
+    assert code == 0, output
+    assert "Enabled on disk but missing from PATH: \x1b[35mclaude" in output
+    assert "Processed workers: \x1b[32magy" in output
+
+
+def test_init_checkbox_adds_and_disables_without_using_env_for_disk_selection(
     fixture_entry, fixture_env, profile_workers, monkeypatch
 ):
     path = profile_workers / "config.toml"
-    monkeypatch.setenv("FIXTURE_SETUP_NEEDED", "claude,codex,agy")
-    monkeypatch.setenv("DRY_WORKER_BACKENDS", "codex")
-    code, output = run_init(fixture_entry, fixture_env, "\ny\nn\nlogin\nlogin\n")
+    monkeypatch.setenv("DRY_WORKER_BACKENDS", "agy")
+    code, output = run_init(
+        fixture_entry, fixture_env, ("Select workers to enable", ENTER)
+    )
+    assert code == 0 and not path.exists(), output
+    assert "[ ]" in output
+
+    code, output = run_init(
+        fixture_entry,
+        fixture_env,
+        ("Select workers to enable", b" " + DOWN * 2 + UP + b" " + ENTER),
+    )
     assert code == 0, output
-    assert "takes precedence" in output
+    assert "DRY_WORKER_BACKENDS override for this process: agy" in output
     assert tomllib.loads(path.read_text()) == {"enabled_backends": ["codex", "claude"]}
     assert path.stat().st_mode & 0o777 == 0o600
+    before = path.stat().st_ino
     monkeypatch.delenv("DRY_WORKER_BACKENDS")
-    initial = path.read_bytes()
-    code, output = run_init(fixture_entry, fixture_env, "\n\n\n")
+    code, output = run_init(fixture_entry, fixture_env, ("Worker setup", ENTER))
+    assert code == 0 and path.stat().st_ino == before, output
+    assert "Enabled on disk: codex, claude" in without_sgr(output)
+    assert "DRY_WORKER_BACKENDS" not in output
+    code, output = run_init(
+        fixture_entry, fixture_env, SETUP, ("Select workers to set up", ENTER)
+    )
+    assert code == 0 and path.stat().st_ino == before, output
+
+    (fixture_env / "bin/claude").unlink()
+    code, output = run_init(
+        fixture_entry,
+        fixture_env,
+        SETUP,
+        ("Select workers to set up", DOWN + b" " + ENTER),
+    )
     assert code == 0, output
-    assert path.read_bytes() == initial
-    trace = fixture_env / "trace"
-    assert trace.read_text().count("interactive-login") == 2
-
-    code, output = run_init(fixture_entry, fixture_env, "n\nn\ny\ncancel\n")
-    assert code == 1, output
-    assert path.read_bytes() == initial
-    assert trace.read_text().count("interactive-login") == 2
-    code, output = run_init(fixture_entry, fixture_env, None)
-    assert code == 1, output
-    assert path.read_bytes() == initial
-
-    monkeypatch.setenv("FIXTURE_LOGIN_FAIL", "agy")
-    code, output = run_init(fixture_entry, fixture_env, "n\nn\ny\nlogin\n")
-    assert code == 2 and "[init_login_failed]" in output, output
-    assert path.read_bytes() == initial
-    code, output = run_init(fixture_entry, fixture_env, "n\nn\nn\n")
+    assert tomllib.loads(path.read_text()) == {
+        "enabled_backends": ["codex", "claude", "agy"]
+    }
+    assert "Enabled on disk but missing from PATH: claude" in without_sgr(output)
+    before = path.stat()
+    contents = path.read_bytes()
+    with monkeypatch.context() as context:
+        context.setenv("DRY_WORKER_BACKENDS", "codex")
+        code, output = run_init(
+            fixture_entry,
+            fixture_env,
+            SETUP,
+            ("Select workers to set up", DOWN + b" " + ENTER),
+        )
+    assert code == 0 and "Processed workers: agy" in without_sgr(output), output
+    assert "Enabled on disk: codex, claude, agy" in without_sgr(output)
+    after = path.stat()
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+    assert path.read_bytes() == contents
+    trace = (fixture_env / "trace").read_bytes()
+    code, output = run_init(
+        fixture_entry,
+        fixture_env,
+        DISABLE,
+        ("Select workers to disable", b" " + DOWN + b" " + ENTER),
+    )
+    assert code == 0, output
+    assert tomllib.loads(path.read_text()) == {"enabled_backends": ["agy"]}
+    assert (fixture_env / "trace").read_bytes() == trace
+    assert (profile_workers / "claude" / "fixture-defaults.json").exists()
+    code, output = run_init(
+        fixture_entry, fixture_env, DISABLE, ("Select workers to disable", b" " + ENTER)
+    )
     assert code == 0, output
     assert tomllib.loads(path.read_text()) == {"enabled_backends": []}
-    assert all(
-        (profile_workers / name / "fixture-auth").exists()
-        for name in ("claude", "codex")
+
+
+def test_init_cancel_and_later_login_failure_keep_previous_file(
+    fixture_entry, fixture_env, profile_workers, monkeypatch
+):
+    path = profile_workers / "config.toml"
+    initial = b'enabled_backends = ["codex"]\n'
+    path.write_bytes(initial)
+    monkeypatch.setenv("FIXTURE_SETUP_NEEDED", "claude,agy")
+    code, output = run_init(
+        fixture_entry, fixture_env, SETUP, ("Select workers to set up", b" \x03")
     )
+    assert code == 1 and path.read_bytes() == initial, output
+    assert not (fixture_env / "trace").exists()
+    code, output = run_init(
+        fixture_entry,
+        fixture_env,
+        SETUP,
+        ("Select workers to set up", DOWN * 2 + b" " + ENTER),
+        ("Native sign-in for agy", b"cancel\n"),
+    )
+    assert code == 1 and path.read_bytes() == initial, output
+    assert "interactive-login" not in (fixture_env / "trace").read_text()
+
+    monkeypatch.setenv("FIXTURE_LOGIN_FAIL", "agy")
+    code, output = run_init(
+        fixture_entry,
+        fixture_env,
+        SETUP,
+        ("Select workers to set up", DOWN + b" " + DOWN + b" " + ENTER),
+        ("Native sign-in for claude", b"login\n"),
+        ("Native sign-in for agy", b"login\n"),
+    )
+    assert code == 2 and "[init_login_failed]" in output, output
+    assert path.read_bytes() == initial
+    assert (profile_workers / "claude" / "fixture-auth").exists()
+
+
+def test_concurrent_init_setup_and_disable_merge_latest_selection(
+    fixture_entry, fixture_env, profile_workers
+):
+    path = profile_workers / "config.toml"
+    path.write_text('enabled_backends = ["codex", "claude"]\n')
+    both_open = threading.Barrier(2, timeout=10)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        added = pool.submit(
+            run_init,
+            fixture_entry,
+            fixture_env,
+            SETUP,
+            ("Select workers to set up", DOWN * 2 + b" " + ENTER),
+            before_selection=both_open.wait,
+        )
+        removed = pool.submit(
+            run_init,
+            fixture_entry,
+            fixture_env,
+            DISABLE,
+            ("Select workers to disable", DOWN + b" " + ENTER),
+            before_selection=both_open.wait,
+        )
+        for future in (added, removed):
+            code, output = future.result()
+            assert code == 0, output
+    assert tomllib.loads(path.read_text()) == {"enabled_backends": ["codex", "agy"]}
+
+
+def test_init_agy_login_exits_and_rechecks_before_saving(
+    fixture_entry, fixture_env, profile_workers, monkeypatch
+):
+    monkeypatch.setenv("FIXTURE_SETUP_NEEDED", "agy")
+    code, output = run_init(
+        fixture_entry,
+        fixture_env,
+        ("Select workers to enable", DOWN * 2 + b" " + ENTER),
+        ("Native sign-in for agy", b"login\n"),
+    )
+    assert code == 0 and "Saved enabled backends" in output, output
+    assert tomllib.loads((profile_workers / "config.toml").read_text()) == {
+        "enabled_backends": ["agy"]
+    }
+    assert (fixture_env / "trace").read_text().splitlines() == [
+        "agy -p",
+        "agy interactive-login acp --login",
+        "agy -p",
+    ]
 
 
 def test_init_can_skip_login_for_callable_offline_codex(
     fixture_entry, fixture_env, profile_workers, monkeypatch
 ):
     monkeypatch.setenv("FIXTURE_SETUP_NEEDED", "codex")
-    code, output = run_init(fixture_entry, fixture_env, "y\nn\nn\nskip\n")
-    assert code == 0 and "Skipped native sign-in" in output, output
+    code, output = run_init(
+        fixture_entry,
+        fixture_env,
+        ("Select workers to enable", b" " + ENTER),
+        ("Native sign-in for codex", b"skip\n"),
+    )
+    assert code == 0 and "Skipped native sign-in for codex" in output, output
+    assert "Processed workers: codex" in without_sgr(output)
     assert tomllib.loads((profile_workers / "config.toml").read_text()) == {
         "enabled_backends": ["codex"]
     }
@@ -434,7 +657,11 @@ def test_init_can_skip_login_for_callable_offline_codex(
 async def test_live_mcp_file_selection_refresh_and_server_override(
     fixture_entry, fixture_env, profile_workers
 ):
-    code, output = run_init(fixture_entry, fixture_env, "y\ny\nn\n")
+    code, output = run_init(
+        fixture_entry,
+        fixture_env,
+        ("Select workers to enable", b" " + DOWN + b" " + ENTER),
+    )
     assert code == 0, output
     path = profile_workers / "config.toml"
     async with (
@@ -472,7 +699,12 @@ async def test_live_mcp_file_selection_refresh_and_server_override(
             fixture_entry, fixture_env, "resume", **binding(second), task="round two"
         )
         assert code == 0 and binding(resumed) == binding(second)
-        code, output = run_init(fixture_entry, fixture_env, "\nn\n\n")
+        code, output = run_init(
+            fixture_entry,
+            fixture_env,
+            DISABLE,
+            ("Select workers to disable", DOWN + b" " + ENTER),
+        )
         assert code == 0, output
         assert tomllib.loads(path.read_text()) == {"enabled_backends": ["codex"]}
         listing = await mcp_backends(shared)
@@ -495,7 +727,12 @@ async def test_live_mcp_file_selection_refresh_and_server_override(
             claude, "resume", **binding(first), task="still enabled"
         )
         assert binding(overridden) == binding(first)
-        code, output = run_init(fixture_entry, fixture_env, "\ny\n\n")
+        code, output = run_init(
+            fixture_entry,
+            fixture_env,
+            SETUP,
+            ("Select workers to set up", DOWN + b" " + ENTER),
+        )
         assert code == 0, output
         continued = await mcp_round(
             shared, "resume", **binding(first), task="back again"

@@ -33,7 +33,7 @@ scope:
 1. 共用 runner 依作業系統使用者與 backend 選取固定的 `~/.drydock-agents/{claude,codex,agy}/`。各 backend 分別初始化，可跨 repo 重用。
 2. 首次設定由使用者在對應環境使用原生 CLI 登入並選擇 worker 預設。CLI 與 MCP 共用這份設定。認證有效期間可直接派工；失效時回傳可操作的原生重新授權指引。MCP host 的服務註冊仍由 host 管理。
 3. 每個 `start` 有獨立的工作目錄。`resume` 帶回原 backend、session ID 與 workspace，只送追問。模型、effort 與權限的原生基準來自專用 profile，明確指定的逐輪選項仍由 adapter 處理。
-4. 使用 CLI `dry-worker init` 選擇並設定 worker。CLI 與 MCP 共用 `~/.drydock-agents/config.toml` 的啟用清單，程序可用 `DRY_WORKER_BACKENDS` 覆寫。
+4. 使用 CLI `dry-worker init` 以鍵盤多選設定或停用 worker，保存時只增減選中的項目。CLI 與 MCP 共用 `~/.drydock-agents/config.toml` 的啟用清單，程序可用 `DRY_WORKER_BACKENDS` 覆寫當次派工。
 
 ## 設計決策與實作任務
 
