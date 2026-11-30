@@ -44,7 +44,7 @@ def test_release_recovers_and_preserves_existing_tags(tmp_path):
     )
 
     def release(**variables):
-        job_env = env | variables
+        job_env = env | {"BASE_SHA": base} | variables
 
         def run_step(name):
             outputs.write_text("")
@@ -80,6 +80,8 @@ def test_release_recovers_and_preserves_existing_tags(tmp_path):
     git("config", "user.name", "Fixture")
     git("config", "user.email", "fixture@example.invalid")
     git("remote", "add", "origin", str(remote))
+    git("commit", "--allow-empty", "-m", "initial repository without project metadata")
+    base = git("rev-parse", "HEAD")
     (repo / "pyproject.toml").write_text(
         '[project]\nname = "fixture"\nversion = "0.1.0"\n'
     )

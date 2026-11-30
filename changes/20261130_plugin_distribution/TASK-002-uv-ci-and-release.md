@@ -15,7 +15,7 @@ scope: github-actions
 ## Design references
 
 - Samsara 參考版本為 `2366fcaf72b354183697e132b3ea36dcce982e08`。[CI](https://github.com/roymondliao/samsara/blob/2366fcaf72b354183697e132b3ea36dcce982e08/.github/workflows/ci.yml) · [Release](https://github.com/roymondliao/samsara/blob/2366fcaf72b354183697e132b3ea36dcce982e08/.github/workflows/release.yml)
-- [Drydock 現有 workflow](../../.github/workflows/plugin-distribution.yml) · [發行檔同步程式](../../scripts/sync_plugin_distribution.py) · [TASK-001](./TASK-001-github-plugin-install-and-update.md)
+- [Drydock 現有 workflow](../../.github/workflows/ci.yml) · [發行檔同步程式](../../scripts/sync_plugin_distribution.py) · [TASK-001](./TASK-001-github-plugin-install-and-update.md)
 
 ## Implementation
 

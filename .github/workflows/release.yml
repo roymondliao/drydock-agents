@@ -3,24 +3,21 @@ name: Release
   pull_request:
     types: [closed]
     branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   release:
-    if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'pull_request' && github.event.pull_request.merged == true)
+    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
-    concurrency: drydock-release-${{ github.event.pull_request.merge_commit_sha || github.sha }}
+    concurrency: drydock-release-${{ github.event.pull_request.merge_commit_sha }}
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v7
         with:
@@ -34,7 +31,8 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [[ -n "$BASE_SHA" ]]; then
+          prior_project=$(git ls-tree --name-only "$BASE_SHA" -- pyproject.toml)
+          if [[ -n "$prior_project" ]]; then
             previous="$RUNNER_TEMP/previous-pyproject.toml"
             git show "$BASE_SHA:pyproject.toml" > "$previous"
             tag=$(uv run --no-sync scripts/release.py --previous "$previous")

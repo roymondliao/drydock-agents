@@ -34,3 +34,5 @@ jobs:
         env:
           DRY_WORKER_TEST_SKILLS_WHEEL: ${{ runner.temp }}/wheel-env/bin/dry-worker
         run: uv run --no-sync pytest -q
+      - name: Verify plugin distribution
+        run: uv run --no-sync scripts/sync_plugin_distribution.py --check
