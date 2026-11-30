@@ -30,7 +30,7 @@ scope: init-and-enabled-backends
 
 - `src/drydock_agents/interfaces/cli.py`、`src/drydock_agents/interfaces/init_ui.py`、`src/drydock_agents/interfaces/mcp_server.py`
 - `src/drydock_agents/core/` 的設定載入、profile、discovery、派工與診斷
-- [使用者設定指引](../../docs/Worker-Profiles.md)、[repo MCP 設定](../../.mcp.json) 的使用範例、`tests/unit/`、`tests/integration/`
+- [使用者設定指引](../../docs/Worker-Profiles.md)、[repo MCP 設定](../../README.md#手動設定-mcp) 的使用範例、`tests/unit/`、`tests/integration/`
 
 ## Validation
 

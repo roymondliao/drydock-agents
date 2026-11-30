@@ -1,0 +1,86 @@
+name: Release
+"on":
+  pull_request:
+    types: [closed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.merged == true)
+    runs-on: ubuntu-latest
+    concurrency: drydock-release-${{ github.event.pull_request.merge_commit_sha || github.sha }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.12.0"
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Verify plugin distribution
+        run: uv run --no-sync scripts/sync_plugin_distribution.py --check
+      - name: Determine release tag
+        id: version
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ -n "$BASE_SHA" ]]; then
+            previous="$RUNNER_TEMP/previous-pyproject.toml"
+            git show "$BASE_SHA:pyproject.toml" > "$previous"
+            tag=$(uv run --no-sync scripts/release.py --previous "$previous")
+          else
+            tag=$(uv run --no-sync scripts/release.py)
+          fi
+          if [[ -n "$tag" ]]; then git check-ref-format "refs/tags/$tag"; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Inspect remote tag and release
+        if: steps.version.outputs.tag != ''
+        id: remote
+        shell: bash
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ref="refs/tags/$TAG"
+          # For an annotated tag, the peeled commit sorts last.
+          target=$(git ls-remote --sort=refname origin "$ref" "$ref^{}" | tail -n 1 | cut -f1)
+          if [[ -n "$target" && "$target" != "$(git rev-parse HEAD)" ]]; then
+            echo "$TAG already points to $target" >&2
+            exit 1
+          fi
+          releases=$(gh api --paginate 'repos/{owner}/{repo}/releases' --jq '.[].tag_name')
+          released=false
+          if grep -Fxq -- "$TAG" <<< "$releases"; then
+            [[ -n "$target" ]] || { echo "Release $TAG has no remote tag" >&2; exit 1; }
+            released=true
+          fi
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          echo "released=$released" >> "$GITHUB_OUTPUT"
+
+      - name: Push annotated tag
+        if: steps.version.outputs.tag != '' && steps.remote.outputs.target == ''
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git tag -a "$TAG" -m "Release $TAG"
+          git push origin "refs/tags/$TAG"
+
+      - name: Create GitHub Release
+        if: steps.remote.outputs.released == 'false'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" --verify-tag --target "$(git rev-parse HEAD)" --generate-notes

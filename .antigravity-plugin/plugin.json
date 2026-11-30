@@ -3,5 +3,6 @@
   "name": "drydock-agents",
   "displayName": "Drydock Agents",
   "version": "0.1.0",
-  "description": "Dispatch and resume local dry workers from Antigravity."
+  "description": "Dispatch and resume local dry workers from Antigravity.",
+  "skills": "./plugins/drydock-agents/skills"
 }

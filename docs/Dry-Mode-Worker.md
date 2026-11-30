@@ -113,7 +113,7 @@ sequenceDiagram
 
 ### 在 main agent 安裝派工 skill
 
-派工指引只維護一份 `skills/dry-worker/SKILL.md`。只用 shell 的 main agent 在命令已安裝且有執行權限時，即可呼叫 `dry-worker`。希望新 session 能自行發現派工方法時，可用該 host 的原生 plugin 安裝這份指引。例如在 agy 安裝 plugin 的 main agent 可以指派任務給 Codex worker。安裝、更新與移除都交由 host 管理，worker adapter 只處理 worker 的啟動與續接。
+派工指引只維護一份 `plugins/drydock-agents/skills/dry-worker/SKILL.md`。只用 shell 的 main agent 在命令已安裝且有執行權限時，即可呼叫 `dry-worker`。希望新 session 能自行發現派工方法時，可用該 host 的原生 plugin 安裝這份指引。例如在 agy 安裝 plugin 的 main agent 可以指派任務給 Codex worker。安裝、更新與移除都交由 host 管理，worker adapter 只處理 worker 的啟動與續接。
 
 Phase 4 另評估經 MCP 提供同一份派工 skill。已註冊本機 server 且能啟用 MCP skill 的 host，可省去安裝本機 skill 副本。Server 註冊可由 plugin 提供，或由使用者在 host 設定。各 host 分別記錄能否發現、讀取，以及是否會在新 session 實際使用；資源可讀只是其中一項證據。[Phase 4 驗收](../changes/20261126_phase_04_host_backend_dispatch/README.md)
 
@@ -123,7 +123,7 @@ Phase 4 另評估經 MCP 提供同一份派工 skill。已註冊本機 server �
 | Codex | `codex plugin marketplace add <source>`，再執行 `codex plugin add <plugin>@<marketplace>`。本機 0.172.0 已核對兩個子命令的 help。 |
 | agy | `agy plugin install <local-plugin-dir>`，也可使用符合其 plugin 結構的 GitHub repository URL。用 `agy plugin list` 確認。[官方安裝說明](https://antigravity.google/docs/cli/plugins) |
 
-用 `python plugins/package.py <新目錄>` 產生三種 manifest、marketplace 索引與相同的 skill。驗證純 CLI 路徑時使用 `--cli-only`，正式 bundle 則提供本機 MCP 註冊。[安裝步驟](../plugins/README.md)
+用 `python scripts/build_plugin_bundle.py <新目錄>` 產生三種 manifest、marketplace 索引與相同的 skill。驗證純 CLI 路徑時使用 `--cli-only`，兩種 bundle 都只提供 skill。[安裝步驟](../plugins/README.md)
 
 ## 介面
 

@@ -21,7 +21,7 @@
 enabled_backends = ["claude", "codex"]
 ```
 
-若要讓個別 MCP server 只用 Codex，可在 host 的 `mcpServers.dry-worker` 物件加入下列 `env`。保留該 host 現有的 command 與 args。[本 repo 的 MCP 設定範例](../.mcp.json)
+若要讓個別 MCP server 只用 Codex，可在 host 的 `mcpServers.dry-worker` 物件加入下列 `env`。保留該 host 現有的 command 與 args。[本 repo 的 MCP 設定範例](../README.md#手動設定-mcp)
 
 ```json
 {

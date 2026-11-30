@@ -62,8 +62,9 @@ src/drydock_agents/
         claude/                 Phase 1
         codex/                  Phase 4
         agy/                    Phase 4
-skills/dry-worker/SKILL.md      三個 host 共用的派工方法
-plugins/{claude,codex,agy}/     各 host 的原生 plugin 封裝與發行資料
+plugins/drydock-agents/skills/dry-worker/SKILL.md      三個 host 共用的派工方法
+plugins/drydock-agents/         Claude 與 Codex marketplace 使用的 plugin
+.antigravity-plugin/            agy 專用的 plugin manifest
 tests/
     unit/                       設定、狀態轉移與 adapter 輸出解析
     integration/                原生程序、session 與各對外入口的整合

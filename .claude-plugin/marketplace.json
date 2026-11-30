@@ -1,0 +1,13 @@
+{
+  "name": "drydock-agents",
+  "owner": {
+    "name": "drydock-agents"
+  },
+  "description": "Delegate tasks to local Claude Code, Codex, and Antigravity workers and resume their sessions.",
+  "plugins": [
+    {
+      "name": "drydock-agents",
+      "source": "./plugins/drydock-agents"
+    }
+  ]
+}
