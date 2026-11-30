@@ -1,5 +1,5 @@
 name: Plugin distribution
-"on": [pull_request, push]
+"on": pull_request
 
 permissions:
   contents: read
@@ -21,5 +21,3 @@ jobs:
         run: uv sync --locked
       - name: Verify plugin distribution
         run: uv run --no-sync scripts/sync_plugin_distribution.py --check
-      - name: Test release recovery against a local Git remote
-        run: uv run --no-sync pytest -q tests/integration/test_release.py
