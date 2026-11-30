@@ -4,7 +4,7 @@
 
 ## 安裝或升級 dry-worker
 
-Plugin 0.1.0 搭配 CLI 套件 `drydock-agents` 0.1.0（Python ≥3.14.8）。plugin 提供派工 skill。選用 MCP 時請依[手動設定指引](../README.md#手動設定-mcp)註冊 `dry-worker mcp`，CLI 與 plugin 分開升級。使用 uv 從 Git 安裝，若需重現特定版本，可在 URL 後加 `@<完整 revision>`。
+Plugin 0.2.0 搭配 CLI 套件 `drydock-agents` 0.2.0（Python ≥3.14.8）。plugin 提供派工 skill。選用 MCP 時請依[手動設定指引](../README.md#手動設定-mcp)註冊 `dry-worker mcp`，CLI 與 plugin 分開升級。使用 uv 從 Git 安裝，若需重現特定版本，可在 URL 後加 `@<完整 revision>`。
 
 ```sh
 uv tool install --python 3.14.8 'git+https://github.com/roymondliao/drydock-agents.git'
