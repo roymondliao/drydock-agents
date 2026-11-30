@@ -1,0 +1,17 @@
+# Dispatch through MCP
+
+## Select workers for a new conversation
+
+Inspect the tools the server publishes. If it offers `get_worker_selection` and `configure_workers`, call the read-only `get_worker_selection`. Use `list_backends` for versions and availability diagnostics. Older servers publish just `list_backends`, `start`, and `resume`; use their `list_backends` directly.
+
+- For a disk selection or process environment override, use the effective list. An explicit empty list disables all workers.
+- For `selection_source=unset`, call the foreground `configure_workers` once. The host presents the form and carries the user's answer back on the original call. Let the user make the choice. Wait for `status=configured` and use its effective `enabled_backends`.
+- On decline or cancellation, stop this round, including CLI fallback. For other unsuccessful outcomes, report the diagnostic and remedy. If the host cannot present or complete the form, direct the user to run `dry-worker init` in their terminal.
+
+## Start or resume
+
+For a new round, call `start` with `backend` and `task`. For a follow-up, call `resume` with the previous result's `backend`, `session_id`, and `workspace`, plus just the new question as `task`. Resume skips first-use configuration.
+
+When Tasks capability is unknown, try the requested operation once. A returned handle means the round was accepted. Follow that handle using the host's Tasks support through completion, failure, or cancellation. Read the worker's response and native session ID from the terminal result.
+
+Error `-32021` means the request was refused before launch. If the user permits CLI fallback, carry the same request to the [background CLI](cli.md). For MCP-only work, report the refusal. If the connection is lost after acceptance, report the unknown outcome and let the user decide whether to send another round.

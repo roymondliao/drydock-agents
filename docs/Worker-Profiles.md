@@ -31,9 +31,17 @@ enabled_backends = ["claude", "codex"]
 }
 ```
 
-`DRY_WORKER_BACKENDS` 接受逗號分隔名稱，例如 `claude,codex`。env 只覆寫該程序的派工，不參與 `init` 的勾選或保存，MCP 不回寫共用檔案。使用檔案的長駐 server 在下一次查詢、首輪或續接採用最新清單，已在執行的 worker 照常完成。空字串 env 或 `enabled_backends = []` 代表全部停用。兩處皆未指定時仍可用既有的手動 profile。
+`DRY_WORKER_BACKENDS` 接受逗號分隔名稱，例如 `claude,codex`。它只覆寫該程序的選擇，不參與 CLI `init` 的勾選或保存，也不會由 MCP 寫入共用檔案。使用檔案的長駐 server 在下一次查詢、首輪或續接採用最新清單，已在執行的 worker 照常完成。空字串 env 或 `enabled_backends = []` 代表全部停用。兩處皆未指定時，直接呼叫 `start` 或 `resume` 仍可使用既有手動 profile。
 
-MCP 可以只用 env 選擇 backend。第一次派工若缺少該專用目錄會建立私有目錄。啟動 server、查詢清單和派工均為非互動，需授權時請由使用者在終端執行 `dry-worker init` 或照下列 backend 專節操作。
+### 透過 MCP 首次選擇 worker
+
+1. 要求 main agent 派工時，派工 skill 會先呼叫唯讀的 `get_worker_selection`。結果含 `selection_source`（`env`、`disk`、`unset`）、`enabled_backends`（`null` 表示未指定）及 PATH 上目前可派工的 `available_backends`。啟動 server 和查詢清單都不會開表單。
+2. 只有 `unset` 時才需要前景工具 `configure_workers`。支援 MCP 2026-07-28 per-request form 的 host 會顯示已安裝且有 adapter 的選項。勾選至少一項並確認，即保存到此 OS 帳號共用的 `~/.drydock-agents/config.toml`。取消、拒絕、空選或中斷會保留原設定。沒有查到候選項目時，先安裝 worker 並確認它在 MCP server 的 PATH。host 無法顯示表單或帶回答接續時，在自己的終端執行 `dry-worker init`。
+3. 工具回傳 `status=configured` 與生效的 `enabled_backends`。如果另一個 CLI 或 MCP host 先完成設定，會採用磁碟上已生效的清單。Main agent 從生效清單選一個符合需求的 backend，另行送出標準 `start`。指定的 backend 若未啟用，main agent 會回報。派工仍需要該請求的 Tasks capability。
+
+Skill 和 runner 可分開升級。若舊 runner 只公布 `list_backends`、`start` 和 `resume`，新版 skill 會沿用這三個工具。
+
+MCP 選擇表單只保存清單。第一次派工時，runner 可為已啟用的 worker 建立缺少的專用目錄。需要原生授權時，在自己的終端執行 `dry-worker init` 或依下方的 backend 指引操作。
 
 ## 手動建立目錄
 

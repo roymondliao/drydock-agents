@@ -206,9 +206,15 @@ def exercise(output, probe_sessions):
             Path(agy["path"]),
         ):
             assert directory.resolve().is_relative_to(home)
-            content = (
-                directory / (REPO_SKILL if directory == Path(agy["path"]) else SKILL)
-            ).read_bytes()
+            skill = directory / (
+                REPO_SKILL if directory == Path(agy["path"]) else SKILL
+            )
+            content = skill.read_bytes()
+            for name in ("mcp.md", "cli.md"):
+                reference = Path("reference") / name
+                assert (skill.parent / reference).read_bytes() == (
+                    ROOT / REPO_SKILL.parent / reference
+                ).read_bytes()
             assert (OLD_MARKER.encode() in content) == old
             if not old:
                 assert content == (ROOT / REPO_SKILL).read_bytes()

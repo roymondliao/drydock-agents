@@ -1,6 +1,7 @@
 import asyncio
 import os
 from collections.abc import Mapping
+from typing import Literal
 from uuid import uuid4
 
 from drydock_agents.core.adapter import Adapter, Output
@@ -18,6 +19,7 @@ from drydock_agents.core.settings import (
     BACKENDS_ENV,
     Settings,
     guard_recursion,
+    initialize_enabled_backends,
     load_enabled_backends,
 )
 from drydock_agents.core.workspace import create_workspace, resume_workspace
@@ -42,6 +44,21 @@ class Runner:
             self._supported, override=self._enabled_override
         )
         return Discovery(self._backends, enabled=enabled)
+
+    def backend_selection(
+        self, discovery: Discovery
+    ) -> Literal["env", "disk", "unset"]:
+        if self._enabled_override is not None:
+            return "env"
+        return "disk" if discovery.enabled is not None else "unset"
+
+    def initialize_selection(self, selected: list[str]) -> tuple[str, ...]:
+        # The process override takes precedence even when it disables every backend.
+        if self._enabled_override is not None:
+            enabled = self.discovery.enabled
+            assert enabled is not None
+            return tuple(enabled)
+        return initialize_enabled_backends(self._supported, selected)
 
     async def run(self, request: StartRequest) -> TaskResult:
         discovery = self.discovery

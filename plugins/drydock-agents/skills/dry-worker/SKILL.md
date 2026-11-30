@@ -1,18 +1,23 @@
 ---
 name: dry-worker
-description: Dispatch work to Claude Code, Codex, or agy, collect the full answer, and continue the same worker conversation. Use when the user asks to delegate a task to another local harness.
+description: Delegates tasks to workers running through local native agent harnesses (Claude Code, Codex, or agy). Each worker approximates dry mode by limiting custom context and tools where its harness supports it. Use when the user asks to delegate through Drydock, send a task to a dry-mode worker, or ask the same worker a follow-up.
 ---
 
-# Dispatch a dry worker
+# Delegate a task with Drydock
 
-1. Discover which workers can run with MCP `list_backends` or `dry-worker backends --json`. Choose an available backend that matches the request. Do not run this skill inside the worker.
-2. Send just the user's task text and the required options. Keep web off unless requested. Leave model and effort unset unless specified for that round.
-3. If dry-worker MCP is configured and Tasks support is either confirmed or unknown, try the original operation (`start` or `resume`) once. Keep the returned task handle and follow it to its terminal tool result. A handle means the worker was accepted. If the host returns `-32021`, the worker did not start. Use the background CLI only if fallback is permitted. When dry-worker MCP is not configured, use the background CLI directly.
-4. For CLI, pass the task as UTF-8 stdin and use `dry-worker start --backend <backend> --json`. Let the host monitor this background command's stdout, stderr and exit status. Keep the complete answer and the `backend`, `session_id` and `workspace` from the structured result.
-5. For a follow-up, send only the new message. Pass the three binding fields together to the MCP `resume` tool, or use `dry-worker resume --backend <backend> --session-id <session_id> --workspace <workspace> --json` with the message on stdin. Do not dispatch the same round twice.
+Run this workflow from the main agent. For a follow-up to an existing worker, go directly to **Resume a conversation**. Inside a worker, complete the assigned task directly.
 
-Report actionable diagnostics when a worker cannot complete the task. If a runner disconnects before delivery, treat the outcome as unknown and let the user decide whether to send another message. Report the worker's complete response and link any requested artifacts in its workspace.
+## Choose the dispatch path
 
-Codex worker dry runs suppress plugin and skill instructions, project documentation, custom MCP and hooks through native options. The installed Codex version can still load user-level `AGENTS.md`. The result reports `permissions.context_filter=partial` and this remaining source.
+- **MCP configured:** Read the [MCP reference](reference/mcp.md) for discovery, first-use worker selection, and background Tasks. When Tasks support is unknown, try the requested MCP operation once. Follow any returned handle. Only a pre-launch refusal with `-32021` permits switching to the background CLI, and only when fallback is authorized.
+- **CLI dispatch:** Read the [CLI reference](reference/cli.md) for background execution, UTF-8 stdin, result collection, and exit diagnostics.
 
-agy applies native, per-turn URL and MCP permissions. Its built-in `search_web` can still run with web off, and native rules, hooks, skills, and plugin context may still load. If the task requires web search to be disabled, choose a backend that can enforce that constraint.
+## Start a conversation
+
+Choose one available, enabled backend that matches the task. Honor a specified backend; if unavailable, report why and stop. An empty enabled list disables all workers. Pass the task text and only the requested options. Leave model and effort unset to use profile defaults. Enable web only when requested and allowed by native policy.
+
+## Resume a conversation
+
+For a request such as “ask the same worker which design is easier to test”, skip first-use setup. Send only the follow-up question and the original result's `backend`, `session_id`, and `workspace` using the chosen transport's `resume` operation.
+
+Return the complete worker response and link requested artifacts from its workspace. Keep the native binding for follow-ups. If the outcome becomes unknown, report it and let the user decide whether to send another round.

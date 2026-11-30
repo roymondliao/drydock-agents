@@ -37,8 +37,7 @@ def package(target: Path) -> None:
         else:
             shutil.copyfile(ROOT / source, destination)
         skill = root / "skills" / "dry-worker"
-        skill.mkdir(parents=True)
-        shutil.copyfile(ROOT / SKILL, skill / "SKILL.md")
+        shutil.copytree((ROOT / SKILL).parent, skill)
 
     marketplaces(target, MARKETPLACE, "./plugins/claude", "./plugins/codex")
 

@@ -2,7 +2,8 @@ import fcntl
 import json
 import os
 import tomllib
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -67,11 +68,8 @@ def load_enabled_backends(
     )
 
 
-def update_enabled_backends(
-    supported: Collection[str], selected: list[str], *, disable: bool
-) -> Path | None:
-    if not selected:
-        return None
+@contextmanager
+def _locked_selection() -> Iterator[Path]:
     root = profiles.profile_root()
     path = root / "config.toml"
     try:
@@ -80,25 +78,46 @@ def update_enabled_backends(
         lock = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            current = load_enabled_backends(supported, override=None)
-            if disable:
-                names = tuple(name for name in (current or ()) if name not in selected)
-                if current is None:
-                    return None
-            else:
-                names = tuple(
-                    dict.fromkeys((*current, *selected) if current else selected)
-                )
-            if names == current:
-                return None
-            _write_enabled_backends(path, names)
+            yield path
         finally:
             os.close(lock)
     except OSError as exc:
         raise _selection_error(
             str(path), "could not save the backend selection"
         ) from exc
-    return path
+
+
+def update_enabled_backends(
+    supported: Collection[str], selected: list[str], *, disable: bool
+) -> Path | None:
+    if not selected:
+        return None
+    with _locked_selection() as path:
+        current = load_enabled_backends(supported, override=None)
+        if disable:
+            names = tuple(name for name in (current or ()) if name not in selected)
+            if current is None:
+                return None
+        else:
+            names = tuple(dict.fromkeys((*current, *selected) if current else selected))
+        if names == current:
+            return None
+        _write_enabled_backends(path, names)
+        return path
+
+
+def initialize_enabled_backends(
+    supported: Collection[str], selected: list[str]
+) -> tuple[str, ...]:
+    names = validate_backends(selected, supported, "enabled_backends")
+    if not names:
+        raise _selection_error("enabled_backends", "select at least one backend")
+    with _locked_selection() as path:
+        current = load_enabled_backends(supported, override=None)
+        if current is not None:
+            return current
+        _write_enabled_backends(path, names)
+        return names
 
 
 def _write_enabled_backends(path: Path, names: tuple[str, ...]) -> None:

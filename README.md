@@ -8,7 +8,23 @@
 
 ## 手動設定 MCP
 
-三家 host plugin 提供派工 skill。需要 MCP 時，請在 main-agent host 註冊名為 `dry-worker` 的 stdio server。以下兩份範例使用本 repo 的 uv 環境。先在 Drydock checkout 執行一次 `uv sync --locked`，並確認 host 的 PATH 找得到 `uv`。
+### 從已安裝的 Drydock 載入 Claude Code skill
+
+依 [安裝指南](plugins/README.md)安裝 Drydock CLI。在要使用的專案目錄，把已安裝的執行檔以絕對路徑註冊為本機 STDIO server。
+
+```sh
+claude mcp add --transport stdio --scope local dry-worker -- /absolute/path/to/dry-worker mcp
+```
+
+開啟新的 Claude Code 互動 session，以 `/mcp` 確認連線、用 `/skills` 查找派工 skill，再輸入 `/dry-worker:dry-worker <派工需求>`。冒號前是註冊的 server 名稱，冒號後是 skill 名稱。Claude Code 會經 MCP 載入指引和所需參考文件。實際派工仍依 worker 啟用清單、工具授權和逐請求 Tasks 能力運作。
+
+MCP skills 為 Claude Code v2.1.331 起的 beta，需要支援的互動介面、模型、Anthropic 直連及帳號與組織政策。請在符合條件的 session 驗證，`claude -p` 和自訂 `ANTHROPIC_BASE_URL` 不支援這項互動功能。[Claude Code 適用條件](https://code.claude.com/docs/en/mcp#where-mcp-skills-are-supported)
+
+Codex、agy、使用 CLI 派工的環境，以及無法透過 MCP 載入 skill 的 Claude Code，可用原生 plugin 安裝同一份指引。已註冊 MCP server 的 host 也可繼續直接使用原有工具。[各 host 的 plugin 安裝與更新](plugins/README.md)
+
+### 從 Drydock checkout 設定
+
+以下兩份範例使用本 repo 的 uv 環境。先在 Drydock checkout 執行一次 `uv sync --locked`，並確認 host 的 PATH 找得到 `uv`。
 
 ### Claude Code
 

@@ -41,6 +41,10 @@ class Discovery:
             await asyncio.gather(*(self.find(backend) for backend in self.backends))
         )
 
+    def available_backends(self) -> list[str]:
+        """List dispatchable IDs without starting harness version probes."""
+        return [name for name in self.backends if self._locate(name).available]
+
     def _locate(self, backend: str) -> BackendInfo:
         entry = self.backends.get(backend)
         if entry is None:
@@ -81,9 +85,10 @@ class Discovery:
             and info.executable is not None
         ):
             return entry.adapter, info.executable
-        available = [name for name in self.backends if self._locate(name).available]
         assert info.reason is not None
-        raise WorkerError(backend_unavailable(backend, info.reason, available))
+        raise WorkerError(
+            backend_unavailable(backend, info.reason, self.available_backends())
+        )
 
     async def find(self, backend: str) -> BackendInfo:
         info = self._locate(backend)

@@ -132,6 +132,8 @@ CLI 與 MCP 共用以下操作語意。Phase 1 提供首輪派工，Phase 2 規�
 | 操作 | 呼叫端提供 | Runner 的責任 |
 | --- | --- | --- |
 | 查詢 backend | `list_backends()` | 回報可用的 harness、版本與限制。 |
+| 查詢啟用清單 | `get_worker_selection()` | 回報清單來源、啟用 ID 與目前可派工 ID。 |
+| 首次選擇 worker | `configure_workers()` | 支援 per-request form 的 host 可確認並保存共用啟用清單。詳見[操作步驟](./Worker-Profiles.md#透過-mcp-首次選擇-worker)。 |
 | 開始一輪 | 任務文字、選用的 backend，以及需要覆寫的執行設定 | 啟動 worker，在授權的 workspace 送出文字。未指定 repo 時使用隔離的工作目錄。 |
 | 收取完成結果 | CLI 背景工作或 MCP 協定 task | Runner 回傳完整結果。Host 從程序或標準 Tasks 取回，再交給 main agent。 |
 | 續接 | 上輪結果的 backend、session_id、workspace 與下一則訊息 | 在原 workspace 依本輪授權續接同一原生 session。 |

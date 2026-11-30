@@ -16,15 +16,25 @@ class McpSession:
         self.other_messages = []
         self.expected_exit = 0
 
-    async def send(self, method, params, *, notification=False, modern=None):
+    async def send(
+        self, method, params, *, notification=False, modern=None, capabilities=None
+    ):
         if modern is not None:
             params = {
                 **params,
                 "_meta": {
                     "io.modelcontextprotocol/protocolVersion": VERSION,
-                    "io.modelcontextprotocol/clientCapabilities": {
-                        "extensions": {TASKS: {}} if modern else {}
+                    "io.modelcontextprotocol/clientInfo": {
+                        "name": "drydock-stdio-test",
+                        "version": "1",
                     },
+                    "io.modelcontextprotocol/clientCapabilities": (
+                        capabilities
+                        if capabilities is not None
+                        else {"extensions": {TASKS: {}}}
+                        if modern
+                        else {}
+                    ),
                 },
             }
         message = {"jsonrpc": "2.0", "method": method, "params": params}
@@ -44,8 +54,10 @@ class McpSession:
                 self.other_messages.append(message)
         raise AssertionError(await self.process.stderr.read())
 
-    async def request(self, method, params, *, modern=True):
-        return await self.receive(await self.send(method, params, modern=modern))
+    async def request(self, method, params, *, modern=True, capabilities=None):
+        return await self.receive(
+            await self.send(method, params, modern=modern, capabilities=capabilities)
+        )
 
     async def start(self, **arguments):
         return await self.call_task("start", **arguments)

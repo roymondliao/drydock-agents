@@ -24,6 +24,10 @@ if sys.argv[1:] == ["grandchild"]:
     time.sleep(3600)
     sys.exit()
 
+if launch_log := os.environ.get("FIXTURE_LAUNCH_LOG"):
+    with Path(launch_log).open("a", encoding="utf-8") as log:
+        log.write("started\n")
+
 resume = "--resume" in sys.argv
 session_id = (
     "33696e60-5377-433e-b659-b382988fe012"
@@ -84,8 +88,6 @@ assert os.environ["DRY_WORKER_DEPTH"] == "1"
 if expected_profile := os.environ.get("FIXTURE_EXPECT_NATIVE_PROFILE"):
     assert os.environ["CLAUDE_CONFIG_DIR"] == expected_profile
 if termination := os.environ.get("FIXTURE_SIGKILL_OUTPUT"):
-    with Path(os.environ["FIXTURE_LAUNCH_LOG"]).open("a", encoding="utf-8") as log:
-        log.write("started\n")
     print("fixture stderr", file=sys.stderr, flush=True)
     if termination == "truncated":
         print('{"type":"result","result":"片段', end="", flush=True)

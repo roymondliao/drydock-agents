@@ -1,4 +1,4 @@
-# Dry-Mode Worker 系統設計（v1 草案）
+# Dry-Mode Worker 系統設計
 
 Main agent 在本機選擇 worker，直接傳入問題或任務描述。Worker 依文字與對話脈絡理解要做的事。Runner 在私有 cwd 啟動使用者已安裝與設定的原生 harness，傳回 worker 的完整回覆，並將原生 session ID 交給 main agent 供追問。登入及權限依各 harness 與 host 的政策。一般派工可以在個別工作目錄中完成，無須提供 Git repo 或指定交付物類別。v1 的完成條件是 main agent 能從支援的 host 派工、取得完整回答、在同一原生 session 追問。Claude Code、Codex、agy 都是派工 plugin 的目標 host。v1 的 worker backend 為 Claude Code、Codex 與 agy。角色定義、元件圖與操作時序沿用[術語表](./Glossary.md)及[架構與流程](./Dry-Mode-Worker.md#元件關係圖)。
 
@@ -33,9 +33,48 @@ Host 以 STDIO 啟動並管理本機的 `dry-worker mcp`。`list_backends` 是�
 | --- | --- |
 | Background Tasks | Phase 1 使用 `fastmcp[tasks]` 與程序內記憶體後端。MCP 派工需要 host 支援背景 Tasks；能力不足時回報錯誤。派工工具執行與 CLI 相同的 worker 流程，最後回傳完整結果。FastMCP 負責協定中的 task ID、狀態與結果。[FastMCP Background Tasks](https://gofastmcp.com/docs/servers/tasks) |
 | Session state 與 Interactive tools | Phase 2 依 harness 原生 session 續接對話。Main agent 持有上輪回傳的續接資訊；FastMCP 的 UserSession 或 Interactive tools 均非此操作的依賴。[Session state](https://gofastmcp.com/docs/getting-started/whats-new#session-state) · [Interactive tools](https://gofastmcp.com/docs/getting-started/whats-new#interactive-tools) |
-| Skills over MCP | Phase 4 評估讓 main-agent host 經 MCP 讀取同一份派工 skill。各 host 的原生 plugin 繼續負責本機 server 註冊與已支援的 skill 安裝路徑。採用條件是該 host 在新 session 能發現、讀取並實際使用指引。Dry worker 的工具與上下文政策維持獨立。[官方 Skills 文件](https://gofastmcp.com/docs/servers/skills) |
+| Skills over MCP | 本機 MCP server 透過 FastMCP 發布共用派工 skill。已安裝 wheel 與 STDIO 驗證通過，Claude Code 互動端到端驗收待完成。Codex 與 agy 繼續使用原生 plugin 提供的同一份指引。[驗收紀錄](../changes/20261130_skills_over_mcp/ACCEPTANCE.md) |
 
 專案依賴 `fastmcp[tasks]>=4.2.6`，實際安裝版本見 lockfile。[套件設定](../pyproject.toml) · [鎖定版本](../uv.lock)
+
+### Claude Code 如何經 MCP 載入派工 skill
+
+使用者在 Claude Code 註冊本機的 `dry-worker mcp`。Server 透過 FastMCP 的固定 catalog 發布一個名為 `dry-worker` 的 skill。唯一維護來源是 [SKILL.md](../plugins/drydock-agents/skills/dry-worker/SKILL.md) 及其 [MCP](../plugins/drydock-agents/skills/dry-worker/reference/mcp.md)、[CLI](../plugins/drydock-agents/skills/dry-worker/reference/cli.md) 參考文件。建置時以 uv_build distribution data 納入三份檔案，安裝後由套件檔案清單定位，editable 環境則讀取其 checkout 的同一份來源。使用者因此能在任意工作目錄啟動 server，無須另裝派工 plugin 或保留 repo checkout。[FastMCP Skills over MCP](https://gofastmcp.com/docs/servers/skills)
+
+下圖以使用者在互動 session 選用 skill、再透過 MCP 派工為例。箭頭表示協定上的操作，實際檔案讀取時機與快取由 host 管理。
+
+```mermaid
+sequenceDiagram
+    actor U as 使用者
+    participant H as Claude Code（main agent host）
+    participant S as dry-worker mcp
+    participant W as 原生 worker
+    H->>S: 建立 STDIO 連線，確認 Skills 擴充
+    H->>S: skills/list
+    S-->>H: 名稱、描述、manifest 與檔案 URI
+    U->>H: 指定 skill，或提出符合描述的任務
+    H->>H: 依 host 政策決定是否載入
+    H->>S: resources/read（skill://dry-worker/SKILL.md）
+    S-->>H: 派工指引
+    opt 本輪需要參考文件
+        H->>S: resources/read（例如 reference/mcp.md 的 URI）
+        S-->>H: 對應入口的操作方式
+    end
+    H->>S: tools/call（start 或 resume，要求背景 Task）
+    S-->>H: Task handle
+    S->>W: Runner 在 worker workspace 執行本輪
+    W-->>S: 完整回覆與原生 session 資訊
+    H->>S: 依 handle 取得 Task 結果
+    S-->>H: 回覆、session ID、workspace
+```
+
+`skills/list` 供 host 發現 skill，已知 URI 時也可用 `skills/get` 查詢該項目的 metadata。Claude Code 可以依描述選用，使用者也可以直接輸入 `/<server>:dry-worker`。載入的指引供 **main agent** 決定怎麼派工。讀取 skill 本身不會啟動 worker，也不會把指引注入 worker 的上下文。派工仍受啟用清單、工具授權與 worker 原生 sandbox 約束。Skills 與 Tasks 能力各自判定。Tasks 支援未知時，依指引先試原操作一次；收到 handle 就跟進，只有收到派工前拒絕的 `-32021` 且允許替代時才改走背景 CLI。[Claude Code 的 MCP skills 與授權](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers)
+
+**交付驗收**
+
+1. 從建好的 wheel 安裝，在 repo 外啟動 server。以支援 Skills 的 client 列出 `dry-worker`，依 manifest 的 URI 取回入口及兩份參考文件，逐一比對維護來源。
+2. 使用未安裝派工 plugin 的乾淨 Claude Code 互動 session，只註冊該 MCP server。記錄 host 版本、skill 的完整名稱、實際載入與工具呼叫，再以收到的 worker 完整回覆驗證端到端派工。
+3. Claude Code 官方將此功能列為自 v2.1.331 起提供的 beta，適用性還取決於模型、連線方式、帳號與組織政策。`claude -p` 與自訂 `ANTHROPIC_BASE_URL` 不在支援範圍。若環境受限，記錄是哪一項條件受阻，將協定測試與原生 host 驗收分別報告。[Claude Code 適用條件](https://code.claude.com/docs/en/mcp#where-mcp-skills-are-supported)
 
 ## 專案目錄結構
 

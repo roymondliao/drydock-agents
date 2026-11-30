@@ -1,6 +1,7 @@
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
@@ -8,8 +9,17 @@ from fastmcp.server.extensions import ToolCallContinuation, ToolCallOutcome
 from fastmcp.utilities.tasks import TASKS_EXTENSION_ID, TaskConfig
 from fastmcp_tasks import TasksExtension
 from mcp.shared.exceptions import MCPError
-from mcp_types import MISSING_REQUIRED_CLIENT_CAPABILITY, CallToolRequestParams
-from pydantic import ValidationError, WithJsonSchema
+from mcp_types import (
+    CLIENT_CAPABILITIES_META_KEY,
+    MISSING_REQUIRED_CLIENT_CAPABILITY,
+    CallToolRequestParams,
+    ElicitRequest,
+    ElicitRequestFormParams,
+    ElicitResult,
+    InputRequiredResult,
+)
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+from pydantic import BaseModel, ValidationError, WithJsonSchema
 
 from drydock_agents.core.errors import (
     mcp_tasks_required_message,
@@ -22,12 +32,86 @@ from drydock_agents.core.schemas import (
     ResumeRequest,
     StartRequest,
 )
+from drydock_agents.interfaces.dispatch_skill import dispatch_skill_provider
 
 # Publish typed tool arguments and pass the original JSON values to the shared models.
 JsonString = Annotated[Any, WithJsonSchema({"type": "string"})]
 JsonOptionalString = Annotated[Any, WithJsonSchema({"type": ["string", "null"]})]
 JsonBoolean = Annotated[Any, WithJsonSchema({"type": "boolean"})]
 JsonInteger = Annotated[Any, WithJsonSchema({"type": "integer"})]
+
+WORKER_NAMES = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity CLI"}
+SELECTION_FORM = "worker-selection"
+
+
+class WorkerSelection(BaseModel):
+    selection_source: Literal["env", "disk", "unset"]
+    enabled_backends: list[str] | None
+    available_backends: list[str]
+
+
+class WorkerConfiguration(BaseModel):
+    status: Literal[
+        "configured",
+        "form_unsupported",
+        "no_candidates",
+        "decline",
+        "cancel",
+        "invalid_response",
+        "choices_changed",
+    ]
+    enabled_backends: list[str] | None = None
+    message: str | None = None
+
+
+def _supports_form(ctx: Context) -> bool:
+    request = ctx.request_context
+    if request is None or request.protocol_version not in MODERN_PROTOCOL_VERSIONS:
+        return False
+    capabilities = (request.meta or {}).get(CLIENT_CAPABILITIES_META_KEY)
+    elicitation = (
+        capabilities.get("elicitation") if isinstance(capabilities, dict) else None
+    )
+    return isinstance(elicitation, dict) and (
+        not elicitation or isinstance(elicitation.get("form"), dict)
+    )
+
+
+def _selection_form(available: list[str]) -> InputRequiredResult:
+    return InputRequiredResult(
+        # FastMCP seals the offered IDs and binds them to this tool call.
+        request_state=json.dumps(available),
+        input_requests={
+            SELECTION_FORM: ElicitRequest(
+                params=ElicitRequestFormParams(
+                    message=(
+                        "Choose the workers to enable. Confirming saves the enabled worker "
+                        "list shared by the CLI and MCP hosts for this OS account."
+                    ),
+                    requested_schema={
+                        "type": "object",
+                        "properties": {
+                            "enabled_backends": {
+                                "type": "array",
+                                "title": "Workers to enable",
+                                "minItems": 1,
+                                "items": {
+                                    "anyOf": [
+                                        {
+                                            "const": name,
+                                            "title": WORKER_NAMES.get(name, name),
+                                        }
+                                        for name in available
+                                    ]
+                                },
+                            }
+                        },
+                        "required": ["enabled_backends"],
+                    },
+                )
+            )
+        },
+    )
 
 
 class _WorkerTasks(TasksExtension):
@@ -71,7 +155,7 @@ class _WorkerTasks(TasksExtension):
 
 
 def make_server(runner: Runner) -> FastMCP:
-    server = FastMCP("dry-worker")
+    server = FastMCP("dry-worker", providers=[dispatch_skill_provider()])
     server.add_extension(_WorkerTasks(runner))
 
     @server.tool
@@ -83,6 +167,99 @@ def make_server(runner: Runner) -> FastMCP:
             issue = exc.error
             raise ToolError(f"[{issue.code}] {issue.message} {issue.remedy}") from exc
         return [backend.model_dump(mode="json") for backend in discovered]
+
+    @server.tool(task=False, annotations={"readOnlyHint": True})
+    def get_worker_selection() -> WorkerSelection:
+        """Read the worker selection source, enabled IDs and currently available IDs.
+
+        Only selection_source=unset qualifies for first-use configuration.
+        A null enabled_backends means unset; an empty array disables all workers.
+        """
+        try:
+            discovery = runner.discovery
+        except WorkerError as exc:
+            issue = exc.error
+            raise ToolError(f"[{issue.code}] {issue.message} {issue.remedy}") from exc
+        return WorkerSelection(
+            selection_source=runner.backend_selection(discovery),
+            enabled_backends=list(discovery.enabled)
+            if discovery.enabled is not None
+            else None,
+            available_backends=discovery.available_backends(),
+        )
+
+    @server.tool(task=False)
+    async def configure_workers(
+        ctx: Context,
+    ) -> WorkerConfiguration | InputRequiredResult:
+        """Ask the user once to enable workers for this OS account.
+
+        Call only for a new dispatch when get_worker_selection reports unset.
+        This foreground call only saves the selection. The host must fulfill the
+        form and retry this call with inputResponses and the echoed requestState.
+        Dispatch separately with start once configuration returns configured.
+        """
+        state, responses = ctx.request_state, ctx.input_responses
+        selected = None
+        if state is not None or responses is not None:
+            response = (responses or {}).get(SELECTION_FORM)
+            if (
+                state is not None
+                and responses is not None
+                and (
+                    responses.keys() == {SELECTION_FORM}
+                    and isinstance(response, ElicitResult)
+                )
+            ):
+                if response.action in ("decline", "cancel"):
+                    return WorkerConfiguration(status=response.action)
+                content = response.content or {}
+                names = content.get("enabled_backends")
+                if (
+                    content.keys() == {"enabled_backends"}
+                    and isinstance(names, list)
+                    and names
+                    and set(names).issubset(json.loads(state))
+                    and len(set(names)) == len(names)
+                ):
+                    selected = names
+            if selected is None:
+                return WorkerConfiguration(
+                    status="invalid_response",
+                    message="Select one or more of the offered workers.",
+                )
+
+        try:
+            discovery = runner.discovery
+            if discovery.enabled is not None:
+                return WorkerConfiguration(
+                    status="configured", enabled_backends=list(discovery.enabled)
+                )
+            available = discovery.available_backends()
+            if not available:
+                return WorkerConfiguration(
+                    status="no_candidates",
+                    message="Install Claude Code, Codex, or Antigravity CLI and make it visible on the MCP server's PATH.",
+                )
+            if not _supports_form(ctx):
+                return WorkerConfiguration(
+                    status="form_unsupported",
+                    message="This MCP request does not support worker selection forms. Run dry-worker init in your terminal.",
+                )
+            if selected is None:
+                return _selection_form(available)
+            if not set(selected).issubset(available):
+                return WorkerConfiguration(
+                    status="choices_changed",
+                    message="A selected worker is no longer on PATH. Check the installation and request setup again.",
+                )
+            enabled = runner.initialize_selection(selected)
+            return WorkerConfiguration(
+                status="configured", enabled_backends=list(enabled)
+            )
+        except WorkerError as exc:
+            issue = exc.error
+            raise ToolError(f"[{issue.code}] {issue.message} {issue.remedy}") from exc
 
     @server.tool(task=TaskConfig(mode="required"))
     async def start(
