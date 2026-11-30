@@ -4,6 +4,8 @@
 
 [設定專用 worker profile](docs/Worker-Profiles.md) · [派工與權限說明](docs/Dry-Mode-Worker.md) · [安裝與更新 host plugin](plugins/README.md)
 
+[開發者手動驗收](docs/Developer-Manual-Testing.md) · [AI agent 測試手冊](docs/Agent-Testing-Guide.md)
+
 ## 手動設定 MCP
 
 三家 host plugin 提供派工 skill。需要 MCP 時，請在 main-agent host 註冊名為 `dry-worker` 的 stdio server。以下兩份範例使用本 repo 的 uv 環境。先在 Drydock checkout 執行一次 `uv sync --locked`，並確認 host 的 PATH 找得到 `uv`。

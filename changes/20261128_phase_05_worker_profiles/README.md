@@ -16,7 +16,7 @@ scope:
 
 ## 需求目標
 
-使用者在同一台機器上為要用的 backend 設定一次 dry-mode 專用 profile。之後 main agent 可以從 CLI 或 MCP 派工、跨入口追問。使用者日常新增的全域指令、hooks、skills 或 plugins 應與 worker 隔離。Phase 1–4 的現況見[本機檢驗紀錄](../../docs/Phase-01-04-Verification.md)。
+使用者在同一台機器上為要用的 backend 設定一次 dry-mode 專用 profile。之後 main agent 可以從 CLI 或 MCP 派工、跨入口追問。使用者日常新增的全域指令、hooks、skills 或 plugins 應與 worker 隔離。Phase 1–4 的現況見[本機檢驗紀錄](../../docs/Historical-Verification-Notes.md)。
 
 ## 文件與閱讀順序
 

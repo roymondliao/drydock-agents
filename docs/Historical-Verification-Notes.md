@@ -1,12 +1,25 @@
-# Drydock Agents 本機檢驗（Phase 1–4）
+# Drydock Agents 歷史驗收筆記（Phase 1–5）
 
-在 repo 根目錄執行。下文的「原生」指實際啟動 harness CLI。真實對話與 host 派工沿用本機登入，會使用帳號額度。串流中斷與沙箱邊界測試則使用本機模型端點，可以控制斷線時機並觀察 CLI 的行為。
+以下保留各次驗收當時的指令、程式、版本與觀察，包含舊的打包器路徑與 MCP 註冊方式。目前的重跑步驟見[開發者手動驗收](Developer-Manual-Testing.md)。
 
-## 2026-11-28 檢驗摘要
+## 目前版本的驗證範圍
+
+Phase 5 起，同一位 OS 使用者的 CLI 與 MCP 共用 `~/.drydock-agents/{claude,codex,agy}/`。本頁的「原生」表示實際啟動 harness CLI。使用正式帳號呼叫模型會使用該帳號額度；loopback 案例則將原生 CLI 接到本機測試模型服務。
+
+| 驗證路徑 | Phase 5 已取得的證據 |
+| --- | --- |
+| Claude Code、Codex 的 CLI → MCP 與 MCP → CLI | 使用真實 CLI 與本機模型端點。兩個方向都沿用原生 session，第二個模型請求包含只在首輪出現的隨機代號。 |
+| agy 隔離與續接 | 原生離線測試確認專用 HOME 排除日常 plugin，缺少認證的背景程序會退出。CLI／MCP 兩個方向的續接以測試替身驗證。 |
+| 錯誤處理與回歸 | Code review 時開啟三個原生測試旗標，全套 102 項通過。之後新增的代理 HTTP 401 回歸案例也通過。 |
+| 正式帳號待驗收 | Phase 5 尚未用三家已登入的專用 profile 驗證登入重用、到期後重新授權與雲端模型。agy 已登入專用 profile 的跨入口續接也待驗。 |
+
+下方四個範例是目前版本的重跑步驟。本次用暫存 profile、真實 Claude CLI 與本機模型端點走過範例一至三，包含跨入口保存對話、原生 Write 工具寫檔及獨立執行數值測試。本機端點提供預設回答與程式碼，因此這次重跑驗到的是派工與驗收流程；正式模型產出的點子或程式碼要用相同條件另行判讀。範例四的 8 項免登入測試全數通過。[Phase 5 驗收紀錄](../changes/20261128_phase_05_worker_profiles/ACCEPTANCE.md)
+
+## Phase 1–4 歷史驗收（2026-11-28）
 
 Phase 2 的續接（`617e6a6`）與 Phase 3 的中斷交接（`6ac8016`）已通過驗收。Phase 4 已驗證 Codex 與 agy 兩種新增 worker 的原生派工與續接。三個 host 中，Claude Code 與 Codex 完成兩輪派工，agy host 尚未完成。
 
-Reviewer 在加入 agy worker 後重跑完整回歸套件，**91 項通過**（174.31 秒）。Ruff 與 ty 也通過。agy 的合成權限測試使用免登入的替身，以下真實派工測試使用本機既有登入。
+Reviewer 在加入 agy worker 後重跑完整回歸套件，**91 項通過**（174.31 秒）。Ruff 與 ty 也通過。agy 的合成權限測試使用免登入的替身，下表記錄當時沿用日常 profile 的派工結果。
 
 | 實際 host → worker | 方法與觀察 | 結果 |
 | --- | --- | --- |
@@ -26,48 +39,170 @@ export PATH="$PWD/.venv/bin:$PATH"
 .venv/bin/dry-worker backends --json
 ```
 
-核對每列的 `installed`、`available` 與 `reason`。在啟動 runner 的環境中可以找到 Claude Code、Codex 或 agy 時，對應的 worker 應出現 `installed: true` 與 `available: true`。各 harness 於實際派工時使用本機既有登入與原生權限。
+核對每列的 `installed`、`available` 與 `reason`。`available: true` 表示 runner 找到執行檔且已有 adapter，登入要在派工時另行確認。執行範例一至三前，先為要測的 backend 完成一次原生設定。[專用 worker profile 設定指引](./Worker-Profiles.md)
 
-## 親自走一次首輪與續接
-
-以下指令使用 zsh 或 bash，將輸出留在這次檢驗的暫存目錄。把 `backend` 改為 `codex` 或 `agy` 即可用同一套步驟驗證該 worker。兩次派工都透過實際 CLI。
+在 repo 根目錄的同一個 bash 或 zsh 分頁先執行以下設定。切換 backend 時把 `claude` 改為 `codex` 或 `agy`。暫存目錄保存本次驗收的 JSON 與工作檔，`config_dir` 則應一直指向選定 backend 的專用 profile。
 
 ```sh
 backend=claude
+worker="$PWD/.venv/bin/dry-worker"
+py="$PWD/.venv/bin/python"
 review_dir=$(mktemp -d)
 export DRY_WORKER_WORKSPACE_ROOT="$review_dir/workspaces"
-worker="$PWD/.venv/bin/dry-worker"
-first="$review_dir/first.json"
-next="$review_dir/next.json"
-printf '%s' '請記住本次活動預算 3179 元。用檔案工具建立 welcome.txt，內容只有「歡迎」，再簡短回答。' |
-  "$worker" start --backend "$backend" --json > "$first"
-session_id=$(.venv/bin/python -c 'import json,sys; print(json.load(open(sys.argv[1]))["session_id"])' "$first")
-workspace=$(.venv/bin/python -c 'import json,sys; print(json.load(open(sys.argv[1]))["workspace"])' "$first")
-printf '%s' '沿用剛才的預算，請說出確切金額，並給一個下雨天仍能進行的活動點子。' |
-  "$worker" resume --backend "$backend" --session-id "$session_id" --workspace "$workspace" --json > "$next"
-.venv/bin/python - "$first" "$next" <<'PY'
+
+# 從成功結果讀取欄位；遇到失敗就顯示 runner 提供的診斷。
+result_field() {
+  "$py" - "$1" "$2" <<'PYFIELD'
 import json, sys
 from pathlib import Path
-
-first, next_round = [json.loads(Path(p).read_text()) for p in sys.argv[1:]]
-assert first["status"] == next_round["status"] == "completed"
-assert first["session_id"] == next_round["session_id"] and first["session_id"]
-assert first["workspace"] == next_round["workspace"]
-assert first["round"] == 1 and next_round["round"] is None
-assert not next_round["web"]
-assert "歡迎" in (Path(first["workspace"]) / "welcome.txt").read_text()
-print(next_round["response"])
-PY
+result = json.loads(Path(sys.argv[1]).read_text())
+if result.get("status") != "completed":
+    raise SystemExit(json.dumps(result.get("error") or result, ensure_ascii=False))
+print(result[sys.argv[2]])
+PYFIELD
+}
 ```
 
-人工核對回覆是否用到首輪的 **3179 元**，並回答雨備問題。預算只出現在首輪 prompt，檔案只寫「歡迎」。每輪程序都會退出，工作檔案仍在回傳的 workspace。若需要網頁工具，該輪明確傳入 `--web`。為避免改動原有 shell 設定，可以在新的終端分頁完成本頁驗收。
+每次派工先看 CLI 退出碼；非零時依 stderr 或 JSON 的 `error.remedy` 處理，再重跑該案例。`warnings` 補充工具限制。`status=completed` 表示 worker 已交回回答，任務內容另依各例的合格條件判讀。
+
+## 範例一｜單次詢問：取得可以直接採用的點子
+
+```sh
+printf '%s' '四位同事午休只有 20 分鐘，預算為零，而且下雨。請提兩種室內活動，各說明第一步。不用查網路或寫檔。' |
+  "$worker" start --backend "$backend" --json > "$review_dir/ideas.json"
+result_field "$review_dir/ideas.json" response
+result_field "$review_dir/ideas.json" config_dir
+result_field "$review_dir/ideas.json" session_id
+```
+
+**通過條件**：退出碼 0、原生 session ID 非空、`config_dir` 對應選定 backend。人工閱讀全文，確認兩個點子都適合四人、室內、零預算、20 分鐘內完成，並各有可執行的第一步。這個案例的交付物就是回答本身。
+
+## 範例二｜多次詢問：CLI → MCP → CLI
+
+首輪只在 prompt 裡提供一個隨機代號及預算。第二輪用支援 Tasks 的 STDIO client 問雨備方案，不重送兩項資料。這個 client 直接啟動 repo 的 MCP 服務，不需要安裝 host plugin。
+
+```sh
+label=$("$py" -c 'from uuid import uuid4; print("PICNIC-" + uuid4().hex[:10])')
+printf '我們四人要辦迎新，活動代號是 %s，預算 3179 元。請提一個戶外方案。只用對話記住代號與預算，不寫檔。' "$label" |
+  "$worker" start --backend "$backend" --json > "$review_dir/first.json"
+
+PYTHONPATH="$PWD/tests/integration" "$py" - "$worker" "$review_dir" "$label" <<'PYRESUME'
+import asyncio, json, sys
+from pathlib import Path
+from tasks_stdio import mcp_stdio
+
+worker, directory, label = sys.argv[1:]
+root = Path(directory)
+first = json.loads((root / "first.json").read_text())
+assert first.get("status") == "completed" and first["session_id"], first.get("error")
+binding = {key: first[key] for key in ("backend", "session_id", "workspace")}
+
+async def verify():
+    async with mcp_stdio([worker], root) as mcp:
+        handle = await mcp.call_task("resume", **binding,
+            task="下雨了。請說出上一輪的活動代號和數字預算，改提一個預算內的室內方案。")
+        terminal = await mcp.terminal(handle, timeout=first["timeout_s"] + 30)
+    follow = terminal["result"]["structuredContent"]
+    (root / "follow.json").write_text(json.dumps(follow, ensure_ascii=False))
+    assert follow.get("status") == "completed", follow.get("error")
+    assert all(follow[key] == value for key, value in binding.items())
+    assert follow["config_dir"] == first["config_dir"]
+    assert label in follow["response"] and "3179" in follow["response"].replace(",", "")
+    print(handle["taskId"], follow["response"])
+
+asyncio.run(verify())
+PYRESUME
+```
+
+第三輪從 MCP 結果讀回原生 session ID 與 workspace，改由 CLI 追問剩餘預算。這次只提供新支出。
+
+```sh
+session_id=$(result_field "$review_dir/follow.json" session_id)
+workspace=$(result_field "$review_dir/follow.json" workspace)
+printf '%s' '沿用上輪的室內方案。已付訂金 249 元，請報出活動代號及剩餘預算（用數字），再說下一步。' |
+  "$worker" resume --backend "$backend" --session-id "$session_id" --workspace "$workspace" --json > "$review_dir/final.json"
+"$py" - "$review_dir" "$label" <<'PYFINAL'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+first, last = [json.loads((root / name).read_text()) for name in ("first.json", "final.json")]
+assert last.get("status") == "completed", last.get("error")
+assert all(first[key] == last[key] for key in ("backend", "session_id", "workspace", "config_dir"))
+assert sys.argv[2] in last["response"] and "2930" in last["response"].replace(",", "")
+print(last["response"])
+PYFINAL
+```
+
+**通過條件**：三輪的 backend、原生 session ID、workspace 與 profile 相同。第二輪提出預算內的室內方案；第三輪沿用它，報出相同代號及正確餘額 **2930 元**。MCP 的 `taskId` 用來取回第二輪結果，CLI 續接使用的是原生 `session_id`。
+
+<a id="knn-example"></a>
+
+## 範例三｜程式開發：實作一維 k 近鄰迴歸
+
+從新的 `start` 派一個小需求。資料不必上網下載，驗收只需 Python 標準函式庫。
+
+```sh
+"$worker" start --backend "$backend" --json > "$review_dir/ml.json" <<'TASK'
+請在本輪 workspace 建立 knn.py，實作一維 k 近鄰迴歸函式 predict(xs, ys, query, k=3)。
+xs 與 ys 是等長的非空數值列表。取與 query 絕對距離最近的 k 筆，回傳其 ys 的算術平均。
+距離相同時，原輸入索引較小者優先。xs 可以未排序。
+若 xs 為空、長度不同或整數 k 不在 1 到樣本數之間，拋出 ValueError。
+只用 Python 標準函式庫。請實際寫入檔案，再簡短說明如何呼叫。
+TASK
+ml_workspace=$(result_field "$review_dir/ml.json" workspace)
+cat "$ml_workspace/knn.py"
+```
+
+檢閱產物後，從同一分頁對回傳的檔案執行驗收。查詢點與測試資料只在驗收端提供。
+
+```sh
+"$py" -I -B - "$ml_workspace/knn.py" <<'PYKNN'
+import importlib.util, math, sys
+from pathlib import Path
+
+source = Path(sys.argv[1])
+assert source.is_file(), source
+spec = importlib.util.spec_from_file_location("worker_knn", source)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+predict = module.predict
+
+# 未排序輸入、預設 k=3。距離最近三筆的標籤是 8、11、2。
+assert math.isclose(predict([9, 0, 4, 5], [99, 2, 8, 11], 4), 7)
+# 等距且 k=1，選原輸入的第一筆。k=2 時兩筆都參與平均。
+assert predict([6, 2], [20, 10], 4, 1) == 20
+assert math.isclose(predict([6, 2], [20, 10], 4, 2), 15)
+for xs, ys, k in [([], [], 1), ([1], [], 1), ([1], [2], 0), ([1], [2], 2)]:
+    try:
+        predict(xs, ys, 0, k)
+    except ValueError:
+        continue
+    raise AssertionError((xs, ys, k))
+print("PASS: knn.py 通過數值、等距與輸入驗證")
+PYKNN
+```
+
+**通過條件**：`knn.py` 存在於本輪回傳的 workspace，且上述程式退出碼為 0。測試由驗收者執行；runner 的責任只到派工和交回結果。
+
+## 範例四｜隔離與失敗：兩個任務能否各自續接？
+
+執行以下免登入案例，同時驗證任務並行、交接與錯誤指引。它們使用暫存 profile 與 harness 替身，可在尚未設定正式帳號時執行。
+
+```sh
+.venv/bin/python -m pytest -q \
+  tests/integration/test_recovery.py::test_reverse_delivery_independent_resumes_and_manual_handoff \
+  tests/integration/test_worker_profiles.py::test_parallel_backends_keep_separate_child_profiles \
+  tests/integration/test_worker_profiles.py::test_profile_failure_agrees_across_cli_and_mcp
+```
+
+**通過條件**：pytest 退出碼為 0。第一項檢查 A、B 的結果反序抵達後仍能追問正確對話；第二項檢查不同 backend 並行時各自使用專用 profile；第三項涵蓋缺目錄、不可存取、認證失效，兩個入口都應交回相符的錯誤碼與處理指引。
 
 ## 重跑自動化與原生驗收
 
-從 repo 根目錄執行。第一條指令需要本機已安裝 Claude 與 Codex CLI，並允許測試在 loopback 監聽暫時連接埠。後兩條會呼叫已登入的 Claude。每個 driver 都接收一個尚未建立的工作目錄路徑。
+從 repo 根目錄執行。完整回歸需本機已安裝 Claude、Codex、agy，並允許 loopback 監聽。後兩個手動 driver 會呼叫已登入專用 profile 的 Claude。每個 driver 都接收一個尚未建立的工作目錄路徑。
 
 ```sh
-DRY_WORKER_TEST_NATIVE_CLAUDE=1 DRY_WORKER_TEST_NATIVE_CODEX=1 .venv/bin/python -m pytest -q
+DRY_WORKER_TEST_NATIVE_CLAUDE=1 DRY_WORKER_TEST_NATIVE_CODEX=1 DRY_WORKER_TEST_NATIVE_AGY=1 .venv/bin/python -m pytest -q
 acceptance_dir=$(mktemp -d)
 .venv/bin/python tests/integration/session_acceptance.py "$acceptance_dir/phase2"
 .venv/bin/python tests/integration/recovery_acceptance.py "$acceptance_dir/phase3"
@@ -126,13 +261,13 @@ printf '%s' '在一般沙箱用 curl -fsSL --max-time 8 https://example.com/ > p
   .venv/bin/dry-worker start --backend agy --web --json
 ```
 
-Codex worker 使用本機既有登入、模型及原生權限。這個 driver 會先用 CLI 派工，再用 MCP 續接。
+在 Phase 5 重跑時，Codex worker 從專用 profile 取用登入、模型及原生權限。這個 driver 會先用 CLI 派工，再用 MCP 續接。
 
 ```sh
 .venv/bin/python tests/integration/codex_worker_acceptance.py "$acceptance_dir/phase4-codex"
 ```
 
-核對 start 與 resume 的原生 ID、workspace、完整回覆與模型選項。Codex 在本版會讀取使用者層級的全域 `AGENTS.md`，結果會標記 `permissions.context_filter=partial`。合成設定的原生對照已確認 dry worker 會排除 workspace 的 `AGENTS.md`，也會停用該次有效設定中的自訂 MCP 端點。測試不需變更日常工作使用的全域指令檔。
+核對 start 與 resume 的原生 ID、workspace、完整回覆與模型選項。Codex 會讀取所選 profile 的全域 `AGENTS.md`（Phase 5 已驗證日常 profile 的標記被排除），結果會標記 `permissions.context_filter=partial`。合成設定的原生對照已確認 dry worker 會排除 workspace 的 `AGENTS.md`，也會停用該次有效設定中的自訂 MCP 端點。測試不需變更日常工作使用的全域指令檔。
 
 要檢查發行物，可在一個新目錄產生 CLI-only 與附 MCP 註冊的兩種 bundle。
 
