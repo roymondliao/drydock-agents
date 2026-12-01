@@ -10,10 +10,10 @@ The project was inspired by [@skirano’s post on X](https://x.com/skirano/statu
 
 ## Getting started
 
-Install `uv` and at least one worker CLI. Make sure the executable you want to use (`claude`, `codex`, or `agy`) is on your PATH. Then install Drydock from GitHub and select your workers.
+Install `uv` and at least one worker CLI. Make sure the executable you want to use (`claude`, `codex`, or `agy`) is on your PATH. Use a compatible Python interpreter, then install Drydock from GitHub and select your workers. [Package metadata](pyproject.toml) · [Project Python version](.python-version)
 
 ```sh
-uv tool install --python 3.14.8 'git+https://github.com/roymondliao/drydock-agents.git'
+uv tool install 'git+https://github.com/roymondliao/drydock-agents.git'
 uv tool update-shell
 # If this updates your PATH, open a new terminal before continuing.
 dry-worker init
@@ -45,7 +45,7 @@ claude mcp add --transport stdio --scope local dry-worker -- /absolute/path/to/d
 
 Open a new interactive Claude Code session. Use `/mcp` to check the connection, find the skill in `/skills`, and invoke it with `/dry-worker:dry-worker <your task>`. The first name identifies the registered server and the second identifies the skill. Dispatch uses the enabled workers, tool permissions, and Tasks capability for that request.
 
-MCP skills are in beta in Claude Code v2.1.331 and later. Availability depends on the interactive client, model, direct Anthropic connection, account, and organization policy. The beta excludes `claude -p` and custom `ANTHROPIC_BASE_URL` connections. [Claude Code availability](https://code.claude.com/docs/en/mcp#where-mcp-skills-are-supported)
+Claude Code support for MCP skills depends on the interactive client, model, direct Anthropic connection, account, and organization policy. The beta excludes `claude -p` and custom `ANTHROPIC_BASE_URL` connections. [Claude Code availability](https://code.claude.com/docs/en/mcp#where-mcp-skills-are-supported)
 
 Drydock’s verification covers serving the skill and its reference files over STDIO from an installed wheel. End-to-end skill loading and dispatch in a native interactive Claude Code session are still pending. [Acceptance record](changes/20261130_skills_over_mcp/ACCEPTANCE.md)
 

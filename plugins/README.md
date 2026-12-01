@@ -1,13 +1,13 @@
 # 從 GitHub 安裝 Drydock
 
-只安裝目前使用的主代理 host。下列命令適用於含發行檔的 GitHub revision，隔離實測版本為 Claude Code 2.1.332、Codex 0.172.0、Antigravity CLI 1.5.20。公開 URL 的驗收狀態見[本次紀錄](../changes/20261130_plugin_distribution/ACCEPTANCE.md)。
+只安裝目前使用的主代理 host。下列命令適用於含發行檔的 GitHub revision。各 host 的實測版本與公開 URL 的驗收狀態見[本次紀錄](../changes/20261130_plugin_distribution/ACCEPTANCE.md)。
 
 ## 安裝或升級 dry-worker
 
-Plugin 0.2.0 搭配 CLI 套件 `drydock-agents` 0.2.0（Python ≥3.14.8）。plugin 提供派工 skill。選用 MCP 時請依[手動設定指引](../README.md#手動設定-mcp)註冊 `dry-worker mcp`，CLI 與 plugin 分開升級。使用 uv 從 Git 安裝，若需重現特定版本，可在 URL 後加 `@<完整 revision>`。
+`drydock-agents` 提供 CLI，host plugin 提供派工 skill。選用 MCP 時請依[手動設定指引](../README.md#手動設定-mcp)註冊 `dry-worker mcp`，CLI 與 plugin 分開升級。使用 uv 從 Git 安裝，若需重現特定版本，可在 URL 後加 `@<完整 revision>`。[套件設定](../pyproject.toml) · [專案 Python 版本](../.python-version)
 
 ```sh
-uv tool install --python 3.14.8 'git+https://github.com/roymondliao/drydock-agents.git'
+uv tool install 'git+https://github.com/roymondliao/drydock-agents.git'
 uv tool update-shell
 # 後續更新同一來源
 uv tool upgrade drydock-agents
@@ -61,7 +61,7 @@ agy plugin install https://github.com/roymondliao/drydock-agents
 agy plugin list --json
 ```
 
-1.5.20 再次安裝會取代同名 plugin。重新啟動 session 後用 dry-worker 派工。若 headless session 回報 `authentication required`，可先核對安裝清單與檔案。若回傳 `denied_actions`，請查看哪個動作遭拒；即使程序退出碼為零，也要檢查 worker 是否實際啟動。[Antigravity plugin 規格](https://antigravity.google/docs/plugins)
+在已驗證的 agy 版本上，再次安裝會取代同名 plugin。重新啟動 session 後用 dry-worker 派工。若 headless session 回報 `authentication required`，可先核對安裝清單與檔案。若回傳 `denied_actions`，請查看哪個動作遭拒；即使程序退出碼為零，也要檢查 worker 是否實際啟動。[Antigravity plugin 規格](https://antigravity.google/docs/plugins)
 
 ## 派工與續接
 
