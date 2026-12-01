@@ -16,6 +16,7 @@ class Command:
     accept_input: Callable[[bytes], bool] | None = None
     session_file: tuple[str, str] | None = None
     env_remove: frozenset[str] = frozenset()
+    session_file_index: int | None = None
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ class WorkerResult:
     usage: dict | None = None
     error: Diagnostic | None = None
     warnings: tuple[Diagnostic, ...] = ()
+    candidate_response: object = None
 
 
 class Adapter(Protocol):

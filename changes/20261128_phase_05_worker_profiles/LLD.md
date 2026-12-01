@@ -51,6 +51,14 @@ MCP host 可在 `mcpServers.dry-worker` 的 server 物件加入 `"env": {"DRY_WO
 
 空 env 或空陣列代表全部停用。無效名稱或無法解析的檔案回報 `backend_selection_invalid`。CLI 與 MCP 經由同一條路徑解析 backend。檔案來源每次 `list_backends`、`start` 或 `resume` 重新讀取，已通過檢查而在途的 worker 繼續執行。程序環境覆寫於 server 建立時取得。MCP 啟動與清單查詢不建立 profile；依明確清單派工時可準備缺少的目錄，認證仍走非互動路徑。原有 runner TOML 與 `DRY_WORKER_CONFIG` 繼續處理 workspace 等既有選項。[任務與驗收情境](./TASK-004-init-and-enabled-backends.md)
 
+## TASK-005 Worker 模型與推理強度
+
+共用帳號檔案的 `[backends.<backend>]` 可保存 `model` 和 `effort`。兩欄各自採用本輪明確值、Drydock 偏好、原生預設。CLI 與 MCP 共用讀取和驗證，env 僅影響啟用清單。MCP 在 Tasks 入列前擷取偏好，等候執行的 Task 也使用受理時的值。
+
+`init` 用套件內的 `models.toml` 依 backend 產生 model 與 effort 兩段鍵盤選單。未指定 model 時列該 backend 的已知等級聯集。未知能力和已知無等級在畫面各有說明。更換 model 時，只有新 model 的快照列有既有 effort 才可保留。`init` 把選擇記為逐欄修改，保留欄位不加入修改，清除則移除欄位。
+
+重用啟用清單的目錄鎖和原子替換，鎖內以 `tomllib` 重讀 TOML 並合併變更。MCP 首次設定、啟用與停用都保留現有偏好與無關資料值。保存時可重新排版。快照外設定可手動編輯，原生 harness 判斷派工值是否受支援。[TASK-005](./TASK-005-worker-model-and-effort-defaults.md)
+
 ## Validation matrix
 
 | 情境 | 可觀察結果 |

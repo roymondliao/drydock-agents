@@ -1,8 +1,10 @@
+import json
 from enum import StrEnum
 from pathlib import Path
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 from drydock_agents.core.errors import Diagnostic
 
@@ -19,16 +21,67 @@ class Status(StrEnum):
     TIMED_OUT = "timed_out"
 
 
-class StartRequest(BaseModel):
-    model_config = ConfigDict(strict=True)
-    task: str
+def _utf8(value: str) -> str:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("must be valid UTF-8") from exc
+    return value
+
+
+def _nonblank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("must contain non-whitespace characters")
+    return _utf8(value)
+
+
+WorkerText = Annotated[str, AfterValidator(_nonblank)]
+Utf8Text = Annotated[str, AfterValidator(_utf8)]
+
+
+class WorkerRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    task: WorkerText
+    context: Utf8Text | None = None
+    requirements: list[WorkerText] = Field(default_factory=list)
+
+    def message(self) -> str:
+        return self.model_dump_json(
+            include={"task", "context", "requirements"},
+            exclude_none=True,
+            exclude_defaults=True,
+        )
+
+
+class WorkerResponse(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    answer: Utf8Text
+    artifacts: list[Utf8Text]
+
+
+def response_schema() -> str:
+    return json.dumps(WorkerResponse.model_json_schema())
+
+
+def native_session_id(value: object) -> str | None:
+    if isinstance(value, str):
+        try:
+            canonical = str(UUID(value))
+            if canonical == value.lower():
+                return canonical
+        except ValueError:
+            pass
+    return None
+
+
+class StartRequest(WorkerRequest):
     backend: str
     model: str | None = None
     effort: str | None = None
     web: bool = False
     timeout_s: int = TIMEOUT_SECONDS
 
-    @field_validator("task", "backend", "model", "effort")
+    @field_validator("backend", "model", "effort")
     @classmethod
     def nonblank(cls, value: str | None) -> str | None:
         if value is not None and not value.strip():
@@ -52,11 +105,8 @@ class ResumeRequest(StartRequest):
     @field_validator("session_id")
     @classmethod
     def full_uuid(cls, value: str) -> str:
-        try:
-            if str(UUID(value)) == value.lower():
-                return value.lower()
-        except ValueError:
-            pass
+        if canonical := native_session_id(value):
+            return canonical
         raise ValueError("must be a full native session UUID")
 
     @field_validator("workspace")
@@ -98,5 +148,6 @@ class TaskResult(BaseModel):
     exit_signal: int | None = None
     usage: dict | None = None
     response: str | None = None
+    structured_response: WorkerResponse | None = None
     error: Diagnostic | None = None
     warnings: list[Diagnostic] = Field(default_factory=list)

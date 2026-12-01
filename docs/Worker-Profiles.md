@@ -1,6 +1,6 @@
 # 專用 worker profiles
 
-`dry-worker` 按執行 runner 的作業系統帳號取得家目錄。CLI 與 MCP 共用 `~/.drydock-agents/{claude,codex,agy}/`。先設定實際要使用的 backend。已有的日常登入和個人客製留在原 profile；專用 profile 的原生預設會套用到未指定 model 或 effort 的輪次。
+`dry-worker` 按執行 runner 的作業系統帳號取得家目錄。CLI 與 MCP 共用 `~/.drydock-agents/{claude,codex,agy}/`。先設定實際要使用的 backend。已有的日常登入和個人客製留在原 profile。專用 profile 提供模型和推理強度的原生預設。
 
 ## 用 CLI 選擇 worker
 
@@ -9,17 +9,30 @@
 已有磁碟清單時，畫面會列出已啟用的 worker。若有 `DRY_WORKER_BACKENDS`，也會另外顯示該程序的覆寫值。Enter 預設選 **Done**，直接離開。
 
 - **Set up workers** 的勾選代表本次要處理的 worker。勾選 agy 只會設定 agy，並在成功後將它加入磁碟清單。已啟用但缺少 CLI 的名稱會提示缺 PATH，仍會保留在清單內。完成後會列出本次處理的 worker。
-- **Disable workers** 中勾選要停用的 worker，可一次停用多項。已記錄但缺少 CLI 的 worker 也可停用。已存在的 profile、登入及 session 都會保留。
+- **Disable workers** 中勾選要停用的 worker，可一次停用多項。已記錄但缺少 CLI 的 worker 也可停用。已存在的 Drydock 偏好、profile、登入及 session 都會保留。
 
-原生查詢顯示尚未登入時，選 `login` 開啟該 harness 的授權流程，或選 `skip` 保存選擇並延後授權。使用無需登入的 Codex 離線 provider 時也可選 `skip`。選 `cancel`、按 Ctrl+C，或所選的登入流程失敗時，上一份啟用清單仍可使用。已完成的原生登入與準備好的私有目錄會保留。使用各 backend 專節可手動設定模型、權限或登入。
+初次啟用或執行 **Set up workers** 時，可略過偏好設定，或用方向鍵和 Enter 為各 worker 先選 model，再選該 model 的 effort。選單來自套件內的 [models.toml](../src/drydock_agents/adapters/models.toml)。**Keep current** 保留既有值，**Native default** 移除該欄的 Drydock 偏好，Ctrl+C 取消整次設定。
+
+未指定 model 時，effort 選單會顯示該 backend 快照中已知等級的聯集，實際支援依原生 model 而定。選到 effort 支援未知的 model 或快照記錄為無可調 effort 的 model，畫面會分別標示原因。換 model 時，只有快照確認相容的既有 effort 才可保留。原生預設、進階設定與快照外 ID 可直接在下列 TOML 編輯。
+
+原生查詢顯示尚未登入時，選 `login` 開啟該 harness 的授權流程，或選 `skip` 保存選擇並延後授權。使用無需登入的 Codex 離線 provider 時也可選 `skip`。選 `cancel`、按 Ctrl+C，或設定失敗時，保留原啟用清單與 Drydock 偏好。已完成的原生登入與準備好的私有目錄會保留。各 backend 專節提供原生設定操作。
 
 ## CLI 與 MCP 的啟用清單
 
-`init` 將選擇原子寫入 OS 帳號的 `~/.drydock-agents/config.toml`。
+`init` 將啟用清單與選填偏好原子寫入 OS 帳號的 `~/.drydock-agents/config.toml`。保存時保留其他 TOML 資料值，並可能重新排版或移除註解。也可以直接編輯此檔。
 
 ```toml
-enabled_backends = ["claude", "codex"]
+enabled_backends = ["claude", "codex", "agy"]
+
+[backends.claude]
+model = "claude-sonnet-4-6"
+effort = "medium"
+
+[backends.codex]
+effort = "high"
 ```
+
+CLI 和 MCP 的 `start`／`resume` 各自按欄位依序採用本輪明確值、`[backends.<backend>]` 偏好、專用 profile 的原生預設。沒有 Drydock 偏好時，runner 省略該欄原生參數。本輪覆寫僅影響該輪。長駐 MCP 在收到下一次派工時讀取最新偏好，已受理的任務保留當時的值。模型和 effort 的實際支援由原生 harness 決定。原生的登入、權限與 sandbox 由下方專用 profile 設定管理。
 
 若要讓個別 MCP server 只用 Codex，可在 host 的 `mcpServers.dry-worker` 物件加入下列 `env`。保留該 host 現有的 command 與 args。[本 repo 的 MCP 設定範例](../README.md#手動設定-mcp)
 
@@ -31,7 +44,7 @@ enabled_backends = ["claude", "codex"]
 }
 ```
 
-`DRY_WORKER_BACKENDS` 接受逗號分隔名稱，例如 `claude,codex`。它只覆寫該程序的選擇，不參與 CLI `init` 的勾選或保存，也不會由 MCP 寫入共用檔案。使用檔案的長駐 server 在下一次查詢、首輪或續接採用最新清單，已在執行的 worker 照常完成。空字串 env 或 `enabled_backends = []` 代表全部停用。兩處皆未指定時，直接呼叫 `start` 或 `resume` 仍可使用既有手動 profile。
+`DRY_WORKER_BACKENDS` 接受逗號分隔名稱，例如 `claude,codex`。它只覆寫該程序的啟用清單。模型與 effort 偏好仍從共用檔案讀取。CLI `init` 的勾選和保存使用磁碟清單。使用檔案的長駐 server 在下一次查詢、首輪或續接採用最新清單，已在執行的 worker 照常完成。空字串 env 或 `enabled_backends = []` 代表全部停用。兩處皆未指定時，直接呼叫 `start` 或 `resume` 仍可使用既有手動 profile。
 
 ### 透過 MCP 首次選擇 worker
 
@@ -41,7 +54,7 @@ enabled_backends = ["claude", "codex"]
 
 Skill 和 runner 可分開升級。若舊 runner 只公布 `list_backends`、`start` 和 `resume`，新版 skill 會沿用這三個工具。
 
-MCP 選擇表單只保存清單。第一次派工時，runner 可為已啟用的 worker 建立缺少的專用目錄。需要原生授權時，在自己的終端執行 `dry-worker init` 或依下方的 backend 指引操作。
+MCP 選擇表單保存啟用清單並保留已存的 worker 偏好。第一次派工時，runner 可為已啟用的 worker 建立缺少的專用目錄。需要原生授權時，在自己的終端執行 `dry-worker init` 或依下方的 backend 指引操作。
 
 ## 手動建立目錄
 

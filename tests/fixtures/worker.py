@@ -32,9 +32,18 @@ resume = "--resume" in sys.argv
 session_id = (
     "33696e60-5377-433e-b659-b382988fe012"
     if os.environ.get("FIXTURE_SESSION_CONTINUATION")
-    else "fixture-session"
+    else "7bd743e7-c4a3-425c-9d0d-87cf5f6737a0"
 )
-prompt = sys.stdin.buffer.read().decode("utf-8")
+request = sys.stdin.buffer.read()
+prompt = json.loads(request)["task"]
+schema = json.loads(sys.argv[sys.argv.index("--json-schema") + 1])
+assert (
+    schema["required"] == ["answer", "artifacts"]
+    and schema["additionalProperties"] is False
+)
+if wire_log := os.environ.get("FIXTURE_WORKER_REQUEST"):
+    with Path(wire_log).open("ab") as log:
+        log.write(request + b"\n")
 recovery_setting = os.environ.get("FIXTURE_RECOVERY_DIR")
 recovery_dir = Path(recovery_setting) if recovery_setting else None
 if recovery_dir is not None:
@@ -97,7 +106,7 @@ if termination := os.environ.get("FIXTURE_SIGKILL_OUTPUT"):
                 {
                     "type": "result",
                     "subtype": "error_during_execution",
-                    "session_id": "fixture-partial-session",
+                    "session_id": "e231118b-c849-483f-a935-d1bd612b5333",
                     "result": "部分回答\n",
                     "errors": ["fixture native failure"],
                 },
@@ -106,6 +115,19 @@ if termination := os.environ.get("FIXTURE_SIGKILL_OUTPUT"):
             flush=True,
         )
     os.kill(os.getpid(), signal.SIGKILL)
+session_id = os.environ.get("FIXTURE_RESULT_SESSION", session_id)
+if native_result := os.environ.get("FIXTURE_NATIVE_RESULT"):
+    print(
+        json.dumps(
+            {
+                "type": "result",
+                "subtype": "error_during_execution",
+                "session_id": session_id,
+                **json.loads(native_result),
+            }
+        )
+    )
+    sys.exit(1)
 if failure := os.environ.get("FIXTURE_NATIVE_FAILURE"):
     print(
         json.dumps(
@@ -149,6 +171,9 @@ print(
             else [],
             "session_id": session_id,
             "result": response,
+            "structured_output": json.loads(os.environ["FIXTURE_CANDIDATE"])
+            if "FIXTURE_CANDIDATE" in os.environ
+            else {"answer": response, "artifacts": []},
             "usage": {"input_tokens": 11, "output_tokens": 22},
         },
         ensure_ascii=False,

@@ -55,7 +55,7 @@ def test_cli_start_delivers_directly_without_records(worker_cli, fixture_env):
     assert not start.stderr
     started = json.loads(start.stdout)
     assert started["response"] == RESPONSE
-    assert started["session_id"] == "fixture-session"
+    assert started["session_id"] == "7bd743e7-c4a3-425c-9d0d-87cf5f6737a0"
     assert started["effort"] == "backend_default"
     assert started["timeout_s"] == 900
     assert started["model"] is None

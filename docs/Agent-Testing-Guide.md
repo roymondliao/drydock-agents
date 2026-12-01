@@ -9,15 +9,16 @@
 | 改動或問題 | 測試檔 | 要觀察的事 |
 | --- | --- | --- |
 | 首輪 CLI 或跨入口續接 | `tests/integration/test_cli.py`、`tests/integration/test_resume.py` | 全文、原生 ID、workspace、退出診斷、第二輪只有追問 |
+| 固定任務與答案契約 | `tests/unit/test_worker_contract.py`、`tests/unit/test_runner.py`、`tests/integration/test_worker_io.py` | CLI／MCP 的實際訊息、終態與欄位診斷，無效輸入零次啟動，補答須明確 resume |
 | MCP Tasks、中斷與交接 | `tests/integration/test_mcp.py`、`tests/integration/test_recovery.py` | handle、終態、EOF／取消回收、獨立 session、舊 handle 遺失 |
 | Profile、CLI init 與 MCP 首次選擇 | `tests/integration/test_worker_profiles.py`、`tests/integration/test_worker_onboarding.py` | 逐請求 form／Tasks 能力、env／disk／unset、取消不寫、確認一次、子程序啟動次數 |
 | Plugin 發行 | `scripts/sync_plugin_distribution.py --check`（以 `uv run` 執行） | 在已追蹤發行檔的 checkout 比對 marketplace 索引、manifest 與共用 skill |
 
-需要跑完整免登入回歸時，明確關閉三個原生 opt-in。
+需要跑完整 fixture 回歸時，明確關閉原生 opt-in。
 
 ```sh
 DRY_WORKER_TEST_NATIVE_CLAUDE=0 DRY_WORKER_TEST_NATIVE_CODEX=0 \
-  DRY_WORKER_TEST_NATIVE_AGY=0 uv run --no-sync pytest -q
+  DRY_WORKER_TEST_NATIVE_AGY=0 DRY_WORKER_TEST_NATIVE_IO=0 uv run --no-sync pytest -q
 ```
 
 ## 原生與手動驗收
@@ -26,6 +27,7 @@ DRY_WORKER_TEST_NATIVE_CLAUDE=0 DRY_WORKER_TEST_NATIVE_CODEX=0 \
 - 用[開發者手動案例](Developer-Manual-Testing.md)核對公開契約。跨輪驗收只在首輪送隨機代號，保留三個 binding 欄位。MCP 有 handle 時取回原任務結果，`-32021` 或權限拒絕要保留在該入口的紀錄裡。中斷後結果未知時，先檢查已有產物與退出事實。
 - 要測已安裝的 plugin 或真實 host，記錄該 host 版本、啟動模式及 wire／工具事件。實際操作者在原生表單勾選並確認，才算人工 UI 接受流程通過。STDIO fixture 成功、headless 自動取消與 host 發現工具可分別驗收。[首次設定驗收紀錄](../changes/20261130_mcp_worker_onboarding/ACCEPTANCE.md)
 - 自動比對 JSON、模擬模型、檢查 PID 等邏輯應沿用 repo 的測試或驗收 driver。需要執行 worker 產出的程式時先檢閱產物，在任務允許的隔離環境執行。檢驗檔案交付時實際讀取 workspace 的產物。
+- 固定答案格式的原生驗收以同一 backend 的 start/resume 成對核對。記下使用的 schema 旗標、原生終態欄位與型別、可信 binding 和受阻位置。[Worker I/O 重跑指令與紀錄](../changes/20261201_worker_io_contract/ACCEPTANCE.md)
 
 ## 回報格式
 

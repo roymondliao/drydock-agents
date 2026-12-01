@@ -3,9 +3,11 @@ from pathlib import Path
 
 import pytest
 
+from drydock_agents.adapters import agy
 from drydock_agents.adapters.agy import AgyAdapter, _global_deny
 from drydock_agents.core.adapter import Output
-from drydock_agents.core.schemas import Status, TaskResult
+from drydock_agents.core.errors import WorkerError
+from drydock_agents.core.schemas import Status, TaskResult, response_schema
 
 SESSION = "25b84070-2a4c-470e-a3d0-c616af370af5"
 OTHER = "25b84070-2a4c-470e-a3d0-c616af370af6"
@@ -77,6 +79,10 @@ def test_agy_native_command_options_and_input():
     assert info["web_url_access"] == "native" and info["web_search"] == "native"
 
     resumed, info = adapter.command(_task(), cwd, session_id=SESSION)
+    for command in (first, resumed):
+        assert (
+            command.argv[command.argv.index("--json-schema") + 1] == response_schema()
+        )
     assert resumed.argv[-2:] == ("--conversation", SESSION)
     assert not any(flag.startswith(("--model", "--effort")) for flag in resumed.argv)
     assert resumed.session_file is not None
@@ -160,6 +166,36 @@ def test_agy_keeps_partial_text_and_known_id_on_crash():
     assert conflict.error is not None and conflict.error.code == "session_unavailable"
 
 
+@pytest.mark.parametrize("structured", [{"answer": "Final 🌱", "artifacts": []}, None])
+def test_agy_native_structured_output_takes_precedence(structured):
+    text = '{"answer":"different","artifacts":[]}'
+    native = _output(_init(), _result(response=text, structured_output=structured))
+    result = AgyAdapter().parse(native, _task())
+    assert result.candidate_response == structured
+    assert result.response == text
+
+
+@pytest.mark.parametrize("as_text", (False, True))
+def test_agy_candidate_comes_from_final_response(as_text):
+    adapter = AgyAdapter()
+    answer = {"answer": "Final answer", "artifacts": ["declared.txt"]}
+    response = json.dumps(answer) if as_text else answer
+    step = {
+        "event": "step_update",
+        "step_update": {
+            "step_type": "agent_response",
+            "text_delta": '{"answer":"draft","artifacts":[]}',
+        },
+    }
+    result = adapter.parse(_output(_init(), step, _result(response=response)), _task())
+    assert result.error is None
+    assert result.candidate_response == response
+    incomplete = adapter.parse(_output(_init(), step), _task())
+    assert incomplete.candidate_response is None
+    assert incomplete.response == step["step_update"]["text_delta"]
+    assert incomplete.error is not None
+
+
 @pytest.mark.parametrize(
     ("detail", "code", "field"),
     [
@@ -206,3 +242,28 @@ def test_agy_trims_native_profile_failure_and_preserves_actionable_reason():
     assert result.error is not None and result.error.code == "worker_start_failed"
     assert result.error.detail == actionable
     assert "permission to access the native agy profile" in result.error.remedy
+
+
+@pytest.mark.asyncio
+async def test_agy_permissions_preserves_native_failure_evidence(monkeypatch, tmp_path):
+    blocked = "Failed to start: listen tcp 127.0.0.1:0: bind: operation not permitted"
+    outputs = iter(
+        (Output(b"Authentication required\n", b"", 1), Output(b"", blocked.encode(), 1))
+    )
+
+    async def run_process(command):
+        return next(outputs)
+
+    monkeypatch.setattr(agy, "run_process", run_process)
+    for code, detail in (
+        ("authentication_failed", "Authentication required"),
+        ("worker_start_failed", blocked),
+    ):
+        with pytest.raises(WorkerError) as rejected:
+            await AgyAdapter().prepare_command(_task(), tmp_path)
+        assert rejected.value.error.code == code
+        assert rejected.value.error.detail == detail
+        assert (
+            "permission to access the native agy profile"
+            not in rejected.value.error.remedy
+        )

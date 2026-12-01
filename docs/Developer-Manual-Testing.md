@@ -26,7 +26,14 @@ echo "$?"
 cat "$review_dir/first.json"
 ```
 
-**通過條件**是退出碼 0、`status` 為 `completed`、有原生 `session_id` 和私有 `workspace`，且 `config_dir` 對應所選 backend。讀完 `response`，確認兩個活動都符合限制。若失敗，記下 `error.code`、`error.remedy` 和已有的部分結果。
+**通過條件**是退出碼 0、`status` 為 `completed`、有原生 `session_id` 和私有 `workspace`，且 `config_dir` 對應所選 backend。確認 `response` 等於 `structured_response.answer`，並且 `structured_response.artifacts` 是字串陣列。讀完全文，確認兩個活動都符合限制。若失敗，記下 `error.category`、`error.code`、`error.field`、`error.detail`、`error.remedy` 與已有的部分結果。
+
+結構化輸入可用下列方式驗收。用 MCP 重跑時，將物件的相同欄位和 `backend` 放入 `start` 參數。由主代理檢查回答是否符合要求。需補答時，用原 binding 明確發送新一輪。
+
+```sh
+printf '%s' '{"task":"提兩個午休活動","context":"四位同事，外面下雨","requirements":["預算為零","各列出第一步"]}' |
+  dry-worker start --backend "$backend" --input-format json --json
+```
 
 ## 2. CLI → MCP → CLI 能否接回同一段對話？
 
@@ -44,7 +51,7 @@ printf '%s' '已付訂金 249 元，請報出活動代號和剩餘預算。' |
 
 ## 3. Worker 能否產生檔案？
 
-從新的 `start` 要求「在本輪 workspace 建立 welcome-draft.md，內含兩個適合雨天的迎新活動」。從結果複製 workspace，打開實際檔案，核對位置、檔名與內容。若回答只有「需要授權」或「已建立」而目錄內沒有該檔，記錄實際結果。需要驗數值正確性的程式交付案例時，可參考[一維 k 近鄰迴歸案例與測資](Historical-Verification-Notes.md#knn-example)。
+從新的 `start` 要求「在本輪 workspace 建立 welcome-draft.md，內含兩個適合雨天的迎新活動」。核對 `structured_response.artifacts` 中聲明的路徑，再從回傳的 workspace 打開實際檔案，核對位置、檔名與內容。若回答只有「需要授權」或「已建立」而目錄內沒有該檔，記錄實際結果。需要驗數值正確性的程式交付案例時，可參考[一維 k 近鄰迴歸案例與測資](Historical-Verification-Notes.md#knn-example)。
 
 ## 4. Agent host 能否發現並使用 Drydock？
 

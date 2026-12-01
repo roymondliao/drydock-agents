@@ -285,6 +285,31 @@ async def test_concurrent_mcp_forms_keep_first_committed_selection(
 
 
 @pytest.mark.asyncio
+async def test_onboarding_preserves_worker_defaults(
+    fixture_env, fixture_entry, account_profiles, launch_log
+):
+    path = account_profiles / "config.toml"
+    path.write_text(
+        '# Keep preferences\nbackends.claude.model = "vendor/preview"\n'
+        'backends.codex.effort = "high"\n'
+    )
+    async with mcp_stdio(fixture_entry, fixture_env) as mcp:
+        form = (await call(mcp, CONFIGURE))["result"]
+        result = structured(
+            await call(mcp, CONFIGURE, **continuation(form, names=["claude"]))
+        )
+        assert result["enabled_backends"] == ["claude"]
+    assert not launch_log.exists()
+    assert tomllib.loads(path.read_text()) == {
+        "enabled_backends": ["claude"],
+        "backends": {
+            "claude": {"model": "vendor/preview"},
+            "codex": {"effort": "high"},
+        },
+    }
+
+
+@pytest.mark.asyncio
 async def test_direct_tasks_keep_manual_profile_and_resume_binding(
     fixture_env, fixture_entry, account_profiles, launch_log, monkeypatch
 ):

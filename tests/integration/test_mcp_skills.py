@@ -112,10 +112,14 @@ async def test_installed_wheel_skill_catalog(
             "-c",
             """
 import drydock_agents
+from importlib.resources import files
 import importlib.metadata
+import hashlib
 import json
 dist = importlib.metadata.distribution('drydock-agents')
+snapshot = files('drydock_agents.adapters').joinpath('models.toml').read_bytes()
 print(json.dumps({'module': drydock_agents.__file__,
+                  'snapshot_sha256': hashlib.sha256(snapshot).hexdigest(),
                   'direct_url': json.loads(dist.read_text('direct_url.json') or '{}')}))
 """,
         ],
@@ -126,6 +130,11 @@ print(json.dumps({'module': drydock_agents.__file__,
     assert Path(installed["module"]).resolve().is_relative_to(venv)
     assert installed["direct_url"].get("url", "").endswith(".whl")
     assert not installed["direct_url"].get("dir_info", {}).get("editable")
+    snapshot_source = SOURCE.parents[3] / "src/drydock_agents/adapters/models.toml"
+    assert (
+        installed["snapshot_sha256"]
+        == hashlib.sha256(snapshot_source.read_bytes()).hexdigest()
+    )
 
     # Use the real wheel entry point. Select no worker for this process, so
     # account-level settings are neither needed nor involved in the probe.

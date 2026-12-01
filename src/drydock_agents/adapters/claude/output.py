@@ -5,9 +5,15 @@ from drydock_agents.core.adapter import Output, WorkerResult
 from drydock_agents.core.errors import (
     Diagnostic,
     diagnostic,
+    native_credential_line,
+    native_error_text,
+    native_auth_failure,
+    redact_native_detail,
     tool_denied_warning,
 )
-from drydock_agents.core.schemas import TaskResult
+from drydock_agents.core.schemas import TaskResult, native_session_id
+
+_API_ERROR = r"\bAPI Error:"
 
 
 def _native_error(message: str, task: TaskResult) -> Diagnostic:
@@ -19,17 +25,7 @@ def _native_error(message: str, task: TaskResult) -> Diagnostic:
         for word in ("unavailable", "required", "failed", "operation not permitted")
     ):
         code, layer = "isolation_unavailable", "bash_sandbox"
-    elif re.search(r"\bapi error:\s*401\b", normalized) or any(
-        word in normalized
-        for word in (
-            "not logged in",
-            "please run /login",
-            "invalid api key",
-            "authentication",
-            "failed to authenticate",
-            "unauthorized",
-        )
-    ):
+    elif native_auth_failure(message):
         code, layer = "authentication_failed", "model_service"
     elif task.round is None and any(
         word in normalized
@@ -110,13 +106,46 @@ def _permission_warnings(denials: object, backend: str) -> tuple[Diagnostic, ...
     return tuple(warnings)
 
 
+def _redact_failed_result(response: str, diagnostics: list[str]) -> str:
+    # An echoed diagnostic can carry credentials on adjacent continuation lines.
+    # Regular output ends the block, even when it contains a credential example.
+    fragments = {
+        line.strip()
+        for diagnostic_text in diagnostics
+        for line in diagnostic_text.splitlines()
+        if line.strip()
+    }
+    pattern = re.compile(
+        "|".join([_API_ERROR, *(re.escape(line) for line in fragments)]),
+        re.IGNORECASE,
+    )
+    projected = []
+    block: list[str] = []
+    matched = False
+    for line in response.splitlines(keepends=True):
+        if pattern.search(line):
+            matched = True
+            block.append(line)
+            continue
+        if block and native_credential_line(line):
+            block.append(line)
+            continue
+        if block:
+            projected.append(redact_native_detail("".join(block)))
+            block.clear()
+        projected.append(line)
+    if block:
+        projected.append(redact_native_detail("".join(block)))
+    if not diagnostics and not matched:
+        return redact_native_detail(response)
+    return "".join(projected)
+
+
 def parse_result(data: dict, output: Output, task: TaskResult) -> WorkerResult:
     response = data.get("result")
-    session = data.get("session_id")
+    session = native_session_id(data.get("session_id"))
     if not isinstance(response, str):
         response = None
-    if not isinstance(session, str) or not session.strip():
-        session = None
     usage = {
         key: data[key]
         for key in ("usage", "modelUsage", "total_cost_usd")
@@ -136,22 +165,28 @@ def parse_result(data: dict, output: Output, task: TaskResult) -> WorkerResult:
     ):
         errors = data.get("errors")
         parts = (
-            [item for item in errors if isinstance(item, str)]
+            [detail for item in errors if (detail := native_error_text(item))]
             if isinstance(errors, list)
             else []
         )
-        message = (
-            "\n".join(parts)
-            or response
-            or output.stderr.decode(errors="replace").strip()
-        )
+        if (explicit := native_error_text(data.get("error"))) and explicit not in parts:
+            parts.append(explicit)
+        stderr = output.stderr.decode(errors="replace").strip()
+        response_error = None
+        if response and (evidence := re.search(_API_ERROR, response, re.IGNORECASE)):
+            response_error = response[evidence.start() :].splitlines()[0]
+        message = "\n".join(parts) or response_error or stderr or response
         error = _native_error(
             message or f"Claude exited with status {output.returncode}.", task
         )
-    elif data.get("subtype") != "success" or response is None:
+        if response:
+            response = _redact_failed_result(
+                response, [*parts, *([stderr] if stderr else [])]
+            )
+    elif data.get("subtype") != "success":
         error = diagnostic("worker_output_invalid")
     elif session is None:
-        error = diagnostic("session_unavailable")
+        error = diagnostic("session_unavailable", field="session_id", layer="harness")
     return WorkerResult(
         warnings=_permission_warnings(data.get("permission_denials"), task.backend),
         response=response,
@@ -159,6 +194,7 @@ def parse_result(data: dict, output: Output, task: TaskResult) -> WorkerResult:
         model=model,
         usage=usage or None,
         error=error,
+        candidate_response=data.get("structured_output"),
     )
 
 
@@ -168,12 +204,34 @@ def parse_json_result(output: Output, task: TaskResult) -> WorkerResult:
         if not isinstance(data, dict) or data.get("type") != "result":
             raise ValueError
     except ValueError, UnicodeDecodeError:
+        detail = output.stderr.decode(errors="replace").strip()
+        response = output.stdout.decode(errors="replace") or None
         if output.returncode:
-            detail = (output.stderr or output.stdout).decode(errors="replace").strip()
+            if response and (
+                re.match(
+                    rf"(?:Failed to authenticate\.\s+)?{_API_ERROR}",
+                    response.lstrip(),
+                    re.IGNORECASE,
+                )
+                or (detail and response.strip() == detail)
+            ):
+                detail = detail or response.strip()
+                response = redact_native_detail(response)
             error = _native_error(
                 detail or f"Claude exited with status {output.returncode}.", task
             )
             if error.code != "worker_failed" or not output.stdout.strip():
-                return WorkerResult(error=error)
-        return WorkerResult(error=diagnostic("worker_output_invalid"))
+                return WorkerResult(response=response, error=error)
+        return WorkerResult(
+            response=response,
+            error=diagnostic(
+                "worker_output_invalid",
+                detail=detail
+                or (
+                    f"Claude exited with status {output.returncode}."
+                    if output.returncode
+                    else None
+                ),
+            ),
+        )
     return parse_result(data, output, task)

@@ -14,10 +14,16 @@ Run this workflow from the main agent. For a follow-up to an existing worker, go
 
 ## Start a conversation
 
-Choose one available, enabled backend that matches the task. Honor a specified backend; if unavailable, report why and stop. An empty enabled list disables all workers. Pass the task text and only the requested options. Leave model and effort unset to use profile defaults. Enable web only when requested and allowed by native policy.
+Choose one available, enabled backend that matches the task. Honor a specified backend; if unavailable, report why and stop. An empty enabled list disables all workers. Pass model and effort only when explicitly requested for this round. The runner uses each saved Drydock preference when its option is omitted and falls back to the native profile default. Enable web only when requested and allowed by native policy.
 
 ## Resume a conversation
 
 For a request such as “ask the same worker which design is easier to test”, skip first-use setup. Send only the follow-up question and the original result's `backend`, `session_id`, and `workspace` using the chosen transport's `resume` operation.
 
-Return the complete worker response and link requested artifacts from its workspace. Keep the native binding for follow-ups. If the outcome becomes unknown, report it and let the user decide whether to send another round.
+For a follow-up, pass model and effort only when explicitly requested for that follow-up.
+
+## Evaluate the result
+
+Use `structured_response.answer` for the complete answer. Review it against the user's request and check any requested artifact in the returned workspace before linking it. A successful result certifies the answer's format. Older runners supply the answer as `response`.
+
+On failure, keep any partial response and report the diagnostic, including its field or native detail where present. When a known result needs a correction, send an explicit `resume` with the same binding and the new instruction. If the outcome becomes unknown, report it and let the user decide whether to send another round.

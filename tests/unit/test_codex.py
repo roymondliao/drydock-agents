@@ -5,7 +5,7 @@ import pytest
 
 from drydock_agents.adapters.codex import CodexAdapter
 from drydock_agents.core.adapter import Output
-from drydock_agents.core.schemas import Status, TaskResult
+from drydock_agents.core.schemas import Status, TaskResult, response_schema
 
 THREAD = "01a220a1-015e-79e1-a074-359fc76acf21"
 STARTED = {"type": "thread.started", "thread_id": THREAD}
@@ -50,14 +50,18 @@ def test_codex_valid_final_turn_preserves_recoverable_stream_error(task):
             STARTED,
             RECONNECT,
             message("第一段 🌐"),
-            message("RECOVERY_OK\n", "2"),
+            message('{"answer":"RECOVERY_OK","artifacts":[]}', "2"),
             COMPLETED,
         ),
         task,
     )
     assert result.error is None
     assert result.session_id == THREAD
-    assert result.response == "第一段 🌐\n\nRECOVERY_OK\n"
+    assert (
+        result.response
+        == result.candidate_response
+        == '{"answer":"RECOVERY_OK","artifacts":[]}'
+    )
     assert result.usage == COMPLETED["usage"]
     assert len(result.warnings) == 1
     assert result.warnings[0].severity == "warning"
@@ -77,6 +81,24 @@ def test_codex_generic_warning_points_to_json_detail(task):
     assert notice.code == "worker_warning"
     assert notice.detail == warning["message"]
     assert "warnings[].detail" in notice.remedy
+
+
+def test_codex_never_uses_commentary_or_updates_as_candidate(task):
+    commentary = message('{"answer":"draft","artifacts":[]}')
+    commentary["item"]["phase"] = "commentary"
+    update = message('{"answer":"streaming","artifacts":[]}', "2")
+    update["type"] = "item.updated"
+    partial = CodexAdapter().parse(output(STARTED, commentary, update, COMPLETED), task)
+    assert partial.candidate_response is None
+    assert partial.response and "draft" in partial.response
+
+    final = message('{"answer":"final","artifacts":[]}', "3")
+    final["item"]["phase"] = "final_answer"
+    result = CodexAdapter().parse(
+        output(STARTED, final, commentary, update, message("unphased", "4"), COMPLETED),
+        task,
+    )
+    assert result.candidate_response == final["item"]["text"] == result.response
 
 
 @pytest.mark.parametrize(
@@ -160,6 +182,13 @@ def test_codex_command_has_round_settings_and_preserves_native_policy(
     )
     assert resumed.argv[1:3] == ("exec", "resume")
     assert resumed.argv[-4:] == ("--model", "new-model", THREAD, "-")
+    assert (
+        initial.session_file
+        == resumed.session_file
+        == ("--output-schema", response_schema())
+    )
+    assert initial.session_file_index == -1
+    assert resumed.session_file_index == -2
     assert (
         'web_search="live"' in resumed.argv
         and 'model_reasoning_effort="high"' in resumed.argv

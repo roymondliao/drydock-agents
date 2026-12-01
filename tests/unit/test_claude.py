@@ -29,18 +29,19 @@ def output(data, returncode=0):
 def test_native_json_preserves_full_response_and_session_errors(task):
     adapter = ClaudeAdapter()
     response = "\n甲 🌱\r\n\n乙　\n "
+    session = "7bd743e7-c4a3-425c-9d0d-87cf5f6737a0"
     payload = {
         "type": "result",
         "subtype": "success",
         "result": response,
-        "session_id": "native",
+        "session_id": session.upper(),
         "usage": {
             "input_tokens": 2,
         },
     }
     outcome = adapter.parse(output(payload), task)
     assert outcome.response == response
-    assert outcome.session_id == "native"
+    assert outcome.session_id == session
     assert outcome.usage is not None
     assert outcome.usage["usage"]["input_tokens"] == 2
     absent = adapter.parse(output({**payload, "session_id": None}), task)
@@ -158,3 +159,21 @@ def test_preserves_native_start_errors(task, message, code):
     assert outcome.error is not None
     assert outcome.error.code == code
     assert outcome.error.detail == message
+
+
+def test_plain_stdout_wrapped_401_preserves_diagnosis(task):
+    message = (
+        "Failed to authenticate. API Error: 401 Error response api_key=fixture-only"
+    )
+    result = ClaudeAdapter().parse(Output(message.encode(), b"", 1), task)
+    assert result.error is not None
+    assert result.error.code == "authentication_failed"
+    assert result.response == message.replace("fixture-only", "[redacted]")
+
+
+def test_truncated_json_quoting_api_error_is_partial_output(task):
+    partial = '{"type":"result","result":"Example: API Error: 401'
+    result = ClaudeAdapter().parse(Output(partial.encode(), b"", -9), task)
+    assert result.error is not None
+    assert result.error.code == "worker_output_invalid"
+    assert result.response == partial

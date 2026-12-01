@@ -1,11 +1,12 @@
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.extensions import ToolCallContinuation, ToolCallOutcome
+from fastmcp.tools import Tool
 from fastmcp.utilities.tasks import TASKS_EXTENSION_ID, TaskConfig
 from fastmcp_tasks import TasksExtension
 from mcp.shared.exceptions import MCPError
@@ -19,26 +20,21 @@ from mcp_types import (
     InputRequiredResult,
 )
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
-from pydantic import BaseModel, ValidationError, WithJsonSchema
+from pydantic import BaseModel, ValidationError
 
 from drydock_agents.core.errors import (
+    Diagnostic,
     mcp_tasks_required_message,
     WorkerError,
     validation_error,
 )
+from drydock_agents.core.settings import BackendDefaults, load_backend_defaults
 from drydock_agents.core.runner import Runner
 from drydock_agents.core.schemas import (
-    TIMEOUT_SECONDS,
     ResumeRequest,
     StartRequest,
 )
 from drydock_agents.interfaces.dispatch_skill import dispatch_skill_provider
-
-# Publish typed tool arguments and pass the original JSON values to the shared models.
-JsonString = Annotated[Any, WithJsonSchema({"type": "string"})]
-JsonOptionalString = Annotated[Any, WithJsonSchema({"type": ["string", "null"]})]
-JsonBoolean = Annotated[Any, WithJsonSchema({"type": "boolean"})]
-JsonInteger = Annotated[Any, WithJsonSchema({"type": "integer"})]
 
 WORKER_NAMES = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity CLI"}
 SELECTION_FORM = "worker-selection"
@@ -62,6 +58,11 @@ class WorkerConfiguration(BaseModel):
     ]
     enabled_backends: list[str] | None = None
     message: str | None = None
+
+
+class _AccountDefaults(BaseModel):
+    values: BackendDefaults = BackendDefaults()
+    error: Diagnostic | None = None
 
 
 def _supports_form(ctx: Context) -> bool:
@@ -125,6 +126,32 @@ class _WorkerTasks(TasksExtension):
         context: Context,
         call_next: ToolCallContinuation,
     ) -> ToolCallOutcome:
+        request = context.request_context
+        if (
+            params.name in ("start", "resume")
+            and request is not None
+            and request.protocol_version in MODERN_PROTOCOL_VERSIONS
+            and context.client_extension_settings(TASKS_EXTENSION_ID) is not None
+        ):
+            # Keep the account defaults with the queued task. The worker may
+            # run after the caller receives a handle and the file changes.
+            arguments = dict(params.arguments or {})
+            snapshot = _AccountDefaults()
+            if isinstance(backend := arguments.get("backend"), str):
+                try:
+                    snapshot = _AccountDefaults(values=load_backend_defaults(backend))
+                except WorkerError as exc:
+                    snapshot = _AccountDefaults(error=exc.error)
+            # Queue the wire arguments as data so FastMCP's callable validation
+            # sees only the internal envelope. The Core model validates the data.
+            params = params.model_copy(
+                update={
+                    "arguments": {
+                        "round_arguments": arguments,
+                        "account_defaults": snapshot.model_dump(mode="json"),
+                    }
+                }
+            )
         try:
             return await super().intercept_tool_call(params, context, call_next)
         except MCPError as exc:
@@ -261,68 +288,53 @@ def make_server(runner: Runner) -> FastMCP:
             issue = exc.error
             raise ToolError(f"[{issue.code}] {issue.message} {issue.remedy}") from exc
 
-    @server.tool(task=TaskConfig(mode="required"))
     async def start(
-        task: JsonString,
-        backend: JsonString,
-        model: JsonOptionalString = None,
-        effort: JsonOptionalString = None,
-        web: JsonBoolean = False,
-        timeout_s: JsonInteger = TIMEOUT_SECONDS,
+        round_arguments: dict[str, Any],
+        account_defaults: dict,
     ) -> dict:
         """Run a worker as a standard MCP background Task.
 
-        Omit model or effort to use the local harness default for that option.
+        Omit model or effort to use the saved worker preference for that field,
+        or the native harness default when no preference is saved.
+        Context and requirements apply only to this round. A completed worker
+        result includes a format-validated structured_response and its answer text.
         Set web=true to allow web tools and Bash curl/wget under native policy.
         Call start once even if the host's Tasks support is unknown. A task handle
         means the dispatch was accepted. Error -32021 means the request was
         rejected before launch: report the missing Tasks capability. For a task
         that permits a CLI fallback, use dry-worker start in the host's background
         CLI. For an MCP-only test, report the error and stop."""
-        return await run_round(
-            StartRequest,
-            task=task,
-            backend=backend,
-            model=model,
-            effort=effort,
-            web=web,
-            timeout_s=timeout_s,
-        )
+        return await run_round(StartRequest, round_arguments, account_defaults)
 
-    @server.tool(task=TaskConfig(mode="required"))
     async def resume(
-        task: JsonString,
-        backend: JsonString,
-        session_id: JsonString,
-        workspace: JsonString,
-        model: JsonOptionalString = None,
-        effort: JsonOptionalString = None,
-        web: JsonBoolean = False,
-        timeout_s: JsonInteger = TIMEOUT_SECONDS,
+        round_arguments: dict[str, Any],
+        account_defaults: dict,
     ) -> dict:
         """Send a follow-up to the original session and workspace as a background Task.
 
         Supply backend, session_id, and workspace from the previous result.
-        Model, effort, web, and timeout apply only to this round.
+        Send only the new task and any context or requirements for this round.
+        Explicit options apply only to this round. Omitted model and effort
+        each use the saved preference or native default.
         A missing Tasks capability means no worker started. When fallback is
         authorized, run dry-worker resume in the host's background CLI.
         """
-        return await run_round(
-            ResumeRequest,
-            task=task,
-            backend=backend,
-            session_id=session_id,
-            workspace=workspace,
-            model=model,
-            effort=effort,
-            web=web,
-            timeout_s=timeout_s,
-        )
+        return await run_round(ResumeRequest, round_arguments, account_defaults)
 
-    async def run_round(request_type: type[StartRequest], **options: Any) -> dict:
+    async def run_round(
+        request_type: type[StartRequest],
+        round_arguments: dict[str, Any],
+        account_defaults: dict,
+    ) -> dict:
         try:
-            request = request_type.model_validate(options)
-            return (await runner.run(request)).model_dump(mode="json")
+            request = request_type.model_validate(round_arguments)
+            snapshot = _AccountDefaults.model_validate(account_defaults)
+            defaults = (
+                WorkerError(snapshot.error) if snapshot.error else snapshot.values
+            )
+            return (await runner.run(request, defaults=defaults)).model_dump(
+                mode="json"
+            )
         except ValidationError as exc:
             return {
                 "error": validation_error(exc).error.model_dump(
@@ -332,6 +344,10 @@ def make_server(runner: Runner) -> FastMCP:
         except WorkerError as exc:
             return {"error": exc.error.model_dump(mode="json", exclude_none=True)}
 
+    for operation, request_type in ((start, StartRequest), (resume, ResumeRequest)):
+        tool = Tool.from_function(operation, task=TaskConfig(mode="required"))
+        tool.parameters = request_type.model_json_schema()
+        server.add_tool(tool)
     return server
 
 

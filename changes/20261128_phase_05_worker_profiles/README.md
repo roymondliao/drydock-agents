@@ -43,13 +43,14 @@ scope:
 | [TASK-002](./TASK-002-codex-profile.md) | Codex 專用設定與原生 thread | TASK-001、Phase 4 Codex adapter | implemented |
 | [TASK-003](./TASK-003-agy-profile.md) | agy 專用 HOME 與原生 conversation | TASK-001、Phase 4 agy adapter | implemented |
 | [TASK-004](./TASK-004-init-and-enabled-backends.md) | CLI 初始化、MCP env 與共用啟用清單 | TASK-001、TASK-002、TASK-003 | implemented |
+| [TASK-005](./TASK-005-worker-model-and-effort-defaults.md) | init 與共用 config 的逐 backend 模型、推理強度偏好 | TASK-004 | implemented |
 
 ## 驗收條件
 
 - [ ] 三個 backend 分別完成一次原生設定。CLI 與 STDIO MCP 從不同 cwd 啟動後仍找到同一份 backend profile，跨入口取得同一原生對話的回答。
 - [x] 同一 backend 的兩個新任務有不同的 workspace 與 session ID；追問重用各自的原目錄與對話。
 - [ ] 在日常 profile 放入可辨識的測試指令或 hook。先驗證對照組確實載入，再證明 worker 的有效上下文或工具事件排除了該項目。逐 backend 記錄內建工具、workspace 設定與管理政策的觀察。
-- [ ] 省略 model／effort 時沿用 worker 的原生預設；逐輪覆寫後仍能回到預設。已配置的 worker deny、原生 sandbox 與外層 host 限制仍有效。
+- [ ] model／effort 各自採用本輪明確值、Drydock 偏好、原生預設。逐輪覆寫後仍能回到預設。已配置的 worker deny、原生 sandbox 與外層 host 限制仍有效。
 - [x] 缺少設定、認證失效或 profile 無法存取時，兩個入口回報原因及下一步。背景派工不開登入頁、不改用日常 profile。
 - [x] CLI 初始化後兩個入口共用啟用清單；MCP env 可單獨選擇 backend。停用後首輪與續接均在 worker 啟動前拒絕。[TASK-004 驗收情境](./TASK-004-init-and-enabled-backends.md#acceptance-criteria)
 

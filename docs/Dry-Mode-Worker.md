@@ -144,17 +144,17 @@ CLI 與 MCP 共用以下操作語意。Phase 1 提供首輪派工，Phase 2 規�
 
 ### Worker 模型與 reasoning level
 
-首輪派工及 Phase 2 的續接都可省略 `model` 與 `effort`。每個省略的欄位由使用者本機的原生 harness 套用預設。只指定其中一個時，adapter 只傳該參數。舊 runner 設定檔中的 `[backends.<name>]` 仍可保留，派工時會忽略這個區塊。
+首輪與續接各自按欄位採用本輪明確的 `model` 或 `effort`、`~/.drydock-agents/config.toml` 的 backend 偏好、專用 profile 的原生預設。使用原生預設的欄位會省略對應參數。舊 runner 設定檔（`DRY_WORKER_CONFIG`）中的 `[backends.<name>]` 仍會忽略。[Drydock 與原生預設](./Worker-Profiles.md)
 
 Phase 1–4 使用原本的日常 profile。[Phase 5](../changes/20261128_phase_05_worker_profiles/LLD.md) 讓每個 backend 使用固定的專用 profile，由使用者在該環境完成原生登入、選擇模型預設並設定必要的權限。CLI 與 MCP 共用此設定。專用 profile 隔離個人客製來源；各 adapter 的逐輪工具設定、workspace 指令與管理政策仍須分別驗證。[設定指引](./Worker-Profiles.md)
 
-結果優先顯示原生輸出可辨識的模型，其次為本次明確指定的模型；兩者皆無時回傳 `null`。省略 effort 時結果標示 `backend_default`。
+結果優先顯示原生輸出可辨識的模型，其次為本輪明確值或 Drydock 偏好。兩者皆無時回傳 `null`。effort 落到原生預設時標示 `backend_default`。
 
 Runner 驗證輸入格式與工作期限。Claude 原生決定模型的存取、effort 是否接受及實際套用值。Runner 於回覆附上要求的 effort 與原生結果可知的模型，並把原生拒絕與診斷交回呼叫端。
 
 #### 各 harness 的模型與 effort 對照
 
-隨套件發行的 `adapters/models.toml` 按 harness 集中管理。`[provider.<backend>]` 記錄來源、查核日期與 CLI 版本。`[provider.<backend>.models]` 每行用原生 model ID 對應一個 effort 陣列。讀取 `provider[backend]["models"].get(model)` 時，缺少 model ID 代表能力未知，空陣列代表已知模型無可調 effort。快照供參考與離線查閱，派工交由原生 harness 決定。
+隨套件發行的 `adapters/models.toml` 是 `init` 選單的資料來源。`[provider.<backend>]` 記錄來源、查核日期與 CLI 版本，`models` 表列出各原生 ID 的 effort。`effort_unknown_models` 提供 effort 未知但可選用的 ID，空陣列代表已知無可調 effort。手動寫入共用設定的快照外值仍會交給原生 harness 判定。
 
 以下快照供查閱與 adapter 測試使用。Claude Code 的資料取自官方模型文件，Codex 的資料取自本機 0.172.0 的 `codex debug models --bundled`（僅列 `visibility=list`），agy 的資料取自本機 1.5.18 的 `agy models` 帳號查詢。三者分別代表文件支援範圍、CLI 內建目錄和帳號當下可見選項。
 
@@ -273,7 +273,7 @@ Runner 用 backend 名稱從 registry 選取 adapter。各 adapter 隨附自己�
 
 **Antigravity CLI**
 
-- 沿用本機 profile 與原生 Terminal sandbox。每輪 stdout 的 `result.response` 為完整回覆。Resume 先核對 stdout 的原生 `init` ID，再送 stdin，避免未知 ID 的原生 fallback 另開對話執行。
+- 沿用本機 profile 與原生 Terminal sandbox。Adapter 從 stdout 最終 `result.response` 取得結構化答案候選，`step_update` 只供部分文字與警告。Resume 先核對 stdout 的原生 `init` ID，再送 stdin，避免未知 ID 的原生 fallback 另開對話執行。[原生驗收狀態](../changes/20261201_worker_io_contract/ACCEPTANCE.md)
 - 單輪 `--settings` 拒絕 MCP 工具呼叫。web=false 拒絕 `read_url(*)` 與 `execute_url(*)`。web=true 沿用已有效的原生 URL 權限。Runner 不加 wildcard grant，因原生 sandbox 的 wildcard allow 曾放寬既有 deny。原生唯讀 `/permissions` 查得本機 CLI 的 deny，與本輪新增 deny 合併；原生 ask、allow 與其他 scope 保留在原設定層。
 - 內建 `search_web` 仍可在 web=false 使用。若需要停用搜尋，請選擇具有該能力的 backend。原生臨時設定無可靠方式排除所有自訂 rules、hooks、skill catalog、plugins、MCP discovery 和額外工具。結果回報 `context_filter=partial`，並透過 warning 提醒搜尋限制。[Phase 4 驗收](../changes/20261126_phase_04_host_backend_dispatch/ACCEPTANCE.md#agy-worker)
 

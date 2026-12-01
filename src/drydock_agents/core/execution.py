@@ -109,8 +109,13 @@ async def run_process(
         with NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".json") as file:
             file.write(content)
             file.flush()
+            index = command.session_file_index
+            if index is None:
+                index = len(command.argv)
             prepared = replace(
-                command, argv=(*command.argv, flag, file.name), session_file=None
+                command,
+                argv=(*command.argv[:index], flag, file.name, *command.argv[index:]),
+                session_file=None,
             )
             return await _run_process(prepared, stdin, on_exit)
     return await _run_process(command, stdin, on_exit)

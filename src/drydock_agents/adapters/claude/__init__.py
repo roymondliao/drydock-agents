@@ -4,10 +4,14 @@ from pathlib import Path
 
 from drydock_agents.adapters.claude.output import parse_json_result
 from drydock_agents.core.adapter import Adapter, Command, Output, WorkerResult
-from drydock_agents.core.errors import WorkerError
+from drydock_agents.core.errors import (
+    WorkerError,
+    native_error_text,
+    redact_native_detail,
+)
 from drydock_agents.core.execution import run_process
 from drydock_agents.core.profiles import profile_command, profile_diagnostic
-from drydock_agents.core.schemas import TaskResult
+from drydock_agents.core.schemas import TaskResult, response_schema
 
 BASE_TOOLS = ("Read", "Grep", "Glob", "Edit", "Write", "Bash")
 WEB_TOOLS = ("WebFetch", "WebSearch")
@@ -29,6 +33,8 @@ class ClaudeAdapter(Adapter):
             "-p",
             "--output-format",
             "json",
+            "--json-schema",
+            response_schema(),
             "--safe-mode",
             "--strict-mcp-config",
             "--disable-slash-commands",
@@ -67,20 +73,27 @@ class ClaudeAdapter(Adapter):
             cwd,
             {"DRY_WORKER_DEPTH": "1"},
         )
+        detail = None
+        status = None
         try:
             output = await run_process(profile_command(query, task))
+            detail = output.stderr.decode(errors="replace").strip() or None
             status = json.loads(output.stdout)
-        except OSError, ValueError:
-            status = None
+        except OSError as exc:
+            detail = str(exc)
+        except ValueError:
+            pass
+        code = "worker_profile_authentication_unknown"
         if isinstance(status, dict):
+            detail = native_error_text(status.get("error")) or detail
             if status.get("loggedIn") is False:
-                raise WorkerError(
-                    profile_diagnostic("worker_profile_authentication_failed", task)
-                )
-            if output.returncode == 0 and status.get("loggedIn") is True:
+                code = "worker_profile_authentication_failed"
+            elif output.returncode == 0 and status.get("loggedIn") is True:
                 return
         raise WorkerError(
-            profile_diagnostic("worker_profile_authentication_unknown", task)
+            profile_diagnostic(code, task).model_copy(
+                update={"detail": redact_native_detail(detail) if detail else None}
+            )
         )
 
     def parse(self, output: Output, task: TaskResult) -> WorkerResult:

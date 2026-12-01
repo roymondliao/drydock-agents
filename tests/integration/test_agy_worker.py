@@ -51,7 +51,7 @@ sys.stdout.flush()
 line = sys.stdin.readline()
 if not line:
     raise SystemExit(0)
-prompt = json.loads(line)["message"]["content"]
+prompt = json.loads(json.loads(line)["message"]["content"])["task"]
 Path("resume.txt" if resume else "start.txt").write_bytes(prompt.encode())
 assert not sys.stdin.read()
 settings = Path(sys.argv[sys.argv.index("--settings") + 1])
@@ -66,7 +66,7 @@ if prompt == "inspect selected URL policy":
     effective = policy | overridden
     prompt = next(state for state in states if "read_url(*)" in effective.get(state, []))
 print(json.dumps({"event": "result", "result": {
-    "status": "SUCCESS", "conversation_id": session, "response": prompt,
+    "status": "SUCCESS", "conversation_id": session, "response": {"answer": prompt, "artifacts": []},
 }}))
 """
 

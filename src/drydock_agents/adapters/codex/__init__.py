@@ -6,7 +6,7 @@ from drydock_agents.core.adapter import Adapter, Command, Output, WorkerResult
 from drydock_agents.core.errors import WorkerError, diagnostic
 from drydock_agents.core.execution import run_process
 from drydock_agents.core.profiles import profile_command, profile_diagnostic
-from drydock_agents.core.schemas import TaskResult
+from drydock_agents.core.schemas import TaskResult, response_schema
 
 DRY_FEATURES = (
     "plugins",
@@ -117,7 +117,14 @@ class CodexAdapter(Adapter):
             argv += ("--model", task.model)
         if session_id is not None:
             argv += (session_id,)
-        return profile_command(Command(argv + ("-",), cwd, WORKER_ENV), task), {
+        command = Command(
+            argv + ("-",),
+            cwd,
+            WORKER_ENV,
+            session_file=("--output-schema", response_schema()),
+            session_file_index=-2 if session_id is not None else -1,
+        )
+        return profile_command(command, task), {
             "policy": "native",
             "context_filter": "partial",
             "context_limitations": ["global_agents_instructions"],

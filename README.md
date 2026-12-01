@@ -29,6 +29,8 @@ In `init`, use the arrow keys to move, Space to select workers, and Enter to con
 | Background CLI | Install the dispatch plugin for your host. The host can run `dry-worker start` or `resume` in the background while the main agent continues other work, then collect stdout and the exit code. [Plugin installation and updates](plugins/README.md) · [CLI usage](plugins/drydock-agents/skills/dry-worker/reference/cli.md) |
 | MCP | Register the local `dry-worker mcp` server. A host with MCP Tasks support can call `start` or `resume` and follow the returned task handle. Claude Code sessions with Skills over MCP support can also load the dispatch instructions from the server. Other hosts can get those instructions from their native plugin. [MCP dispatch guide](plugins/drydock-agents/skills/dry-worker/reference/mcp.md) |
 
+Both paths accept a round's task and optional context and requirements. CLI stdin accepts UTF-8 task text by default. Use `--input-format json` to supply a request object. Successful JSON and MCP results include `structured_response` with the complete answer and any worker-declared artifact paths. The main agent evaluates the answer and checks requested artifacts. For a correction, it can explicitly resume the same native conversation. [Worker I/O acceptance](changes/20261201_worker_io_contract/ACCEPTANCE.md)
+
 <a name="手動設定-mcp"></a>
 
 ## Manual MCP setup

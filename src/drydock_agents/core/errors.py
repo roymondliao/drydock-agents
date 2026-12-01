@@ -1,5 +1,6 @@
 """Messages the main agent can act on, shared by the CLI and MCP."""
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ValidationError
@@ -30,6 +31,7 @@ class Diagnostic(BaseModel):
     supported: list[str] | None = None
     host: str | None = None
     layer: str | None = None
+    category: Literal["incomplete", "execution_failed"] | None = None
 
 
 # Keys are stable machine-readable codes. Messages describe the observed
@@ -163,6 +165,10 @@ _MESSAGES = {
         "The harness did not return a usable final result.",
         "Check the workspace for partial work and verify that the installed harness supports this output format.",
     ),
+    "response_schema_invalid": (
+        "The worker answer did not match the response schema at {field}.",
+        "Expected a JSON object with an answer string and an artifacts array of strings. Review the original response before asking the worker to correct it.",
+    ),
     "session_unavailable": (
         "The harness returned a response without a usable session ID.",
         "Use the returned response. If follow-up is needed, send its relevant context in a new task.",
@@ -251,9 +257,13 @@ def backend_unavailable(backend: str, reason: str, available: list[str]) -> Diag
 
 def validation_error(exc: ValidationError) -> WorkerError:
     issue = exc.errors(include_url=False, include_context=False)[0]
-    field = str(issue["loc"][-1]) if issue["loc"] else "request"
+    field = field_path(issue["loc"], root="request")
     value = issue.get("input")
-    if field == "task" or not isinstance(value, (str, int, bool)):
+    if (
+        issue["type"] == "extra_forbidden"
+        or field.partition("[")[0] in ("task", "context", "requirements", "request")
+        or not isinstance(value, (str, int, bool))
+    ):
         value = None
     return WorkerError(
         diagnostic(
@@ -261,6 +271,78 @@ def validation_error(exc: ValidationError) -> WorkerError:
             reason=issue["msg"].removeprefix("Value error, ").rstrip("."),
             field=field,
             value=value,
+        )
+    )
+
+
+def field_path(location: tuple[str | int, ...], *, root: str) -> str:
+    return (
+        "".join(
+            f"[{part}]" if isinstance(part, int) else (f".{part}" if index else part)
+            for index, part in enumerate(location)
+        )
+        or root
+    )
+
+
+_NATIVE_AUTH_VALUE = r"""(?:bearer|basic) +[^\s,;"']+"""
+_NATIVE_CREDENTIAL_FIELD = r"""["']?(?:[\w-]*api[_-]?key|access[_-]?token|refresh[_-]?token|password|authorization)["']?\s*[:=]\s*"""
+_AUTHORIZATION_HEADER = re.compile(
+    r"^([ \t]*Authorization[ \t]*:[ \t]*)[^ \t\r\n](?:[^\r\n]*[^ \t\r\n])?",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def redact_authorization_headers(text: str) -> str:
+    return _AUTHORIZATION_HEADER.sub(r"\1[redacted]", text)
+
+
+def native_credential_line(text: str) -> bool:
+    return bool(
+        re.match(
+            rf"[ \t]*(?:[{{,][ \t]*)?(?:{_NATIVE_CREDENTIAL_FIELD}|{_NATIVE_AUTH_VALUE})",
+            text,
+            re.IGNORECASE,
+        )
+    )
+
+
+def redact_native_detail(text: str) -> str:
+    text = redact_authorization_headers(text)
+    text = re.sub(rf"(?i)\b{_NATIVE_AUTH_VALUE}", "[redacted authorization]", text)
+    text = re.sub(
+        rf"""(?i)({_NATIVE_CREDENTIAL_FIELD})(?:"[^"]*"|'[^']*'|[^\s,;}}]+)""",
+        r"\1[redacted]",
+        text,
+    )
+    return re.sub(r"\b(?:sk-[\w-]{8,}|AIza[\w-]{20,})\b", "[redacted]", text)
+
+
+def native_error_text(value: object) -> str | None:
+    if isinstance(value, str):
+        return value if value.strip() else None
+    if not isinstance(value, dict):
+        return None
+    evidence = []
+    for key in ("status", "status_code", "code", "type"):
+        item = value.get(key)
+        if isinstance(item, (str, int)) and not isinstance(item, bool):
+            if key != "type" or item != "error":
+                evidence.append(f"{key}: {item}")
+    if message := value.get("message"):
+        if isinstance(message, str):
+            evidence.append(message)
+    return "\n".join(evidence) or None
+
+
+def native_auth_failure(detail: str) -> bool:
+    return bool(
+        re.search(
+            r"(?im)\b(?:(?:api error|http(?: status)?|status(?:_code)?|code)\s*:?\s*401|401 unauthorized)\b"
+            r"|\b(?:authentication_error|invalid_api_key|invalid api key|please run /login|"
+            r"please log in|not logged in|not authenticated|authentication required|login required)\b"
+            r"|^(?:unauthorized|unauthenticated)\.?$",
+            detail,
         )
     )
 

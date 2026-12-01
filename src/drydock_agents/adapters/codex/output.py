@@ -2,7 +2,13 @@ import json
 from uuid import UUID
 
 from drydock_agents.core.adapter import Output, WorkerResult
-from drydock_agents.core.errors import Diagnostic, diagnostic, tool_denied_warning
+from drydock_agents.core.errors import (
+    Diagnostic,
+    diagnostic,
+    native_auth_failure,
+    native_error_text,
+    tool_denied_warning,
+)
 from drydock_agents.core.schemas import TaskResult
 
 
@@ -14,19 +20,7 @@ def _native_error(detail: str, task: TaskResult) -> Diagnostic:
         for phrase in ("no rollout found", "thread not found", "session not found")
     ):
         code, field = "resume_session_unavailable", "session_id"
-    elif any(
-        phrase in text
-        for phrase in (
-            "unauthorized",
-            "not logged in",
-            "http 401",
-            "status 401",
-            "401 unauthorized",
-            "invalid api key",
-            "codex login",
-            "login required",
-        )
-    ):
+    elif native_auth_failure(detail):
         code = "authentication_failed"
     elif "sandbox" in text and any(
         phrase in text for phrase in ("failed", "not permitted", "unavailable")
@@ -61,7 +55,7 @@ def _native_error(detail: str, task: TaskResult) -> Diagnostic:
     ):
         return diagnostic(
             "configuration_invalid",
-            reason=detail.rstrip("."),
+            reason="the harness rejected its native settings",
             setting="the native settings and the requested model/effort",
             path="Codex config.toml",
             detail=detail,
@@ -116,6 +110,8 @@ def parse_jsonl_result(output: Output, task: TaskResult) -> WorkerResult:
     session = model = None
     usage = None
     messages: dict[str, str] = {}
+    final = None
+    explicit_final = False
     warnings: list[Diagnostic] = []
     errors: list[str] = []
     terminal = None
@@ -142,7 +138,9 @@ def parse_jsonl_result(output: Output, task: TaskResult) -> WorkerResult:
             case "turn.failed" | "error":
                 if event["type"] == "turn.failed":
                     terminal = "failed"
-                if detail := _message(event.get("error")) or _message(event):
+                if detail := native_error_text(event.get("error")) or native_error_text(
+                    event
+                ):
                     errors.append(detail)
                 else:
                     errors.append("Codex reported a failed turn.")
@@ -164,6 +162,17 @@ def parse_jsonl_result(output: Output, task: TaskResult) -> WorkerResult:
                     item.get("text"), str
                 ):
                     messages[str(item.get("id", len(messages)))] = item["text"]
+                    phase = item.get("phase")
+                    if (
+                        event["type"] == "item.completed"
+                        and terminal is None
+                        and (
+                            phase == "final_answer"
+                            or (phase is None and not explicit_final)
+                        )
+                    ):
+                        final = item["text"]
+                        explicit_final = phase == "final_answer"
                 elif item.get("type") == "error" and (detail := _message(item)):
                     warnings.append(
                         diagnostic(
@@ -200,8 +209,12 @@ def parse_jsonl_result(output: Output, task: TaskResult) -> WorkerResult:
         error = _native_error(
             details or f"Codex exited with status {output.returncode}.", task
         )
-    elif malformed or terminal != "completed" or not messages:
-        error = diagnostic("worker_output_invalid")
+    elif malformed or terminal != "completed":
+        error = (
+            _native_error(stderr, task)
+            if stderr and terminal is None
+            else diagnostic("worker_output_invalid")
+        )
     elif session is None:
         error = diagnostic("session_unavailable")
     if not output.returncode and terminal == "completed":
@@ -217,7 +230,10 @@ def parse_jsonl_result(output: Output, task: TaskResult) -> WorkerResult:
                 )
             )
     return WorkerResult(
-        response="\n\n".join(messages.values()) if messages else None,
+        response=final
+        if final is not None and terminal == "completed" and error is None
+        else ("\n\n".join(messages.values()) if messages else None),
+        candidate_response=final,
         session_id=session,
         model=model,
         usage=usage,

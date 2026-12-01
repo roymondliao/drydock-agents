@@ -38,6 +38,34 @@ def message_stream(block: dict, update: dict, reason: str) -> bytes:
     ).encode()
 
 
+def answer_stream(body: dict, answer: dict, tool_id: str) -> bytes:
+    tools = [tool["name"] for tool in body.get("tools", [])]
+    content = [
+        item
+        for message in body["messages"]
+        if isinstance(message["content"], list)
+        for item in message["content"]
+    ]
+    if "StructuredOutput" in tools and not any(
+        item.get("type") == "tool_use" and item.get("id") == tool_id for item in content
+    ):
+        return message_stream(
+            {
+                "type": "tool_use",
+                "id": tool_id,
+                "name": "StructuredOutput",
+                "input": {},
+            },
+            {"type": "input_json_delta", "partial_json": json.dumps(answer)},
+            "tool_use",
+        )
+    return message_stream(
+        {"type": "text", "text": ""},
+        {"type": "text_delta", "text": json.dumps(answer)},
+        "end_turn",
+    )
+
+
 @pytest.mark.skipif(
     os.environ.get("DRY_WORKER_TEST_NATIVE_CLAUDE") != "1",
     reason="requires an installed Claude CLI and loopback access",
@@ -57,6 +85,7 @@ def test_path_rule_after_native_read(tmp_path: Path) -> None:
     target.write_text(f"# {file_marker}\n")
     prompt = "Use Read on sample.py, then reply OK."
     requests = []
+    mode = ""
 
     class MessagesAPI(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -84,11 +113,15 @@ def test_path_rule_after_native_read(tmp_path: Path) -> None:
                     },
                     "tool_use",
                 )
-            else:
+            elif mode == "baseline":
                 response = message_stream(
                     {"type": "text", "text": ""},
                     {"type": "text_delta", "text": "OK"},
                     "end_turn",
+                )
+            else:
+                response = answer_stream(
+                    body, {"answer": "OK", "artifacts": []}, "toolu_structured"
                 )
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -135,7 +168,7 @@ def test_path_rule_after_native_read(tmp_path: Path) -> None:
                     "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{server.server_port}",
                     "ANTHROPIC_API_KEY": "local-fixture",
                 }
-                subprocess.run(
+                result = subprocess.run(
                     [*argv, "--no-session-persistence"],
                     env=env,
                     cwd=workspace,
@@ -145,7 +178,12 @@ def test_path_rule_after_native_read(tmp_path: Path) -> None:
                     timeout=25,
                     check=True,
                 )
-                before, after = requests
+                if mode == "dry":
+                    assert json.loads(result.stdout)["structured_output"] == {
+                        "answer": "OK",
+                        "artifacts": [],
+                    }
+                before, after = requests[:2]
                 assert rule_marker not in json.dumps(before)
                 assert file_marker not in json.dumps(before)
                 results = [

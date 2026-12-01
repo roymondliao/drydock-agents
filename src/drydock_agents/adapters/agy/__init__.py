@@ -8,11 +8,13 @@ from drydock_agents.core.errors import (
     Diagnostic,
     WorkerError,
     diagnostic,
+    native_auth_failure,
+    native_error_text,
     tool_denied_warning,
 )
 from drydock_agents.core.execution import run_process
 from drydock_agents.core.profiles import profile_command, profile_diagnostic
-from drydock_agents.core.schemas import TaskResult
+from drydock_agents.core.schemas import TaskResult, response_schema
 
 WEB_RULES = ("read_url(*)", "execute_url(*)")
 WORKER_ENV = {"DRY_WORKER_DEPTH": "1"}
@@ -61,7 +63,7 @@ def _confirm_conversation(session_id: str) -> Callable[[bytes], bool]:
 def _native_error(detail: str, task: TaskResult) -> Diagnostic:
     text = detail.lower()
     code, field = "worker_failed", None
-    if text.startswith("failed to start:") and any(
+    if text.startswith("failed to start: open ") and any(
         reason in text for reason in ("operation not permitted", "permission denied")
     ):
         code = "agy_profile_unavailable"
@@ -82,22 +84,15 @@ def _native_error(detail: str, task: TaskResult) -> Diagnostic:
         code, field = "unsupported_effort", "effort"
     elif "invalid model selection" in text:
         code, field = "model_unavailable", "model"
-    elif any(
-        reason in text
-        for reason in (
-            "authentication required",
-            "not authenticated",
-            "not logged in",
-            "unauthenticated",
-            "please log in",
-        )
-    ):
+    elif native_auth_failure(detail):
         code = "authentication_failed"
     elif "sandbox" in text and any(
         reason in text
         for reason in ("failed to initialize", "failed to start", "unavailable")
     ):
         code = "isolation_unavailable"
+    elif text.startswith("failed to start:"):
+        code = "worker_start_failed"
     return diagnostic(
         code,
         backend=task.backend,
@@ -115,8 +110,7 @@ def _native_error(detail: str, task: TaskResult) -> Diagnostic:
 
 
 def _failure_detail(native_error: object, stderr: str) -> str:
-    if not isinstance(native_error, str):
-        native_error = ""
+    native_error = native_error_text(native_error) or ""
     for line in reversed(native_error.splitlines() + stderr.splitlines()):
         if (position := line.lower().find("failed to start:")) != -1:
             return line[position:].strip()
@@ -157,25 +151,42 @@ async def _existing_deny(task: TaskResult, cwd: Path) -> tuple[str, ...]:
         cwd,
         WORKER_ENV,
     )
+    detail = None
     try:
         output = await run_process(profile_command(query, task))
         if output.returncode == 0:
             return _global_deny(output.stdout)
         stderr = output.stderr.decode(errors="replace").strip()
-        detail = _failure_detail(None, stderr)
-        if "authentication required" in detail.lower() or (
-            b"authentication required" in output.stdout.lower()
-        ):
-            raise WorkerError(
-                profile_diagnostic("worker_profile_authentication_failed", task)
+        try:
+            native = json.loads(output.stdout)
+        except ValueError:
+            native = None
+        if isinstance(native, dict):
+            reported = native_error_text(native.get("error"))
+        else:
+            reported = next(
+                (
+                    line.strip()
+                    for line in output.stdout.decode(errors="replace").splitlines()
+                    if native_auth_failure(line)
+                ),
+                None,
             )
-        if detail.lower().startswith("failed to start:"):
+        detail = _failure_detail(reported, stderr)
+        if native_auth_failure(reported or "") or native_auth_failure(stderr):
+            raise WorkerError(
+                profile_diagnostic(
+                    "worker_profile_authentication_failed", task
+                ).model_copy(update={"detail": detail})
+            )
+        if detail and detail.lower().startswith("failed to start:"):
             error = _native_error(detail, task)
-            if error.code == "worker_start_failed":
-                raise WorkerError(error)
+            raise WorkerError(error)
     except KeyError, OSError, TypeError, ValueError:
         pass
-    raise WorkerError(diagnostic("agy_permissions_unavailable", backend="agy"))
+    raise WorkerError(
+        diagnostic("agy_permissions_unavailable", backend="agy", detail=detail or None)
+    )
 
 
 def _tool_warning(step: dict) -> Diagnostic | None:
@@ -236,6 +247,8 @@ class AgyAdapter(Adapter):
             "--output-format",
             "stream-json",
             "--disable-slash-commands",
+            "--json-schema",
+            response_schema(),
         )
         if task.model is not None:
             argv += (f"--model={task.model}",)
@@ -314,12 +327,7 @@ class AgyAdapter(Adapter):
             )
         elif status != "SUCCESS" and detail:
             error = _native_error(detail, task)
-        elif (
-            invalid
-            or status != "SUCCESS"
-            or not isinstance(response, str)
-            or not response.strip()
-        ):
+        elif invalid or status != "SUCCESS":
             error = diagnostic("worker_output_invalid", detail=detail or None)
         elif not final_id or conflicting_ids:
             error = diagnostic("session_unavailable")
@@ -341,6 +349,7 @@ class AgyAdapter(Adapter):
             usage=usage if isinstance(usage, dict) else None,
             error=error,
             warnings=tuple(warnings),
+            candidate_response=result.get("structured_output", response),
         )
 
     async def prepare_command(

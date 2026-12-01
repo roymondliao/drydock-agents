@@ -62,3 +62,37 @@ TASK-001 至 TASK-003 的 code review 在三個原生測試旗標開啟時獨立
 ## 未驗收範圍
 
 仍待有已初始化的專用 profile 才能驗證三家原生認證持續有效、失效後由使用者更新、實際付費或雲端模型與 agy 完整已登入跨入口續接。未測組織專屬憑證儲存、其他版本或外層 host 的現有權限。已確認的隔離範圍是 harness 個人設定來源。工作目錄內容、OS 憑證庫、組織政策與 shell 工具的外層權限仍依原生機制。
+
+## TASK-005 Worker 模型與推理強度預設
+
+2026-12-01 修訂。使用 CPython 3.14.8、uv 0.12.0、鎖定的 FastMCP 4.2.6／MCP 2.3.0。測試帳號、工作目錄與 harness 替身均在暫存目錄。
+
+| 驗收項目 | 觀察結果 |
+| --- | --- |
+| 鍵盤選單 | PTY 傳送方向鍵、Enter 和 Ctrl+C。以套件清單選 Claude 的 model／effort，略過保留啟用清單，原生預設移除欄位，取消與替身設定失敗均保留原檔。Codex 可只設定 effort，也可保留手動寫入的快照外 model／effort。 |
+| agy 的 reasoning levels | 更換 model 後，只選到新 model 列出的等級，原有不相容 effort 不會沿用。從清單選到 `effort_unknown_models` 後有未知標示。實際快照沒有空陣列，以隔離的套件資源替身補入一筆空陣列，核對畫面標示無可調 effort 並移除舊值。 |
+| 發行套件 | 從 sdist 重建 wheel，裝到新 venv。從 repo 外以隔離 Python 經 `importlib.resources` 讀取套件的 `models.toml` 並核對 SHA-256 與來源一致。另從 wheel 安裝環境以 PTY 選取並保存 `claude-fable-5-2`／`high`，PATH 上只有 Claude 替身。wheel 與專案鎖檔沒有 TOML Kit 依賴。 |
+| 公開 CLI／MCP | 三個 adapter 的 fixture 核對 start／resume 傳入 argv 的逐欄優先序、快照外的手動設定、原生參數省略和不回寫。長駐 STDIO server 下一輪讀到新偏好，已受理且仍在佇列的 Task 沿用原值。 |
+| 保存與並行 | `tomllib` 讀取最新資料，目錄鎖內合併後原子替換。並行 init 修改不同欄位、CLI 停用再啟用、MCP 首次設定都保留其他偏好。換 model 時也會檢查鎖內讀到的最新 effort。以 dotted key、行內表格、巢狀資料、array of tables、日期與 Unicode fixture 驗證無關資料值。註解與排版可在保存時改寫。 |
+| 原生驗收 | 實機模型存取與原生接受的 effort 未驗。本輪只用 fixture，未操作真實帳號或登入。 |
+
+從 checkout 根目錄重跑。wheel 測試會從暫存安裝的套件讀取資料。
+
+較早收集的回歸組 **54 passed**。補上鎖內 effort 檢查後，最終選單與保存組 **9 passed**，最終 wheel 測試 **1 passed**。變更檔案的 pre-commit、`uv lock --check --offline` 和 `git diff --check` 通過。
+
+```sh
+uv sync --locked
+work="$(mktemp -d /tmp/drydock-model-menu.XXXXXXXX)"
+uv build --out-dir "$work/dist"
+UV_PROJECT_ENVIRONMENT="$work/wheel" uv sync --locked --no-dev --no-install-project
+uv pip install --python "$work/wheel/bin/python" --no-deps "$work"/dist/*.whl
+env -u DRY_WORKER_TEST_NATIVE_CLAUDE -u DRY_WORKER_TEST_NATIVE_CODEX \
+  -u DRY_WORKER_TEST_NATIVE_AGY DRY_WORKER_TEST_SKILLS_WHEEL="$work/wheel/bin/dry-worker" \
+  uv run --no-sync pytest -q tests/integration/test_worker_profiles.py \
+  tests/integration/test_worker_onboarding.py tests/integration/test_mcp_skills.py \
+  tests/unit/test_discovery.py
+uv run --no-sync pre-commit run --files $(git diff --name-only) \
+  changes/20261128_phase_05_worker_profiles/TASK-005-worker-model-and-effort-defaults.md
+uv lock --check
+git diff --check
+```

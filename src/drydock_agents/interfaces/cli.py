@@ -4,6 +4,7 @@ import os
 import signal
 import sys
 from collections.abc import Callable
+from enum import StrEnum
 
 import typer
 from pydantic import ValidationError
@@ -27,11 +28,13 @@ from drydock_agents.core.schemas import (
     StartRequest,
     Status,
     TaskResult,
+    WorkerRequest,
 )
 from drydock_agents.core.settings import (
     BACKENDS_ENV,
     Settings,
     guard_recursion,
+    load_backend_defaults,
     load_enabled_backends,
     update_enabled_backends,
 )
@@ -66,6 +69,8 @@ def _command(operation: Callable[[], int], as_json: bool) -> None:
 
 def _print_diagnostic(issue: Diagnostic) -> None:
     err.print(f"{issue.severity} [{issue.code}] {issue.message}")
+    if issue.detail:
+        err.print(issue.detail)
     err.print(issue.remedy)
 
 
@@ -102,6 +107,7 @@ def init() -> None:
         from drydock_agents.interfaces.init_ui import (
             choose_action,
             choose_workers,
+            edit_defaults,
             worker_summary,
         )
 
@@ -179,11 +185,17 @@ def init() -> None:
                 return False
             return True
 
+        edits = {}
         if not disable:
+            edits = edit_defaults(
+                {backend: load_backend_defaults(backend) for backend in selected}
+            )
             for backend in selected:
                 initialize_backend(discovery, backend, confirm_login)
-        if path := update_enabled_backends(supported, selected, disable=disable):
-            out.print(f"Saved enabled backends to {path}.")
+        if path := update_enabled_backends(
+            supported, selected, disable=disable, defaults_edits=edits
+        ):
+            out.print(f"Saved enabled backends and worker preferences to {path}.")
         if not disable:
             out.print(worker_summary("Processed workers: ", selected))
         return 0
@@ -224,6 +236,11 @@ def backends(
     _command(operation, as_json)
 
 
+class InputFormat(StrEnum):
+    TEXT = "text"
+    JSON = "json"
+
+
 @app.command()
 def start(
     backend: str = typer.Option(..., help="Worker backend from dry-worker backends."),
@@ -244,12 +261,16 @@ def start(
         help="Round timeout in seconds, in 300 s steps from 900.",
     ),
     as_json: bool = typer.Option(False, "--json", help="Write machine-readable JSON."),
+    input_format: InputFormat = typer.Option(
+        InputFormat.TEXT, help="Read task text or a JSON WorkerRequest from stdin."
+    ),
 ) -> None:
     """Read a task from stdin and wait for the first worker response."""
 
     _run_round(
         StartRequest,
         as_json,
+        input_format,
         backend=backend,
         model=model,
         effort=effort,
@@ -272,11 +293,15 @@ def resume(
         TIMEOUT_SECONDS, "--timeout-s", help="Round timeout in seconds."
     ),
     as_json: bool = typer.Option(False, "--json", help="Write machine-readable JSON."),
+    input_format: InputFormat = typer.Option(
+        InputFormat.TEXT, help="Read task text or a JSON WorkerRequest from stdin."
+    ),
 ) -> None:
     """Send a follow-up from stdin to the original native session and workspace."""
     _run_round(
         ResumeRequest,
         as_json,
+        input_format,
         backend=backend,
         session_id=session_id,
         workspace=workspace,
@@ -288,7 +313,12 @@ def resume(
 
 
 def _run_round(
-    request_type: type[StartRequest], as_json: bool, *, backend: str, **options: object
+    request_type: type[StartRequest],
+    as_json: bool,
+    input_format: InputFormat,
+    *,
+    backend: str,
+    **options: object,
 ) -> None:
     async def dispatch(runner: Runner, request: StartRequest) -> TaskResult:
         loop = asyncio.get_running_loop()
@@ -322,8 +352,13 @@ def _run_round(
                     "invalid_input", reason="task input must be UTF-8", field="task"
                 )
             ) from exc
+        worker = (
+            WorkerRequest.model_validate_json(task)
+            if input_format == InputFormat.JSON
+            else WorkerRequest(task=task)
+        )
         request = request_type.model_validate(
-            {"task": task, "backend": backend, **options}
+            {**worker.model_dump(), "backend": backend, **options}
         )
         result = asyncio.run(dispatch(runner, request))
         _result(result, as_json)

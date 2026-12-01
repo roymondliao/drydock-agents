@@ -186,9 +186,9 @@ async def test_sigkill_exit_is_independent_of_native_stdout(
             assert result["response"] is None
             assert result["error"]["detail"] == "fixture stderr"
         elif mode == "truncated":
-            assert result["response"] is None
+            assert result["response"] == '{"type":"result","result":"片段'
         else:
             assert result["response"] == "部分回答\n"
-            assert result["session_id"] == "fixture-partial-session"
+            assert result["session_id"] == "e231118b-c849-483f-a935-d1bd612b5333"
             assert result["error"]["detail"] == "fixture native failure"
         assert launch_log.read_text(encoding="utf-8") == "started\n"

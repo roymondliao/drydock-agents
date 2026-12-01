@@ -52,9 +52,16 @@ async def test_native_codex_stream_lifecycle(
 
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if scenario == "reconnect":
+                assert request["text"]["format"]["schema"]["required"] == [
+                    "answer",
+                    "artifacts",
+                ]
             observed.append(
                 (request["model"], request.get("reasoning", {}).get("effort"))
             )
+            artifacts = [] if len(observed) < 3 else ["declared.txt"]
+            answer = json.dumps({"answer": finished, "artifacts": artifacts})
             response = {
                 "id": f"resp_fixture_{len(observed)}",
                 "object": "response",
@@ -99,7 +106,7 @@ async def test_native_codex_stream_lifecycle(
                     "status": "completed",
                     "role": "assistant",
                     "content": [
-                        {"type": "output_text", "text": finished, "annotations": []}
+                        {"type": "output_text", "text": answer, "annotations": []}
                     ],
                 }
             if item:
@@ -122,7 +129,7 @@ async def test_native_codex_stream_lifecycle(
                             "item_id": "msg_1",
                             "output_index": 0,
                             "content_index": 0,
-                            "delta": finished,
+                            "delta": answer,
                         }
                     )
                 events.extend(
@@ -286,6 +293,8 @@ async def test_native_codex_stream_lifecycle(
             result = await runner.run(request)
             assert result.status == Status.COMPLETED
             assert result.session_id is not None and result.workspace is not None
+            assert result.structured_response is not None
+            assert result.structured_response.artifacts == []
             resume = ResumeRequest(
                 backend="codex",
                 session_id=result.session_id,
@@ -298,6 +307,9 @@ async def test_native_codex_stream_lifecycle(
             restored = await runner.run(resume)
             assert overridden.status == restored.status == Status.COMPLETED
             assert overridden.session_id == restored.session_id == result.session_id
+            for follow_up in (overridden, restored):
+                assert follow_up.structured_response is not None
+                assert follow_up.structured_response.artifacts == ["declared.txt"]
         finally:
             server.shutdown()
             thread.join()

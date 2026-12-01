@@ -11,7 +11,7 @@ Main agent 在本機選擇 worker，直接傳入問題或任務描述。Worker �
 | Runner | 啟動 worker、配置 workspace、監督子行程。在原生輸出與子行程退出後建立一份完成結果，供 CLI 或 MCP 交付；錯誤與執行逾時也走同一條路徑。 |
 | Worker adapter | 將 dry 工具請求、模型與 effort 轉成原生參數。Harness 持有登入、權限及 sandbox。提供初次執行與續接指定 session 的參數，從原生輸出取得 session ID、完整回覆、用量與錯誤。 |
 
-Runner 根據單一 backend 目錄和自身 PATH 分別回報安裝狀態、已知版本及派工可用性。`list_backends` 供 host 查詢，`start` 在建立 workspace 前重新確認。Phase 1 集中將模型參考快照放在 `adapters/models.toml`，省略 model 或 effort 時，由原生 harness 使用本機預設；只有本次派工明確指定的欄位會轉成啟動參數。回覆帶回要求的 effort 與可取得的模型資訊。
+Runner 根據單一 backend 目錄和自身 PATH 分別回報安裝狀態、已知版本及派工可用性。`list_backends` 供 host 查詢，`start` 在建立 workspace 前重新確認。Phase 1 集中將模型參考快照放在 `adapters/models.toml`，首輪與續接均按欄位採用本輪明確值、帳號共用設定的 backend 偏好、原生預設。落到原生預設的欄位省略啟動參數。回覆帶回套用的 effort 與可取得的模型資訊。
 
 Runner 的錯誤與警告共用 `code`、`severity`、`message` 與 `remedy`。呼叫端可用 code 分流、用 message 理解這次派工的狀況，再依 remedy 決定下一步。原生診斷若可用，另放在 `detail`。失敗放在 `error`，已知但可繼續處理的情況放在 `warnings`。例如 Claude 回覆中明列某工具被拒絕時，Runner 同時交回完整回答與警告，由 main agent 判斷對任務的影響。每次被拒的工具呼叫各有一則警告。Claude 提供的 Bash 指令、工具呼叫 ID 與拒絕原因會放在該則 `detail`；原生輸出沒有指明規則時，只回報原因未提供。
 
@@ -22,6 +22,8 @@ Runner 的錯誤與警告共用 `code`、`severity`、`message` 與 `remedy`。�
 | `start(task, backend, ...)` | 把一句問題送入私有工作目錄中的原生 harness。可覆寫已配置的模型、effort、web 與執行時限。 |
 | MCP 背景任務 | 支援 Tasks 的 host 取得標準 handle，使用協定追蹤執行狀態與取得最終結果。 |
 | 續接（Phase 2） | Main agent 呼叫 CLI 或 MCP 的 `resume`，帶回上輪結果的 backend、session_id、workspace 與追問。每次 MCP 呼叫取得獨立的 taskId。 |
+
+每輪會將 task、選填 context 和有順序的 requirements 編碼給 worker。CLI 與 MCP 共用 Core 的 Request、Response 與診斷。原生終態與 binding 確認後，Runner 驗證 answer 和 artifacts 的資料格式。Main agent 判斷答案、核對聲明的產物，並決定是否明確續接補答。[Worker I/O 契約](../changes/20261201_worker_io_contract/LLD.md)
 
 每輪完成即回收 worker。Main agent 取得所需回答後直接繼續自己的工作。問答與構想直接回到 main agent 的對話。寫檔任務的成果留在實際工作目錄，工程呼叫端可以在其 repo 查看 Git 變更。Runner 對兩者採用同一套流程。
 
@@ -146,7 +148,7 @@ Phase 1 透過 uv_build 安裝專案套件。`dry-worker` 與既有 `drydock-age
 
 ## Workspace 與網路權限
 
-Phase 1–4 沿用本機使用者原有的 harness profile。[Phase 5](../changes/20261128_phase_05_worker_profiles/README.md) 由共用 runner 選取固定的 `~/.drydock-agents/{claude,codex,agy}/`，供同一使用者的 CLI 與 MCP 派工共用。每個 backend 的原生登入只需在專用環境設定一次，授權失效時由使用者重新登入。省略 model 或 effort 時改用該 worker profile 的原生預設。Profile 跨任務保留，每個新任務仍使用獨立 workspace。[設定指引](./Worker-Profiles.md)
+Phase 1–4 沿用本機使用者原有的 harness profile。[Phase 5](../changes/20261128_phase_05_worker_profiles/README.md) 由共用 runner 選取固定的 `~/.drydock-agents/{claude,codex,agy}/`，供同一使用者的 CLI 與 MCP 派工共用。每個 backend 的原生登入只需在專用環境設定一次，授權失效時由使用者重新登入。省略 model 或 effort 時讀取各自的 Drydock 偏好，未保存的欄位交由 worker profile 提供原生預設。MCP 已受理的 Task 保留受理當下的偏好。Profile 跨任務保留，每個新任務仍使用獨立 workspace。[設定指引](./Worker-Profiles.md)
 
 CLI 與 MCP 共用 Claude adapter，以 `--safe-mode` 停用 worker 的一般 hooks 與本機安裝的 plugins。管理政策及其 hooks 由 Claude 執行。
 

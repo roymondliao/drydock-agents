@@ -13,6 +13,8 @@ import threading
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
+from importlib.resources import files
+from pathlib import Path
 
 import pytest
 from tasks_stdio import mcp_stdio
@@ -20,7 +22,7 @@ from tasks_stdio import mcp_stdio
 from drydock_agents.adapters import BACKENDS
 from drydock_agents.core.runner import Runner
 from drydock_agents.core.schemas import StartRequest, Status
-from drydock_agents.core.settings import Settings
+from drydock_agents.core.settings import DefaultEdits, Settings, update_enabled_backends
 
 PROBE = r"""
 import json, os, sys, time
@@ -101,14 +103,23 @@ if backend == "agy":
     encoded = sys.stdin.readline()
     if not encoded:
         raise SystemExit(1)
-    prompt = json.loads(encoded)["message"]["content"]
+    prompt = json.loads(json.loads(encoded)["message"]["content"])["task"]
     rules = json.loads(Path(args[args.index("--settings")+1]).read_text())
     assert "command(deny-fixture)" in rules["permissions"]["deny"]
 else:
-    prompt = sys.stdin.read()
+    prompt = json.load(sys.stdin)["task"]
 if not resume:
     original = prompt
     saved.write_text(json.dumps([session, prompt]))
+if os.getenv("FIXTURE_RECORD_ARGV"):
+    Path("worker-argv.json").write_text(json.dumps(args))
+if prompt == "hold defaults" and (gate := os.environ.get("FIXTURE_DEFAULTS_GATE")):
+    gate = Path(gate)
+    (gate / "ready").touch()
+    deadline = time.monotonic() + 10
+    while not (gate / "release").exists():
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
 if barrier := os.environ.get("FIXTURE_PROFILE_BARRIER"):
     barrier = Path(barrier)
     (barrier / backend).touch()
@@ -129,13 +140,13 @@ if backend == "codex":
                    if value.startswith("model_reasoning_effort=")), None)
 answer = f"{original}|{prompt}|{model or defaults['model']}|{effort or defaults['effort']}"
 if backend == "claude":
-    print(json.dumps({"type": "result", "subtype": "success", "session_id": session, "result": answer}))
+    print(json.dumps({"type": "result", "subtype": "success", "session_id": session, "result": answer, "structured_output": {"answer": answer, "artifacts": []}}))
 elif backend == "codex":
     print(json.dumps({"type":"thread.started","thread_id":session}))
-    print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":answer}}))
+    print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":json.dumps({"answer": answer, "artifacts": []})}}))
     print(json.dumps({"type":"turn.completed"}))
 else:
-    print(json.dumps({"event":"result","result":{"status":"SUCCESS","conversation_id":session,"response":answer}}))
+    print(json.dumps({"event":"result","result":{"status":"SUCCESS","conversation_id":session,"response": {"answer": answer, "artifacts": []}}}))
 """
 
 
@@ -245,6 +256,11 @@ async def test_profiles_cross_entry_from_different_host_cwds(
     assert code == 0 and binding(fourth) == binding(third)
     assert fourth["config_dir"] == first["config_dir"]
     assert fourth["response"] == f"independent|follow-up|{backend}-default|medium"
+    for result in (first, second, restored, third, fourth):
+        assert result["structured_response"] == {
+            "answer": result["response"],
+            "artifacts": [],
+        }
     assert not list((fixture_env / "daily").iterdir())
 
 
@@ -325,9 +341,10 @@ DOWN = b"\x1b[B"
 ENTER = b"\r"
 SETUP = ("Worker setup", DOWN + ENTER)
 DISABLE = ("Worker setup", DOWN * 2 + ENTER)
+EDIT_DEFAULTS = "Edit model and effort preferences"
 
 
-def run_init(fixture_entry, cwd, *steps, before_selection=None):
+def run_init(fixture_entry, cwd, *steps, before_selection=None, before_response=None):
     master, terminal = pty.openpty()
     try:
         termios.tcsetwinsize(terminal, (24, 100))
@@ -344,6 +361,7 @@ def run_init(fixture_entry, cwd, *steps, before_selection=None):
             output = bytearray()
             search_from = 0
             sent = 0
+            defaults_answered = False
             deadline = time.monotonic() + 15
             try:
                 while True:
@@ -360,12 +378,26 @@ def run_init(fixture_entry, cwd, *steps, before_selection=None):
                     if not chunk:
                         break
                     output.extend(chunk)
+                    next_prompt = steps[sent][0] if sent < len(steps) else None
+                    if (
+                        not defaults_answered
+                        and next_prompt != EDIT_DEFAULTS
+                        and EDIT_DEFAULTS.encode() in output[search_from:]
+                    ):
+                        os.write(master, ENTER)
+                        defaults_answered = True
+                        search_from = len(output)
                     if sent < len(steps):
                         prompt, keys = steps[sent]
-                        if prompt.encode() in output[search_from:]:
+                        recent = output[search_from:].decode(errors="replace")
+                        if prompt in recent or prompt in without_sgr(recent):
                             if before_selection and prompt.startswith("Select workers"):
                                 before_selection()
+                            if before_response:
+                                before_response(prompt)
                             os.write(master, keys)
+                            if prompt == EDIT_DEFAULTS:
+                                defaults_answered = True
                             sent += 1
                             search_from = len(output)
                 assert sent == len(steps), output.decode(errors="replace")
@@ -816,3 +848,402 @@ def test_init_requires_a_terminal(worker_cli, profile_workers):
     result = worker_cli("init", prompt=b"y\ny\ny\n")
     assert result.returncode == 2 and b"init_requires_terminal" in result.stderr
     assert not (profile_workers / "config.toml").exists()
+
+
+def test_init_worker_defaults_edit_clear_cancel_and_failed_setup(
+    fixture_entry, fixture_env, profile_workers, monkeypatch
+):
+    first = ("Select workers to enable", DOWN + b" " + ENTER)
+    code, output = run_init(fixture_entry, fixture_env, first, (EDIT_DEFAULTS, ENTER))
+    path = profile_workers / "config.toml"
+    assert code == 0, output
+    assert tomllib.loads(path.read_text()) == {"enabled_backends": ["claude"]}
+    setup = (SETUP, ("Select workers to set up", DOWN + b" " + ENTER))
+    edit = (EDIT_DEFAULTS, DOWN + ENTER)
+    code, output = run_init(
+        fixture_entry,
+        fixture_env,
+        *setup,
+        edit,
+        ("Select Claude Code model", DOWN * 2 + ENTER),
+        ("Select Claude Code effort for claude-fable-5-2", DOWN * 4 + ENTER),
+    )
+    assert code == 0, output
+    assert tomllib.loads(path.read_text())["backends"]["claude"] == {
+        "model": "claude-fable-5-2",
+        "effort": "high",
+    }
+    code, output = run_init(
+        fixture_entry,
+        fixture_env,
+        *setup,
+        edit,
+        ("Select Claude Code model", ENTER),
+        ("Select Claude Code effort", DOWN + ENTER),
+    )
+    assert code == 0, output
+    assert tomllib.loads(path.read_text())["backends"]["claude"] == {
+        "model": "claude-fable-5-2"
+    }
+    pending = (*setup, edit, ("Select Claude Code model", DOWN + ENTER))
+    previous = path.read_bytes()
+    code, output = run_init(
+        fixture_entry, fixture_env, *pending, ("Select Claude Code effort", b"\x03")
+    )
+    assert code == 1 and path.read_bytes() == previous, output
+    monkeypatch.setenv("FIXTURE_SETUP_NEEDED", "claude")
+    monkeypatch.setenv("FIXTURE_LOGIN_FAIL", "claude")
+    code, output = run_init(
+        fixture_entry,
+        fixture_env,
+        *pending,
+        ("Select Claude Code effort", ENTER),
+        ("Native sign-in for claude", b"login\r"),
+    )
+    assert (
+        code == 2 and "[init_login_failed]" in output and path.read_bytes() == previous
+    )
+
+
+@pytest.mark.parametrize("no_color", [False, True])
+def test_init_preference_headers_identify_worker(
+    fixture_entry, fixture_env, profile_workers, monkeypatch, no_color
+):
+    if no_color:
+        monkeypatch.setenv("NO_COLOR", "1")
+    else:
+        monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("PROMPT_TOOLKIT_COLOR_DEPTH", "DEPTH_4_BIT")
+    code, output = run_init(
+        fixture_entry,
+        fixture_env,
+        ("Select workers to enable", b" " + ENTER),
+        (EDIT_DEFAULTS, DOWN + ENTER),
+        ("Select Codex model", DOWN * 2 + ENTER),
+        ("Select Codex effort for gpt-6.2-sol", b"\x03"),
+    )
+    assert code == 1, output
+    for field in ("model", "effort for gpt-6.2-sol"):
+        assert f"Select Codex {field}" in without_sgr(output)
+        colored = re.search(
+            r"Select \x1b\[0;36mCodex\x1b\[[0-9;]*m " + re.escape(field), output
+        )
+        assert bool(colored) == (not no_color), output
+
+
+def test_init_can_choose_effort_only_and_keep_manual_model(
+    fixture_entry, fixture_env, profile_workers
+):
+    path = profile_workers / "config.toml"
+    edit = (EDIT_DEFAULTS, DOWN + ENTER)
+    code, output = run_init(
+        fixture_entry,
+        fixture_env,
+        ("Select workers to enable", b" " + ENTER),
+        edit,
+        ("Select Codex model", ENTER),
+        ("Select Codex effort", DOWN * 4 + ENTER),
+    )
+    assert code == 0 and "depend on the native model" in without_sgr(output), output
+    assert tomllib.loads(path.read_text())["backends"] == {"codex": {"effort": "high"}}
+    path.write_text(
+        'enabled_backends = ["codex"]\n[backends.codex]\nmodel = "vendor/custom"\neffort = "vendor-level"\n'
+    )
+    before = path.read_bytes()
+    code, output = run_init(
+        fixture_entry,
+        fixture_env,
+        SETUP,
+        ("Select workers to set up", b" " + ENTER),
+        edit,
+        ("Select Codex model", ENTER),
+        ("Select Codex effort", ENTER),
+    )
+    assert code == 0 and "effort support unknown" in without_sgr(output), output
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("selection_index", "effort_keys", "model", "reason", "effort"),
+    [
+        (3, DOWN + ENTER, "gemini-4-neon-xhigh", "for gemini-4-neon-xhigh", "xhigh"),
+        (26, ENTER, "gemini-pro-orchestrator-neon", "effort support unknown", None),
+        (2, ENTER, "gemini-4-neon-high", "no adjustable effort in the snapshot", None),
+    ],
+)
+def test_init_uses_agy_model_effort_choices(
+    fixture_entry,
+    fixture_env,
+    profile_workers,
+    selection_index,
+    effort_keys,
+    model,
+    reason,
+    effort,
+):
+    path = profile_workers / "config.toml"
+    path.write_text(
+        'enabled_backends = ["agy"]\n[backends.agy]\nmodel = "gemini-4-carbon-medium"\neffort = "medium"\n'
+    )
+    if selection_index == 2:
+        # The shipped snapshot has unknown models but no known-empty entry.
+        # Exercise the empty-array case with a patched package resource.
+        snapshot = files("drydock_agents.adapters").joinpath("models.toml").read_text()
+        (fixture_env / "models.toml").write_text(
+            snapshot.replace(
+                '"gemini-4-neon-high" = ["high"]', '"gemini-4-neon-high" = []'
+            )
+        )
+        fixture_entry = [
+            *fixture_entry[:2],
+            fixture_entry[2].replace(
+                "main()",
+                "from drydock_agents.interfaces import init_ui\n"
+                "init_ui.files = lambda package: Path.cwd()\nmain()",
+            ),
+        ]
+    code, output = run_init(
+        fixture_entry,
+        fixture_env,
+        SETUP,
+        ("Select workers to set up", DOWN * 2 + b" " + ENTER),
+        (EDIT_DEFAULTS, DOWN + ENTER),
+        ("Select Agy model", DOWN * selection_index + ENTER),
+        ("Select Agy effort", effort_keys),
+    )
+    assert code == 0 and reason in without_sgr(output), output
+    expected = {"model": model}
+    if effort is not None:
+        expected["effort"] = effort
+    assert tomllib.loads(path.read_text())["backends"]["agy"] == expected
+
+
+@pytest.mark.parametrize(
+    "line",
+    ['backends = {claude = {model = "one"}}', 'backends.claude.model = "one"'],
+)
+def test_init_update_keeps_inline_and_dotted_account_settings(account_profiles, line):
+    path = account_profiles / "config.toml"
+    input_config = (
+        f'{line}\nenabled_backends = ["claude"]\n'
+        '[metadata]\n"literal.dot" = "a\\u007Fb🌱"\n'
+        "checked = 2026-12-01\nstart = 08:00:00\n"
+        "[[metadata.tags]]\nwhen = 2026-12-01T08:00:00+08:00\ncount = 3\n"
+        "active = true\nweight = 1.25\n"
+    )
+    path.write_text(input_config)
+    update_enabled_backends(
+        {"claude", "agy"},
+        ["claude", "agy"],
+        disable=False,
+        defaults_edits={
+            "claude": DefaultEdits({"effort": "high"}),
+            "agy": DefaultEdits({"model": "two"}),
+        },
+    )
+    assert tomllib.loads(path.read_text()) == {
+        "enabled_backends": ["claude", "agy"],
+        "backends": {
+            "claude": {"model": "one", "effort": "high"},
+            "agy": {"model": "two"},
+        },
+        "metadata": tomllib.loads(input_config)["metadata"],
+    }
+
+
+def test_model_update_clears_incompatible_effort_from_latest_file(account_profiles):
+    path = account_profiles / "config.toml"
+    path.write_text(
+        'enabled_backends = ["agy"]\n'
+        '[backends.agy]\nmodel = "gemini-4-neon-medium"\neffort = "medium"\n'
+    )
+    update_enabled_backends(
+        {"agy"},
+        ["agy"],
+        disable=False,
+        defaults_edits={
+            "agy": DefaultEdits({"model": "gemini-4-neon-high"}, ("high",))
+        },
+    )
+    assert tomllib.loads(path.read_text())["backends"]["agy"] == {
+        "model": "gemini-4-neon-high"
+    }
+
+
+def test_concurrent_init_merges_independent_default_edits(
+    fixture_entry, fixture_env, profile_workers
+):
+    path = profile_workers / "config.toml"
+    path.write_text(
+        '# Keep this comment\nenabled_backends = ["claude"]\n'
+        '[backends.claude]\nmodel = "claude-opus-4-6"\neffort = "medium"\n'
+        '[other]\nkey = "preserved"\n'
+    )
+    both_editing = threading.Barrier(2, timeout=10)
+
+    def before_response(prompt):
+        if prompt == "Select Claude Code effort":
+            both_editing.wait()
+
+    setup = (
+        SETUP,
+        ("Select workers to set up", DOWN + b" " + ENTER),
+        (EDIT_DEFAULTS, DOWN + ENTER),
+    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        model = pool.submit(
+            run_init,
+            fixture_entry,
+            fixture_env,
+            *setup,
+            ("Select Claude Code model", DOWN * 2 + ENTER),
+            ("Select Claude Code effort", ENTER),
+            before_response=before_response,
+        )
+        effort = pool.submit(
+            run_init,
+            fixture_entry,
+            fixture_env,
+            *setup,
+            ("Select Claude Code model", ENTER),
+            ("Select Claude Code effort", DOWN * 4 + ENTER),
+            before_response=before_response,
+        )
+        for future in (model, effort):
+            code, output = future.result()
+            assert code == 0, output
+    expected = {"claude": {"model": "claude-fable-5-2", "effort": "high"}}
+    assert tomllib.loads(path.read_text())["backends"] == expected
+    assert tomllib.loads(path.read_text())["other"] == {"key": "preserved"}
+    for action, selection, expected_names in (
+        (DISABLE, ("Select workers to disable", b" " + ENTER), []),
+        (SETUP, ("Select workers to set up", DOWN + b" " + ENTER), ["claude"]),
+    ):
+        code, output = run_init(fixture_entry, fixture_env, action, selection)
+        assert code == 0, output
+        assert tomllib.loads(path.read_text()) == {
+            "enabled_backends": expected_names,
+            "backends": expected,
+            "other": {"key": "preserved"},
+        }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backend", ("claude", "codex", "agy"))
+async def test_round_defaults_use_native_argv_and_reload_after_manual_edit(
+    backend, fixture_entry, fixture_env, profile_workers, monkeypatch
+):
+    monkeypatch.setenv("FIXTURE_RECORD_ARGV", "1")
+    monkeypatch.setenv("DRY_WORKER_BACKENDS", backend)
+    path = profile_workers / "config.toml"
+    path.write_text(
+        f'enabled_backends = []\n[backends.{backend}]\nmodel = "saved/a"\neffort = "saved-level"\n'
+    )
+    original = path.read_bytes()
+    code, first = run_cli(
+        fixture_entry,
+        fixture_env,
+        "start",
+        backend=backend,
+        task="first",
+        model="explicit",
+    )
+    assert code == 0 and first["response"] == "first|first|explicit|saved-level", first
+    argv_file = Path(first["workspace"]) / "worker-argv.json"
+    argv = json.loads(argv_file.read_text())
+    assert (
+        ("--model=explicit" in argv)
+        if backend == "agy"
+        else (argv[argv.index("--model") + 1] == "explicit")
+    )
+    assert any("saved-level" in value for value in argv)
+    async with mcp_stdio(fixture_entry, fixture_env) as mcp:
+        listing = (await mcp.request("tools/list", {}))["result"]["tools"]
+        assert all(
+            "account_defaults" not in tool["inputSchema"]["properties"]
+            for tool in listing
+            if tool["name"] in ("start", "resume")
+        )
+        untrusted = await mcp_round(
+            mcp,
+            "resume",
+            **binding(first),
+            task="second",
+            effort="round-level",
+            account_defaults={"values": {"model": "untrusted"}},
+        )
+        assert untrusted["error"]["code"] == "invalid_input"
+        assert untrusted["error"]["field"] == "account_defaults"
+        assert json.loads(argv_file.read_text()) == argv
+        second = await mcp_round(
+            mcp,
+            "resume",
+            **binding(first),
+            task="second",
+            effort="round-level",
+        )
+        assert second["response"] == "first|second|saved/a|round-level", second
+        assert binding(second) == binding(first)
+        assert path.read_bytes() == original
+        argv = json.loads(argv_file.read_text())
+        assert any("saved/a" in value for value in argv)
+        assert any("round-level" in value for value in argv)
+        path.write_text(
+            f'enabled_backends = []\n[backends.{backend}]\nmodel = "saved/b"\n'
+        )
+        third = await mcp_round(mcp, "resume", **binding(first), task="third")
+        assert third["response"] == "first|third|saved/b|medium", third
+        assert third["effort"] == "backend_default"
+        path.write_text("enabled_backends = []\n")
+        native = await mcp_round(mcp, "resume", **binding(first), task="native")
+        assert native["response"] == f"first|native|{backend}-default|medium", native
+        assert not any(
+            value.startswith(("--model", "--effort", "model_reasoning_effort="))
+            for value in json.loads(argv_file.read_text())
+        )
+
+
+@pytest.mark.asyncio
+async def test_accepted_and_queued_mcp_rounds_keep_their_defaults(
+    fixture_entry, fixture_env, profile_workers, monkeypatch
+):
+    monkeypatch.setenv("DRY_WORKER_MAX_WORKERS", "1")
+    gate = fixture_env / "gate"
+    gate.mkdir()
+    monkeypatch.setenv("FIXTURE_DEFAULTS_GATE", str(gate))
+    path = profile_workers / "config.toml"
+    path.write_text('[backends.claude]\nmodel = "before"\n')
+    async with mcp_stdio(fixture_entry, fixture_env) as mcp:
+        first = await mcp.start(backend="claude", task="hold defaults")
+        async with asyncio.timeout(6):
+            while not (gate / "ready").exists():
+                await asyncio.sleep(0.02)
+        queued = await mcp.start(backend="claude", task="queued")
+        assert (fixture_env / "trace").read_text().count("claude -p") == 1
+        path.write_text('[backends.claude]\nmodel = "after"\neffort = "new"\n')
+        (gate / "release").touch()
+        for handle, task in ((first, "hold defaults"), (queued, "queued")):
+            done = (await mcp.terminal(handle))["result"]["structuredContent"]
+            assert done["response"] == f"{task}|{task}|before|medium", done
+        new = await mcp_round(mcp, "start", backend="claude", task="next")
+        assert new["response"] == "next|next|after|new", new
+
+
+@pytest.mark.asyncio
+async def test_invalid_worker_defaults_report_file_and_field(
+    fixture_entry, fixture_env, profile_workers, monkeypatch
+):
+    monkeypatch.setenv("DRY_WORKER_BACKENDS", "claude")
+    path = profile_workers / "config.toml"
+    path.write_text("enabled_backends = []\n[backends.claude]\neffort = 5\n")
+    code, error = run_cli(
+        fixture_entry, fixture_env, "start", backend="claude", task="blocked"
+    )
+    assert code == 2
+    async with mcp_stdio(fixture_entry, fixture_env) as mcp:
+        mcp_error = await mcp_round(mcp, "start", backend="claude", task="blocked")
+    assert error == mcp_error
+    assert error["error"]["code"] == "configuration_invalid"
+    assert error["error"]["field"] == "backends.claude.effort"
+    assert str(path) in error["error"]["remedy"]
+    assert not (fixture_env / "workspaces").exists()

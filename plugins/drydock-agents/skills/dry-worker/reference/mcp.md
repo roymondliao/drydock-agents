@@ -12,6 +12,8 @@ Inspect the tools the server publishes. If it offers `get_worker_selection` and 
 
 For a new round, call `start` with `backend` and `task`. For a follow-up, call `resume` with the previous result's `backend`, `session_id`, and `workspace`, plus just the new question as `task`. Resume skips first-use configuration.
 
-When Tasks capability is unknown, try the requested operation once. A returned handle means the round was accepted. Follow that handle using the host's Tasks support through completion, failure, or cancellation. Read the worker's response and native session ID from the terminal result.
+When the tool schema advertises `context` and `requirements`, use those optional fields for relevant background and an ordered array of requirements for this round. With older tool schemas, include that information in `task`.
+
+When Tasks capability is unknown, try the requested operation once. A returned handle means the round was accepted. Follow that handle using the host's Tasks support through completion, failure, or cancellation. Read the worker's answer, declared artifact paths, and native binding from the terminal result. `structured_response` contains `answer` and `artifacts` on success. The legacy `response` field carries the answer or any available raw or partial text on failure. Review `error.category`, `error.code`, `error.field`, `error.detail`, and `error.remedy` when present.
 
 Error `-32021` means the request was refused before launch. If the user permits CLI fallback, carry the same request to the [background CLI](cli.md). For MCP-only work, report the refusal. If the connection is lost after acceptance, report the unknown outcome and let the user decide whether to send another round.

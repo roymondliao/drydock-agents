@@ -1,4 +1,6 @@
 from collections.abc import Callable, Iterable
+from importlib.resources import files
+import tomllib
 
 import typer
 from prompt_toolkit.application import Application
@@ -9,6 +11,8 @@ from prompt_toolkit.layout import HSplit, Layout
 from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import CheckboxList, Label, RadioList
 from rich.text import Text
+
+from drydock_agents.core.settings import BackendDefaults, DefaultEdits
 
 
 _WORKER_LABELS = {
@@ -31,15 +35,24 @@ def worker_summary(prefix: str, names: Iterable[str]) -> Text:
 
 def choose_action() -> str:
     actions = ("Done", "Set up workers", "Disable workers")
+    return _choose("Worker setup", [(action, action) for action in actions])
+
+
+def _choose(prompt: str | FormattedText, choices: list[tuple[str, str]]) -> str:
     menu = RadioList(
-        [(action, action) for action in actions],
-        default="Done",
+        choices,
+        default=choices[0][0],
         select_on_focus=True,
         open_character="[",
         select_character="x",
         close_character="]",
     )
-    return _ask("Worker setup", menu, lambda: menu.current_value)
+    return _ask(prompt, menu, lambda: menu.current_value)
+
+
+def _worker_fragment(backend: str) -> tuple[str, str]:
+    name, color = _WORKER_LABELS.get(backend, (backend, ""))
+    return (f"fg:ansi{color}" if color else "", name)
 
 
 def choose_workers(
@@ -47,8 +60,7 @@ def choose_workers(
 ) -> list[str]:
     labels = []
     for backend, version in choices:
-        name, color = _WORKER_LABELS.get(backend, (backend, ""))
-        label = FormattedText([(f"fg:ansi{color}" if color else "", name)])
+        label = FormattedText([_worker_fragment(backend)])
         if show_versions:
             label.extend(
                 [("", " "), ("fg:ansiyellow", f"({version or 'version unknown'})")]
@@ -58,8 +70,95 @@ def choose_workers(
     return _ask(prompt, menu, lambda: menu.current_values, toggle=" · Space to toggle")
 
 
+def edit_defaults(
+    current: dict[str, BackendDefaults],
+) -> dict[str, DefaultEdits]:
+    if (
+        _choose(
+            "Edit model and effort preferences",
+            [("skip", "Skip preferences"), ("edit", "Choose model and effort")],
+        )
+        == "skip"
+    ):
+        return {}
+    snapshot = tomllib.loads(
+        files("drydock_agents.adapters")
+        .joinpath("models.toml")
+        .read_text(encoding="utf-8")
+    )["provider"]
+    edits = {}
+    for backend, defaults in current.items():
+        provider = snapshot[backend]
+        models: dict[str, list[str]] = provider["models"]
+        unknown = provider.get("effort_unknown_models", [])
+        model = _choose_preference(
+            backend, "model", defaults.model, [*models, *unknown]
+        )
+        selected = defaults.model if model == "keep" else _preference_value(model)
+        fields: dict[str, str | None] = {}
+        if model != "keep":
+            fields["model"] = selected
+        levels, note = _effort_choices(models, selected)
+        keep_effort = (
+            selected == defaults.model
+            or defaults.effort is None
+            or (selected is not None and defaults.effort in levels)
+        )
+        effort = _choose_preference(
+            backend, f"effort{note}", defaults.effort, levels, keep=keep_effort
+        )
+        if effort != "keep":
+            fields["effort"] = _preference_value(effort)
+        if fields:
+            edits[backend] = DefaultEdits(
+                fields, tuple(levels) if selected is not None else ()
+            )
+    return edits
+
+
+def _effort_choices(
+    models: dict[str, list[str]], selected: str | None
+) -> tuple[list[str], str]:
+    if selected is None:
+        union = list(
+            dict.fromkeys(level for levels in models.values() for level in levels)
+        )
+        return union, " (available levels depend on the native model)"
+    levels = models.get(selected)
+    if levels is None:
+        return [], " (effort support unknown)"
+    if not levels:
+        return [], " (no adjustable effort in the snapshot)"
+    return levels, f" for {selected}"
+
+
+def _choose_preference(
+    backend: str,
+    field: str,
+    saved: str | None,
+    candidates: list[str],
+    *,
+    keep: bool = True,
+) -> str:
+    choices = [("native", "Native default")]
+    if keep:
+        current = "native default" if saved is None else repr(saved)
+        choices.insert(0, ("keep", f"Keep current ({current})"))
+    else:
+        field += " · current effort will be cleared unless replaced"
+    choices.extend((f"value:{candidate}", candidate) for candidate in candidates)
+    title = FormattedText(
+        [("", "Select "), _worker_fragment(backend), ("", f" {field}")]
+    )
+    return _choose(title, choices)
+
+
+def _preference_value(choice: str) -> str | None:
+    return choice.removeprefix("value:") if choice != "native" else None
+
+
 def _ask[T](
-    prompt: str,
+    prompt: str | FormattedText,
     menu: CheckboxList[str] | RadioList[str],
     result: Callable[[], T],
     *,
