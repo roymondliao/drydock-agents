@@ -1,0 +1,70 @@
+# Reference snapshots. The installed harness decides which model and effort it can run.
+
+[provider.agy]
+source = "agy models (native account model IDs)"
+checked = 2026-11-28
+cli_version = "1.5.18"
+effort_unknown_models = ["gemini-pro-orchestrator-neon", "gemini-pro-orchestrator", "gemini-pro-orchestrator-argon"]
+
+[provider.agy.models]
+"gemini-4-neon-high" = ["high"]
+"gemini-4-neon-xhigh" = ["xhigh"]
+"gemini-4-neon-medium" = ["medium"]
+"gemini-4-neon-low" = ["low"]
+"gemini-4-carbon-medium" = ["medium"]
+"gemini-4-carbon-high" = ["high"]
+"gemini-4-carbon-low" = ["low"]
+"gemini-4-argon-medium" = ["medium"]
+"gemini-4-argon-high" = ["high"]
+"gemini-4-argon-low" = ["low"]
+"gemini-4-hydrogen-high" = ["high"]
+"gemini-4-hydrogen-xhigh" = ["xhigh"]
+"gemini-4-hydrogen-medium" = ["medium"]
+"gemini-4-hydrogen-low" = ["low"]
+"gemini-3.8-flash-high" = ["high"]
+"gemini-3.8-flash-medium" = ["medium"]
+"gemini-3.8-flash-low" = ["low"]
+"claude-opus-5-5-low" = ["low"]
+"claude-opus-5-5-medium" = ["medium"]
+"claude-opus-5-5-high" = ["high"]
+"claude-sonnet-5-5-low" = ["low"]
+"claude-sonnet-5-5-medium" = ["medium"]
+"claude-sonnet-5-5-high" = ["high"]
+"gpt-oss-120b-medium" = ["medium"]
+
+[provider.claude]
+source = "https://code.claude.com/docs/en/model-config#effort-levels"
+checked = 2026-11-27
+cli_version = "2.1.332"
+
+[provider.claude.models]
+claude-fable-5-2 = ["low", "medium", "high", "xhigh", "max"]
+claude-fable-5-1 = ["low", "medium", "high", "xhigh", "max"]
+claude-fable-5 = ["low", "medium", "high", "xhigh", "max"]
+claude-opus-5-5 = ["low", "medium", "high", "xhigh", "max"]
+claude-sonnet-5-5 = ["low", "medium", "high", "xhigh", "max"]
+claude-haiku-5-5 = ["low", "medium", "high", "xhigh", "max"]
+claude-opus-5 = ["low", "medium", "high", "xhigh", "max"]
+claude-sonnet-5 = ["low", "medium", "high", "xhigh", "max"]
+claude-opus-4-8 = ["low", "medium", "high", "xhigh", "max"]
+claude-opus-4-7 = ["low", "medium", "high", "xhigh", "max"]
+claude-opus-4-6 = ["low", "medium", "high", "max"]
+claude-sonnet-4-6 = ["low", "medium", "high", "max"]
+
+[provider.codex]
+source = "codex debug models --bundled (visibility=list)"
+checked = 2026-11-28
+cli_version = "0.172.0"
+
+[provider.codex.models]
+"gpt-6.2-sol" = ["low", "medium", "high", "xhigh", "max", "ultra"]
+"gpt-6.2-astra" = ["low", "medium", "high", "xhigh", "max", "ultra"]
+"gpt-6-astra" = ["low", "medium", "high", "xhigh", "max", "ultra"]
+"gpt-6.1-sol" = ["low", "medium", "high", "xhigh", "max", "ultra"]
+"gpt-6.1-terra" = ["low", "medium", "high", "xhigh", "max", "ultra"]
+"gpt-6-sol" = ["low", "medium", "high", "xhigh", "max", "ultra"]
+"gpt-6-luna" = ["low", "medium", "high", "xhigh", "max"]
+"gpt-5.6-sol" = ["low", "medium", "high", "xhigh", "max", "ultra"]
+"gpt-5.6-terra" = ["low", "medium", "high", "xhigh", "max", "ultra"]
+"gpt-5.6-luna" = ["low", "medium", "high", "xhigh", "max"]
+"gpt-5.5" = ["low", "medium", "high", "xhigh"]

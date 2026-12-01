@@ -1,0 +1,153 @@
+import json
+from enum import StrEnum
+from pathlib import Path
+from typing import Annotated
+from uuid import UUID
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+
+from drydock_agents.core.errors import Diagnostic
+
+TIMEOUT_STEP_SECONDS = 300
+TIMEOUT_SECONDS = 900
+
+
+class Status(StrEnum):
+    ACCEPTED = "accepted"
+    PREPARING = "preparing"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    TIMED_OUT = "timed_out"
+
+
+def _utf8(value: str) -> str:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("must be valid UTF-8") from exc
+    return value
+
+
+def _nonblank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("must contain non-whitespace characters")
+    return _utf8(value)
+
+
+WorkerText = Annotated[str, AfterValidator(_nonblank)]
+Utf8Text = Annotated[str, AfterValidator(_utf8)]
+
+
+class WorkerRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    task: WorkerText
+    context: Utf8Text | None = None
+    requirements: list[WorkerText] = Field(default_factory=list)
+
+    def message(self) -> str:
+        return self.model_dump_json(
+            include={"task", "context", "requirements"},
+            exclude_none=True,
+            exclude_defaults=True,
+        )
+
+
+class WorkerResponse(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    answer: Utf8Text
+    artifacts: list[Utf8Text]
+
+
+def response_schema() -> str:
+    return json.dumps(WorkerResponse.model_json_schema())
+
+
+def native_session_id(value: object) -> str | None:
+    if isinstance(value, str):
+        try:
+            canonical = str(UUID(value))
+            if canonical == value.lower():
+                return canonical
+        except ValueError:
+            pass
+    return None
+
+
+class StartRequest(WorkerRequest):
+    backend: str
+    model: str | None = None
+    effort: str | None = None
+    web: bool = False
+    timeout_s: int = TIMEOUT_SECONDS
+
+    @field_validator("backend", "model", "effort")
+    @classmethod
+    def nonblank(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("must contain non-whitespace characters")
+        return value
+
+    @field_validator("timeout_s")
+    @classmethod
+    def valid_timeout(cls, value: int) -> int:
+        if value < TIMEOUT_SECONDS or (value - TIMEOUT_SECONDS) % TIMEOUT_STEP_SECONDS:
+            raise ValueError(
+                "timeout_s must be 900 + 300 × n, where n is a non-negative integer"
+            )
+        return value
+
+
+class ResumeRequest(StartRequest):
+    session_id: str
+    workspace: str
+
+    @field_validator("session_id")
+    @classmethod
+    def full_uuid(cls, value: str) -> str:
+        if canonical := native_session_id(value):
+            return canonical
+        raise ValueError("must be a full native session UUID")
+
+    @field_validator("workspace")
+    @classmethod
+    def absolute_workspace(cls, value: str) -> str:
+        if "\0" in value or not Path(value).is_absolute():
+            raise ValueError("must be an absolute workspace path")
+        return value
+
+
+class BackendInfo(BaseModel):
+    backend: str
+    executable: str | None = None
+    version: str | None = None
+    installed: bool = False
+    enabled: bool = False
+    available: bool = False
+    reason: str | None = None
+    remedy: str | None = None
+
+
+class TaskResult(BaseModel):
+    round: int | None = 1
+    status: Status
+    backend: str
+    executable: str
+    version: str | None = None
+    model: str | None = None
+    effort: str
+    web: bool
+    timeout_s: int
+    host: str
+    workspace: str | None = None
+    config_dir: str | None = None
+    session_id: str | None = None
+    permissions: dict | None = None
+    elapsed_s: float | None = None
+    exit_code: int | None = None
+    exit_signal: int | None = None
+    usage: dict | None = None
+    response: str | None = None
+    structured_response: WorkerResponse | None = None
+    error: Diagnostic | None = None
+    warnings: list[Diagnostic] = Field(default_factory=list)

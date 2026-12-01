@@ -1,0 +1,20 @@
+{
+  "name": "drydock-agents",
+  "interface": {
+    "displayName": "Drydock Agents"
+  },
+  "plugins": [
+    {
+      "name": "drydock-agents",
+      "source": {
+        "source": "local",
+        "path": "./plugins/drydock-agents"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

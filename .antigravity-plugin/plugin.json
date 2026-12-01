@@ -1,0 +1,8 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "drydock-agents",
+  "displayName": "Drydock Agents",
+  "version": "0.2.0",
+  "description": "Dispatch and resume local dry workers from Antigravity.",
+  "skills": "./plugins/drydock-agents/skills"
+}

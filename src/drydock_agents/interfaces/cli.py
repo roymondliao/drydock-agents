@@ -1,0 +1,398 @@
+import asyncio
+import json
+import os
+import signal
+import sys
+from collections.abc import Callable
+from enum import StrEnum
+
+import typer
+from pydantic import ValidationError
+from rich.console import Console
+from rich.table import Table
+from typer._click.exceptions import NoArgsIsHelpError, UsageError
+
+from drydock_agents.adapters import BACKENDS
+from drydock_agents.core.discovery import Discovery
+from drydock_agents.core.errors import (
+    Diagnostic,
+    WorkerError,
+    diagnostic,
+    validation_error,
+)
+from drydock_agents.core.runner import Runner
+from drydock_agents.core.initialization import initialize_backend
+from drydock_agents.core.schemas import (
+    TIMEOUT_SECONDS,
+    ResumeRequest,
+    StartRequest,
+    Status,
+    TaskResult,
+    WorkerRequest,
+)
+from drydock_agents.core.settings import (
+    BACKENDS_ENV,
+    Settings,
+    guard_recursion,
+    load_backend_defaults,
+    load_enabled_backends,
+    update_enabled_backends,
+)
+
+app = typer.Typer(
+    help="Dispatch a dry-mode worker in a private workspace and read its response.",
+    no_args_is_help=True,
+)
+out = Console(highlight=False, markup=False, soft_wrap=True)
+err = Console(stderr=True, highlight=False, markup=False)
+
+
+def _runner(host: str) -> Runner:
+    guard_recursion()
+    return Runner(Settings.load(), BACKENDS, host)
+
+
+def _json(data: dict | list) -> None:
+    print(json.dumps(data, ensure_ascii=False))
+
+
+def _command(operation: Callable[[], int], as_json: bool) -> None:
+    try:
+        code = operation()
+    except ValidationError as exc:
+        code = _report_failure(validation_error(exc), as_json)
+    except WorkerError as exc:
+        code = _report_failure(exc, as_json)
+    if code:
+        raise typer.Exit(code)
+
+
+def _print_diagnostic(issue: Diagnostic) -> None:
+    err.print(f"{issue.severity} [{issue.code}] {issue.message}")
+    if issue.detail:
+        err.print(issue.detail)
+    err.print(issue.remedy)
+
+
+def _report_failure(exc: WorkerError, as_json: bool) -> int:
+    if as_json:
+        _json({"error": exc.error.model_dump(mode="json", exclude_none=True)})
+    _print_diagnostic(exc.error)
+    return 2
+
+
+def _result(result: TaskResult, as_json: bool) -> None:
+    if as_json:
+        _json(result.model_dump(mode="json"))
+    elif result.response is not None:
+        sys.stdout.write(result.response)
+        if not result.response.endswith("\n"):
+            sys.stdout.write("\n")
+    else:
+        out.print(result.status)
+    if result.error:
+        _print_diagnostic(result.error)
+    for warning in result.warnings:
+        _print_diagnostic(warning)
+
+
+@app.command()
+def init() -> None:
+    """Choose enabled backends and set up their native worker profiles."""
+
+    def operation() -> int:
+        guard_recursion()
+        if not sys.stdin.isatty() or not sys.stdout.isatty():
+            raise WorkerError(diagnostic("init_requires_terminal"))
+        from drydock_agents.interfaces.init_ui import (
+            choose_action,
+            choose_workers,
+            edit_defaults,
+            worker_summary,
+        )
+
+        supported = {
+            name for name, entry in BACKENDS.items() if entry.adapter is not None
+        }
+        current = load_enabled_backends(supported, override=None)
+        if current is not None:
+            out.print(worker_summary("Enabled on disk: ", current))
+        if (override := os.environ.get(BACKENDS_ENV)) is not None:
+            out.print(
+                f"DRY_WORKER_BACKENDS override for this process: {override or '(none)'}"
+            )
+
+        action = "Set up workers"
+        if current is not None:
+            action = choose_action()
+            if action == "Done":
+                return 0
+
+        disable = action == "Disable workers"
+        discovery = Discovery(BACKENDS)
+        if disable:
+            choices = [(name, None) for name in (current or ())]
+            prompt = "Select workers to disable"
+        else:
+            discovered = asyncio.run(discovery.list_backends())
+            missing = [
+                info.backend
+                for info in discovered
+                if info.backend in (current or ()) and not info.installed
+            ]
+            if missing:
+                out.print(
+                    worker_summary("Enabled on disk but missing from PATH: ", missing)
+                )
+            choices = [
+                (info.backend, info.version) for info in discovered if info.available
+            ]
+            prompt = (
+                "Select workers to enable"
+                if current is None
+                else "Select workers to set up"
+            )
+        if not choices:
+            out.print(
+                "No enabled workers to disable."
+                if disable
+                else "No supported workers found on PATH."
+            )
+            return 0
+        selected = choose_workers(prompt, choices, show_versions=not disable)
+        if not selected:
+            return 0
+
+        def confirm_login(backend: str) -> bool:
+            while True:
+                action = (
+                    typer.prompt(
+                        f"Native sign-in for {backend} (login/skip/cancel)",
+                        default="cancel",
+                    )
+                    .strip()
+                    .lower()
+                )
+                if action in {"login", "skip", "cancel"}:
+                    break
+                out.print("Enter login, skip, or cancel.")
+            if action == "cancel":
+                raise typer.Abort()
+            if action == "skip":
+                out.print(
+                    f"Skipped native sign-in for {backend}. Its profile can be set up separately."
+                )
+                return False
+            return True
+
+        edits = {}
+        if not disable:
+            edits = edit_defaults(
+                {backend: load_backend_defaults(backend) for backend in selected}
+            )
+            for backend in selected:
+                initialize_backend(discovery, backend, confirm_login)
+        if path := update_enabled_backends(
+            supported, selected, disable=disable, defaults_edits=edits
+        ):
+            out.print(f"Saved enabled backends and worker preferences to {path}.")
+        if not disable:
+            out.print(worker_summary("Processed workers: ", selected))
+        return 0
+
+    _command(operation, False)
+
+
+@app.command()
+def backends(
+    as_json: bool = typer.Option(False, "--json", help="Write machine-readable JSON."),
+) -> None:
+    """Report installed harnesses, known versions, and dispatch availability."""
+
+    def operation() -> int:
+        runner = _runner("cli")
+        results = asyncio.run(runner.discovery.list_backends())
+        if as_json:
+            _json([result.model_dump(mode="json") for result in results])
+        else:
+            table = Table("Backend", "Executable", "Version", "Enabled", "Status")
+            for result in results:
+                status = (
+                    "available"
+                    if result.available
+                    else f"{result.reason}. {result.remedy}"
+                )
+                version = (result.version or "unknown") if result.installed else "—"
+                table.add_row(
+                    result.backend,
+                    result.executable,
+                    version,
+                    "yes" if result.enabled else "no",
+                    status,
+                )
+            out.print(table)
+        return 0
+
+    _command(operation, as_json)
+
+
+class InputFormat(StrEnum):
+    TEXT = "text"
+    JSON = "json"
+
+
+@app.command()
+def start(
+    backend: str = typer.Option(..., help="Worker backend from dry-worker backends."),
+    model: str | None = typer.Option(
+        None, help="Override the local harness model for this run."
+    ),
+    effort: str | None = typer.Option(
+        None, help="Override the local harness effort for this run."
+    ),
+    web: bool = typer.Option(
+        False,
+        "--web",
+        help="Allow WebFetch, WebSearch, and Bash curl/wget for this run under native policy.",
+    ),
+    timeout_s: int = typer.Option(
+        TIMEOUT_SECONDS,
+        "--timeout-s",
+        help="Round timeout in seconds, in 300 s steps from 900.",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Write machine-readable JSON."),
+    input_format: InputFormat = typer.Option(
+        InputFormat.TEXT, help="Read task text or a JSON WorkerRequest from stdin."
+    ),
+) -> None:
+    """Read a task from stdin and wait for the first worker response."""
+
+    _run_round(
+        StartRequest,
+        as_json,
+        input_format,
+        backend=backend,
+        model=model,
+        effort=effort,
+        web=web,
+        timeout_s=timeout_s,
+    )
+
+
+@app.command()
+def resume(
+    backend: str = typer.Option(..., help="Backend from the previous result."),
+    session_id: str = typer.Option(..., "--session-id", help="Native session UUID."),
+    workspace: str = typer.Option(
+        ..., help="Absolute workspace path from the previous result."
+    ),
+    model: str | None = typer.Option(None, help="Override the model for this round."),
+    effort: str | None = typer.Option(None, help="Override the effort for this round."),
+    web: bool = typer.Option(False, "--web", help="Request web access for this round."),
+    timeout_s: int = typer.Option(
+        TIMEOUT_SECONDS, "--timeout-s", help="Round timeout in seconds."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Write machine-readable JSON."),
+    input_format: InputFormat = typer.Option(
+        InputFormat.TEXT, help="Read task text or a JSON WorkerRequest from stdin."
+    ),
+) -> None:
+    """Send a follow-up from stdin to the original native session and workspace."""
+    _run_round(
+        ResumeRequest,
+        as_json,
+        input_format,
+        backend=backend,
+        session_id=session_id,
+        workspace=workspace,
+        model=model,
+        effort=effort,
+        web=web,
+        timeout_s=timeout_s,
+    )
+
+
+def _run_round(
+    request_type: type[StartRequest],
+    as_json: bool,
+    input_format: InputFormat,
+    *,
+    backend: str,
+    **options: object,
+) -> None:
+    async def dispatch(runner: Runner, request: StartRequest) -> TaskResult:
+        loop = asyncio.get_running_loop()
+        dispatch_task = asyncio.current_task()
+        assert dispatch_task is not None
+        terminated = False
+
+        def on_terminate() -> None:
+            nonlocal terminated
+            terminated = True
+            dispatch_task.cancel()
+
+        loop.add_signal_handler(signal.SIGTERM, on_terminate)
+        try:
+            return await runner.run(request)
+        except asyncio.CancelledError:
+            if terminated:
+                raise typer.Exit(128 + signal.SIGTERM) from None
+            raise
+        finally:
+            loop.remove_signal_handler(signal.SIGTERM)
+
+    def operation() -> int:
+        runner = _runner("cli")
+        runner.discovery.resolve(backend)
+        try:
+            task = sys.stdin.buffer.read().decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise WorkerError(
+                diagnostic(
+                    "invalid_input", reason="task input must be UTF-8", field="task"
+                )
+            ) from exc
+        worker = (
+            WorkerRequest.model_validate_json(task)
+            if input_format == InputFormat.JSON
+            else WorkerRequest(task=task)
+        )
+        request = request_type.model_validate(
+            {**worker.model_dump(), "backend": backend, **options}
+        )
+        result = asyncio.run(dispatch(runner, request))
+        _result(result, as_json)
+        return 0 if result.status == Status.COMPLETED else 1
+
+    _command(operation, as_json)
+
+
+@app.command()
+def mcp() -> None:
+    """Serve the dry-worker MCP tools over standard input and output."""
+
+    def operation() -> int:
+        runner = _runner("mcp")
+        from drydock_agents.interfaces.mcp_server import serve
+
+        asyncio.run(serve(runner))
+        return 0
+
+    _command(operation, False)
+
+
+def main() -> None:
+    try:
+        code = app(standalone_mode=False)
+    except NoArgsIsHelpError as exc:
+        exc.show()
+        code = exc.exit_code
+    except UsageError as exc:
+        command = exc.ctx.command_path if exc.ctx else "dry-worker"
+        issue = diagnostic(
+            "invalid_cli_usage", reason=exc.format_message(), command=command
+        )
+        code = _report_failure(WorkerError(issue), "--json" in sys.argv[1:])
+    except typer.Abort:
+        code = 1
+    raise SystemExit(code)

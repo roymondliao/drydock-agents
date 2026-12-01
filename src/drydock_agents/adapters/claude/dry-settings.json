@@ -1,0 +1,19 @@
+{
+  "autoMemoryEnabled": false,
+  "claudeMdExcludes": [
+    "**/CLAUDE.md",
+    "**/CLAUDE.local.md",
+    "**/.claude/CLAUDE.md",
+    "**/.claude/CLAUDE.local.md",
+    "**/.claude/rules/**"
+  ],
+  "disableClaudeAiConnectors": true,
+  "enableArtifact": false,
+  "pluginConfigs": {
+    "cc-plugin-agents-md@builtin": {
+      "options": {"instructionFiles": "managed-only"}
+    }
+  },
+  "syncClaudeAiPlugins": false,
+  "syncClaudeAiSkills": false
+}

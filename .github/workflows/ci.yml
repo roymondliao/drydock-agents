@@ -1,0 +1,53 @@
+name: CI
+"on": pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.12.0"
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Run pre-commit checks
+        run: uv run --no-sync pre-commit run --all-files --show-diff-on-failure
+      - name: Build distribution
+        run: uv build --out-dir "$RUNNER_TEMP/dist"
+      - name: Install wheel in a clean environment
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/wheel-env
+        run: |
+          uv sync --locked --no-dev --no-install-project
+          uv pip install --python "$UV_PROJECT_ENVIRONMENT/bin/python" --no-deps "$RUNNER_TEMP"/dist/*.whl
+      - name: Run fixture and installed-wheel tests
+        env:
+          DRY_WORKER_TEST_SKILLS_WHEEL: ${{ runner.temp }}/wheel-env/bin/dry-worker
+        run: uv run --no-sync pytest -q
+
+  plugin-distribution:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.12.0"
+      - name: Verify plugin distribution
+        run: uv run --no-project scripts/sync_plugin_distribution.py --check
