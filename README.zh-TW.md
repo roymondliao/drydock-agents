@@ -10,10 +10,10 @@ Drydock 在私有工作目錄中，以專用 profile 啟動 Claude Code、Codex 
 
 ## 開始使用
 
-準備 `uv`，並先安裝至少一個要用的原生 CLI，讓 `claude`、`codex` 或 `agy` 可以從 PATH 找到。以下命令會從 GitHub 安裝 Drydock，再讓你選擇要啟用的 worker。
+準備 `uv`，並先安裝至少一個要用的原生 CLI，讓 `claude`、`codex` 或 `agy` 可以從 PATH 找到。使用相容的 Python 環境，從 GitHub 安裝 Drydock 後即可選擇要啟用的 worker。[套件設定](pyproject.toml) · [專案 Python 版本](.python-version)
 
 ```sh
-uv tool install --python 3.14.8 'git+https://github.com/roymondliao/drydock-agents.git'
+uv tool install 'git+https://github.com/roymondliao/drydock-agents.git'
 uv tool update-shell
 # 若上一步更新了 PATH，請開啟新的終端再繼續
 dry-worker init
@@ -43,7 +43,7 @@ claude mcp add --transport stdio --scope local dry-worker -- /absolute/path/to/d
 
 開啟新的 Claude Code 互動 session，以 `/mcp` 確認連線、用 `/skills` 查找派工 skill，再輸入 `/dry-worker:dry-worker <派工需求>`。冒號前是註冊的 server 名稱，冒號後是 skill 名稱。Claude Code 會經 MCP 載入指引和所需參考文件。實際派工仍依 worker 啟用清單、工具授權和逐請求 Tasks 能力運作。
 
-MCP skills 為 Claude Code v2.1.331 起的 beta，需要支援的互動介面、模型、Anthropic 直連及帳號與組織政策。請在符合條件的 session 驗證，`claude -p` 和自訂 `ANTHROPIC_BASE_URL` 不支援這項互動功能。[Claude Code 適用條件](https://code.claude.com/docs/en/mcp#where-mcp-skills-are-supported)
+Claude Code 的 MCP skills 需要支援的互動介面、模型、Anthropic 直連及帳號與組織政策。請在符合條件的 session 驗證，`claude -p` 和自訂 `ANTHROPIC_BASE_URL` 不支援這項互動功能。[Claude Code 適用條件](https://code.claude.com/docs/en/mcp#where-mcp-skills-are-supported)
 
 本專案已驗證安裝後的 server 可透過 STDIO 提供 skill 與參考文件。Claude Code 互動 session 的端到端載入與派工仍待實測。[驗收紀錄](changes/20261130_skills_over_mcp/ACCEPTANCE.md)
 
