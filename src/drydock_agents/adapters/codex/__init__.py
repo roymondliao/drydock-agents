@@ -2,11 +2,20 @@ import json
 from pathlib import Path
 
 from drydock_agents.adapters.codex.output import parse_jsonl_result
-from drydock_agents.core.adapter import Adapter, Command, Output, WorkerResult
+from drydock_agents.adapters.codex.workspace_access import (
+    require_scoped_version,
+    round_workspace_args,
+)
+from drydock_agents.core.adapter import (
+    Adapter,
+    Command,
+    Output,
+    WorkerResult,
+)
 from drydock_agents.core.errors import WorkerError, diagnostic
 from drydock_agents.core.execution import run_process
 from drydock_agents.core.profiles import profile_command, profile_diagnostic
-from drydock_agents.core.schemas import TaskResult, response_schema
+from drydock_agents.core.schemas import TaskResult, WorkspaceAccess, response_schema
 
 DRY_FEATURES = (
     "plugins",
@@ -97,8 +106,9 @@ class CodexAdapter(Adapter):
         *,
         session_id: str | None = None,
         mcp_override: tuple[str, ...] = (),
+        workspace_args: tuple[str, ...] = (),
     ) -> tuple[Command, dict]:
-        argv = (task.executable, "exec")
+        argv = (task.executable, "exec", *workspace_args)
         if session_id is not None:
             argv += ("resume",)
         argv += ("--skip-git-repo-check", "--json")
@@ -133,13 +143,29 @@ class CodexAdapter(Adapter):
         }
 
     async def prepare_command(
-        self, task: TaskResult, cwd: Path, *, session_id: str | None = None
+        self,
+        task: TaskResult,
+        cwd: Path,
+        *,
+        session_id: str | None = None,
+        workspace_access: WorkspaceAccess | None = None,
     ) -> tuple[Command, dict]:
+        if workspace_access is not None:
+            require_scoped_version(task)
+        mcp_override = await _mcp_override(task, cwd)
+        workspace_args = await round_workspace_args(
+            task,
+            cwd,
+            session_id=session_id,
+            access=workspace_access,
+            config_args=_config_args((*DRY_SETTINGS, *mcp_override)),
+        )
         return self.command(
             task,
             cwd,
             session_id=session_id,
-            mcp_override=await _mcp_override(task, cwd),
+            mcp_override=mcp_override,
+            workspace_args=workspace_args,
         )
 
     def parse(self, output: Output, task: TaskResult) -> WorkerResult:

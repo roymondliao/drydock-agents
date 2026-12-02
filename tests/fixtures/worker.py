@@ -44,6 +44,18 @@ assert (
 if wire_log := os.environ.get("FIXTURE_WORKER_REQUEST"):
     with Path(wire_log).open("ab") as log:
         log.write(request + b"\n")
+if argv_log := os.environ.get("FIXTURE_WORKER_ARGV"):
+    with Path(argv_log).open("a", encoding="utf-8") as log:
+        log.write(
+            json.dumps(
+                {
+                    "argv": sys.argv[1:],
+                    "cwd": str(Path.cwd()),
+                    "tmpdir": os.environ.get("TMPDIR"),
+                }
+            )
+            + "\n"
+        )
 recovery_setting = os.environ.get("FIXTURE_RECOVERY_DIR")
 recovery_dir = Path(recovery_setting) if recovery_setting else None
 if recovery_dir is not None:

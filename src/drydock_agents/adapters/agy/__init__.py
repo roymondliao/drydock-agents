@@ -3,7 +3,13 @@ from collections.abc import Callable
 from pathlib import Path
 from uuid import UUID
 
-from drydock_agents.core.adapter import Adapter, Command, Output, WorkerResult
+from drydock_agents.core.adapter import (
+    Adapter,
+    Command,
+    Output,
+    WorkerResult,
+    unsupported_workspace_access,
+)
 from drydock_agents.core.errors import (
     Diagnostic,
     WorkerError,
@@ -14,10 +20,11 @@ from drydock_agents.core.errors import (
 )
 from drydock_agents.core.execution import run_process
 from drydock_agents.core.profiles import profile_command, profile_diagnostic
-from drydock_agents.core.schemas import TaskResult, response_schema
+from drydock_agents.core.schemas import TaskResult, WorkspaceAccess, response_schema
 
 WEB_RULES = ("read_url(*)", "execute_url(*)")
 WORKER_ENV = {"DRY_WORKER_DEPTH": "1"}
+SCOPED_VERSIONS = frozenset(("1.5.21", "1.5.22"))
 
 
 def _encode_input(prompt: str) -> str:
@@ -117,7 +124,9 @@ def _failure_detail(native_error: object, stderr: str) -> str:
     return "\n".join(dict.fromkeys(filter(None, (native_error, stderr))))
 
 
-def _global_deny(stdout: bytes) -> tuple[str, ...]:
+def _global_rules(
+    stdout: bytes, *, include_allow: bool
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
     reply = json.loads(stdout)
     if reply["status"] != "SUCCESS" or reply["command"]["name"] != "permissions":
         raise ValueError("No native permissions result")
@@ -129,13 +138,21 @@ def _global_deny(stdout: bytes) -> tuple[str, ...]:
     global_rules = [group for group in groups if group.get("scope") == "global"]
     if len(global_rules) != 1:
         raise ValueError("Expected one CLI global permission scope")
-    deny = global_rules[0].get("deny", [])
-    if not isinstance(deny, list) or not all(isinstance(rule, str) for rule in deny):
-        raise ValueError("Invalid CLI global deny rules")
-    return tuple(deny)
+    scopes = ("deny", "allow") if include_allow else ("deny",)
+    rules = {}
+    for scope in scopes:
+        entries = global_rules[0].get(scope, [])
+        if not isinstance(entries, list) or not all(
+            isinstance(rule, str) for rule in entries
+        ):
+            raise ValueError(f"Invalid CLI global {scope} rules")
+        rules[scope] = tuple(entries)
+    return rules["deny"], rules.get("allow", ())
 
 
-async def _existing_deny(task: TaskResult, cwd: Path) -> tuple[str, ...]:
+async def _existing_permissions(
+    task: TaskResult, cwd: Path, *, include_allow: bool = False
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
     # Override only slash parsing for this read-only native query. Do not surface
     # the permission listing or parse unrelated settings or permission scopes.
     query = Command(
@@ -155,7 +172,7 @@ async def _existing_deny(task: TaskResult, cwd: Path) -> tuple[str, ...]:
     try:
         output = await run_process(profile_command(query, task))
         if output.returncode == 0:
-            return _global_deny(output.stdout)
+            return _global_rules(output.stdout, include_allow=include_allow)
         stderr = output.stderr.decode(errors="replace").strip()
         try:
             native = json.loads(output.stdout)
@@ -187,6 +204,40 @@ async def _existing_deny(task: TaskResult, cwd: Path) -> tuple[str, ...]:
     raise WorkerError(
         diagnostic("agy_permissions_unavailable", backend="agy", detail=detail or None)
     )
+
+
+def _scope_rules(task: TaskResult, access: WorkspaceAccess | None) -> tuple[str, ...]:
+    if access is None:
+        return ()
+    if task.version not in SCOPED_VERSIONS:
+        raise unsupported_workspace_access(
+            task,
+            f"agy {task.version or 'version unknown'} has no verified per-round settings support. "
+            f"Verified versions: {', '.join(sorted(SCOPED_VERSIONS))}.",
+            field="workspace_access.runtime_dirs"
+            if access.runtime_dirs
+            else "workspace_access",
+        )
+    requests = [
+        ("write_file", access.worktree, "worktree"),
+        ("write_file", access.temp_dir, "temp_dir"),
+        *(
+            ("read_file", path, f"runtime_dirs[{index}]")
+            for index, path in enumerate(access.runtime_dirs)
+        ),
+    ]
+    rules = []
+    for operation, directory, field in requests:
+        if directory is None:
+            continue
+        if any(not char.isprintable() or char in r"*?[]\()," for char in directory):
+            raise unsupported_workspace_access(
+                task,
+                "agy requires a literal absolute directory for a sandbox mount.",
+                field=f"workspace_access.{field}",
+            )
+        rules.append(f"{operation}({directory})")
+    return tuple(rules)
 
 
 def _tool_warning(step: dict) -> Diagnostic | None:
@@ -226,7 +277,7 @@ class AgyAdapter(Adapter):
     login_args = ("acp", "--login")
 
     async def check_setup(self, task: TaskResult, cwd: Path) -> None:
-        await _existing_deny(task, cwd)
+        await _existing_permissions(task, cwd)
 
     def command(
         self,
@@ -235,11 +286,13 @@ class AgyAdapter(Adapter):
         *,
         session_id: str | None = None,
         existing_deny: tuple[str, ...] = (),
+        existing_allow: tuple[str, ...] = (),
+        workspace_access: WorkspaceAccess | None = None,
     ) -> tuple[Command, dict]:
         # Adding read_url(*) to allow can override effective sandbox URL
         # restrictions. Web mode relies on the grants already effective in agy.
         dry_deny = ("mcp(*)",) if task.web else ("mcp(*)", *WEB_RULES)
-        deny = tuple(dict.fromkeys((*existing_deny, *dry_deny)))
+        permissions = {"deny": tuple(dict.fromkeys((*existing_deny, *dry_deny)))}
         argv = (
             task.executable,
             "--input-format",
@@ -256,13 +309,18 @@ class AgyAdapter(Adapter):
             argv += (f"--effort={task.effort}",)
         if session_id is not None:
             argv += ("--conversation", session_id)
+        if rules := _scope_rules(task, workspace_access):
+            # --add-dir is retained in the original conversation's workspace.
+            # Derive the mount permissions from this invocation's settings.
+            argv += ("--sandbox",)
+            permissions["allow"] = tuple(dict.fromkeys((*existing_allow, *rules)))
         command = Command(
             argv,
             cwd,
             WORKER_ENV,
             encode_input=_encode_input,
             accept_input=_confirm_conversation(session_id) if session_id else None,
-            session_file=("--settings", json.dumps({"permissions": {"deny": deny}})),
+            session_file=("--settings", json.dumps({"permissions": permissions})),
         )
         return profile_command(command, task), {
             "policy": "native",
@@ -353,9 +411,22 @@ class AgyAdapter(Adapter):
         )
 
     async def prepare_command(
-        self, task: TaskResult, cwd: Path, *, session_id: str | None = None
+        self,
+        task: TaskResult,
+        cwd: Path,
+        *,
+        session_id: str | None = None,
+        workspace_access: WorkspaceAccess | None = None,
     ) -> tuple[Command, dict]:
-        existing_deny = await _existing_deny(task, cwd)
+        rules = _scope_rules(task, workspace_access)
+        existing_deny, existing_allow = await _existing_permissions(
+            task, cwd, include_allow=bool(rules)
+        )
         return self.command(
-            task, cwd, session_id=session_id, existing_deny=existing_deny
+            task,
+            cwd,
+            session_id=session_id,
+            existing_deny=existing_deny,
+            existing_allow=existing_allow,
+            workspace_access=workspace_access,
         )

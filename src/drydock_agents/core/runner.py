@@ -3,6 +3,7 @@ import json
 import os
 import signal
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Literal
 from uuid import uuid4
 
@@ -36,7 +37,11 @@ from drydock_agents.core.settings import (
     load_backend_defaults,
     load_enabled_backends,
 )
-from drydock_agents.core.workspace import create_workspace, resume_workspace
+from drydock_agents.core.workspace import (
+    create_workspace,
+    resolve_workspace_access,
+    resume_workspace,
+)
 
 
 def _raw_response(candidate: object) -> str:
@@ -100,9 +105,8 @@ class Runner:
             raise defaults
         if defaults is None:
             defaults = load_backend_defaults(request.backend)
-        resume = request if isinstance(request, ResumeRequest) else None
         result = TaskResult(
-            round=None if resume else 1,
+            round=None if isinstance(request, ResumeRequest) else 1,
             status=Status.ACCEPTED,
             backend=request.backend,
             executable=executable,
@@ -114,9 +118,7 @@ class Runner:
             timeout_s=request.timeout_s,
             host=self.host,
         )
-        worker = asyncio.create_task(
-            self._perform(discovery, adapter, result, request.message(), resume)
-        )
+        worker = asyncio.create_task(self._perform(discovery, adapter, result, request))
         self._active.add(worker)
         try:
             await worker
@@ -136,9 +138,9 @@ class Runner:
         discovery: Discovery,
         adapter: Adapter,
         result: TaskResult,
-        prompt: str,
-        resume: ResumeRequest | None,
+        request: StartRequest,
     ) -> None:
+        resume = request if isinstance(request, ResumeRequest) else None
         now = asyncio.get_running_loop().time
         started = now()
         deadline = started + result.timeout_s
@@ -152,6 +154,11 @@ class Runner:
         try:
             async with asyncio.timeout_at(deadline):
                 result.status = Status.PREPARING
+                access = (
+                    resolve_workspace_access(request.workspace_access)
+                    if request.workspace_access is not None
+                    else None
+                )
                 select_profile(
                     result, create=self.host == "mcp" and discovery.enabled is not None
                 )
@@ -163,9 +170,29 @@ class Runner:
                 )
                 result.workspace = str(workspace)
                 check_deadline()
-                command, result.permissions = await adapter.prepare_command(
-                    result, workspace, session_id=resume.session_id if resume else None
+                command, permissions = await adapter.prepare_command(
+                    result,
+                    workspace,
+                    session_id=resume.session_id if resume else None,
+                    workspace_access=access,
                 )
+                if access is not None:
+                    if access.temp_dir is not None:
+                        command = replace(
+                            command,
+                            env_overrides=(command.env_overrides or {})
+                            | {"TMPDIR": access.temp_dir},
+                        )
+                    permissions = permissions | {
+                        "workspace_access": {
+                            "worktree": access.worktree,
+                            "temp_dir": access.temp_dir,
+                            "runtime_dirs": access.runtime_dirs,
+                            "test_argv_requested": access.test_argv is not None,
+                        }
+                    }
+                result.permissions = permissions
+                prompt = request.message()
                 check_deadline()
                 result.status = Status.RUNNING
 

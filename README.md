@@ -22,6 +22,16 @@ dry-worker backends --json
 
 In `init`, use the arrow keys to move, Space to select workers, and Enter to confirm. Each worker uses a profile under `~/.drydock-agents/<backend>/`. If sign-in is needed, the worker CLI handles it. The Drydock CLI and MCP server share the saved worker selection for your OS account. [Worker profiles and setup](docs/Worker-Profiles.md)
 
+### Upgrade the CLI
+
+If you installed Drydock with the GitHub URL above, upgrade from the same source after the changes you want reach the default branch.
+
+```sh
+uv tool upgrade drydock-agents
+```
+
+If you pinned a tag or commit at installation, run `uv tool install` again with the new Git ref. Update any separately installed host plugin through its own installer. [Plugin update instructions](plugins/README.md)
+
 ### Install the dispatch skill with Vercel Skills
 
 From the project where you use your main agent, run:

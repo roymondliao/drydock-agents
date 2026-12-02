@@ -3,12 +3,14 @@ import json
 import pytest
 from pydantic import ValidationError
 
+from drydock_agents.core.errors import validation_error
 from drydock_agents.core.runner import Runner
 from drydock_agents.core.schemas import (
     StartRequest,
     Status,
     TaskResult,
     WorkerRequest,
+    WorkspaceAccess,
     response_schema,
 )
 
@@ -23,12 +25,38 @@ def test_worker_message_keeps_only_round_input():
         backend="claude",
         web=True,
         model="fixture",
+        workspace_access=WorkspaceAccess(worktree="/project checkout"),
     )
     assert json.loads(request.message()) == {
         "task": task,
         "context": "@missing.txt",
         "requirements": [" first ", "second"],
     }
+
+
+@pytest.mark.parametrize(
+    ("access", "field"),
+    [
+        ({}, "worktree"),
+        ({"worktree": "relative"}, "worktree"),
+        ({"worktree": "/bad\0path"}, "worktree"),
+        ({"worktree": 123}, "worktree"),
+        ({"worktree": "/repo", "temp_dir": "relative"}, "temp_dir"),
+        ({"worktree": "/repo", "runtime_dirs": "/runtime"}, "runtime_dirs"),
+        ({"worktree": "/repo", "runtime_dirs": ["/ok", 7]}, "runtime_dirs[1]"),
+        ({"worktree": "/repo", "test_argv": "pytest"}, "test_argv"),
+        ({"worktree": "/repo", "test_argv": []}, "test_argv"),
+        ({"worktree": "/repo", "test_argv": [" "]}, "test_argv"),
+        ({"worktree": "/repo", "test_argv": ["pytest", "bad\0arg"]}, "test_argv[1]"),
+        ({"worktree": "/repo", "extra": True}, "extra"),
+    ],
+)
+def test_workspace_access_validation_reports_nested_field(access, field):
+    with pytest.raises(ValidationError) as rejected:
+        StartRequest(backend="claude", task="ok", workspace_access=access)
+    error = validation_error(rejected.value).error
+    assert error.code == "invalid_input"
+    assert error.field == f"workspace_access.{field}"
 
 
 @pytest.mark.parametrize(

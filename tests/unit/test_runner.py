@@ -1,10 +1,12 @@
 import asyncio
 import json
+import os
 import signal
 import sys
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -14,13 +16,195 @@ from drydock_agents.core import runner as runner_module
 from drydock_agents.core.adapter import Output, WorkerResult
 from drydock_agents.core.errors import WorkerError, diagnostic
 from drydock_agents.core.runner import Runner
-from drydock_agents.core.schemas import ResumeRequest, StartRequest, Status, TaskResult
+from drydock_agents.core.schemas import (
+    ResumeRequest,
+    StartRequest,
+    Status,
+    TaskResult,
+    WorkspaceAccess,
+)
 from drydock_agents.core.settings import Settings
 
 
 @pytest.fixture
 def runner(fixture_env):
     return Runner(Settings.load(), BACKENDS, "fixture")
+
+
+@pytest.mark.asyncio
+async def test_reaped_process_keeps_exit_code_when_group_access_is_revoked(monkeypatch):
+    process = Mock(spec=asyncio.subprocess.Process, pid=123, returncode=0)
+    process.wait = AsyncMock(return_value=0)
+    monkeypatch.setattr(
+        execution, "_signal_group", Mock(side_effect=[True, PermissionError()])
+    )
+    assert await execution._reap_group(process) == 0
+
+
+@pytest.mark.asyncio
+async def test_invalid_workspace_directories_reject_before_preparation(
+    runner, tmp_path
+):
+    regular_file = tmp_path / "file"
+    regular_file.touch()
+    cases = [
+        ({"worktree": str(tmp_path / "missing")}, "worktree"),
+        ({"temp_dir": str(regular_file)}, "temp_dir"),
+        ({"runtime_dirs": [str(tmp_path), str(regular_file)]}, "runtime_dirs[1]"),
+    ]
+    for options, field in cases:
+        request = StartRequest(
+            backend="claude",
+            task="never dispatched",
+            workspace_access=WorkspaceAccess.model_validate(
+                {"worktree": str(tmp_path), **options}
+            ),
+        )
+        result = await runner.run(request)
+        assert result.status == Status.FAILED
+        assert result.error.code == "invalid_input"
+        assert result.error.field == f"workspace_access.{field}"
+        assert result.exit_code is None
+    assert not runner.settings.workspace_root.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("backend", "field"),
+    (
+        ("claude", "workspace_access.worktree"),
+        ("codex", "workspace_access"),
+        ("agy", "workspace_access.runtime_dirs"),
+    ),
+)
+async def test_unsupported_workspace_access_rejects_before_launch(
+    runner, tmp_path, backend, field
+):
+    executable = tmp_path / "bin" / backend
+    if backend != "claude":
+        executable.symlink_to(tmp_path / "bin" / "claude")
+    worktree = tmp_path / "project*"
+    worktree.mkdir()
+    result = await runner.run(
+        StartRequest(
+            backend=backend,
+            task="never dispatched",
+            workspace_access=WorkspaceAccess(
+                worktree=str(worktree), runtime_dirs=[str(tmp_path)]
+            ),
+        )
+    )
+    assert result.status == Status.FAILED
+    assert result.error.code == "workspace_access_unsupported"
+    assert result.error.backend == backend
+    assert result.error.field == field
+    assert result.exit_code is None and result.permissions is None
+    assert list(Path(result.workspace).iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_workspace_access_is_isolated_per_round(runner, tmp_path, monkeypatch):
+    monkeypatch.setenv("FIXTURE_SESSION_CONTINUATION", "1")
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    initial = await runner.run(StartRequest(task="initial", backend="claude"))
+    binding = {"session_id": initial.session_id, "workspace": initial.workspace}
+    worktrees, temps, runtimes = [
+        [tmp_path / f"{kind} {round_name}" for round_name in ("A", "B")]
+        for kind in ("worktree", "temp", "runtime")
+    ]
+    for directory in worktrees + temps + runtimes:
+        directory.mkdir()
+    worktree_link = tmp_path / "checkout link"
+    worktree_link.symlink_to(worktrees[0], target_is_directory=True)
+    runtime_link = tmp_path / "runtime link"
+    runtime_link.symlink_to(runtimes[1], target_is_directory=True)
+    adapter = runner.discovery.backends["claude"].adapter
+    original_prepare = adapter.prepare_command
+    prepared = {}
+    launched = {}
+    barrier = asyncio.Barrier(2)
+
+    async def prepare(task, cwd, *, session_id, workspace_access):
+        prepared[str(cwd)] = (session_id, workspace_access)
+        return await original_prepare(task, cwd, session_id=session_id)
+
+    async def process(command, prompt, *, on_exit):
+        message = json.loads(prompt)
+        launched[message["task"]] = (command, message)
+        if message["task"] in ("A", "B"):
+            await barrier.wait()
+        output = Output(b"", b"", 0)
+        on_exit(output)
+        return output
+
+    monkeypatch.setattr(adapter, "prepare_command", prepare)
+    monkeypatch.setattr(runner_module, "run_process", process)
+    monkeypatch.setattr(
+        adapter,
+        "parse",
+        lambda *_: WorkerResult(
+            session_id=initial.session_id,
+            candidate_response={"answer": "ok", "artifacts": []},
+        ),
+    )
+    requests = [
+        StartRequest(
+            task="A",
+            backend="claude",
+            workspace_access=WorkspaceAccess(
+                worktree=str(worktree_link),
+                temp_dir=str(temps[0]),
+                runtime_dirs=[str(runtime_link), str(runtimes[0]), str(runtimes[1])],
+                test_argv=["pytest", ""],
+            ),
+        ),
+        ResumeRequest(
+            task="B",
+            backend="claude",
+            **binding,
+            workspace_access=WorkspaceAccess(
+                worktree=str(worktrees[1]), temp_dir=str(temps[1])
+            ),
+        ),
+    ]
+    async with asyncio.timeout(5):
+        results = await asyncio.gather(*(runner.run(request) for request in requests))
+    for index, (request, result) in enumerate(zip(requests, results, strict=True)):
+        command, prompt = launched[request.task]
+        session_id, access = prepared[result.workspace]
+        assert result.status == Status.COMPLETED
+        assert result.session_id == initial.session_id
+        assert session_id == getattr(request, "session_id", None)
+        assert command.cwd == Path(result.workspace)
+        assert command.cwd != worktrees[index].resolve()
+        assert prompt == {"task": request.task}
+        assert access.worktree == str(worktrees[index].resolve())
+        assert (
+            command.env_overrides["TMPDIR"]
+            == access.temp_dir
+            == str(temps[index].resolve())
+        )
+        assert command.env_overrides["CLAUDE_CONFIG_DIR"] == result.config_dir
+        assert access.runtime_dirs == (
+            [str(path.resolve()) for path in reversed(runtimes)] if index == 0 else []
+        )
+        assert access.test_argv == (["pytest", ""] if index == 0 else None)
+        assert result.permissions["workspace_access"] == {
+            "worktree": access.worktree,
+            "temp_dir": access.temp_dir,
+            "runtime_dirs": access.runtime_dirs,
+            "test_argv_requested": index == 0,
+        }
+    assert results[1].workspace == initial.workspace
+    baseline = await runner.run(
+        ResumeRequest(task="baseline", backend="claude", **binding)
+    )
+    assert baseline.status == Status.COMPLETED
+    assert baseline.workspace == initial.workspace
+    assert prepared[baseline.workspace] == (initial.session_id, None)
+    assert "workspace_access" not in baseline.permissions
+    assert "TMPDIR" not in launched["baseline"][0].env_overrides
+    assert os.environ["TMPDIR"] == str(tmp_path)
 
 
 @pytest.mark.asyncio

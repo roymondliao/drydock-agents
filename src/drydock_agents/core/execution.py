@@ -1,7 +1,7 @@
 import asyncio
 import os
 import signal
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from tempfile import NamedTemporaryFile
 
@@ -21,13 +21,22 @@ def _signal_group(group: int, sig: int) -> bool:
 
 
 async def _reap_group(process: asyncio.subprocess.Process) -> int:
-    if _signal_group(process.pid, signal.SIGTERM):
+    def signal_group(sig: int) -> bool:
+        try:
+            return _signal_group(process.pid, sig)
+        except PermissionError:
+            # The host can revoke group access after reaping its leader.
+            if process.returncode is None:
+                raise
+            return False
+
+    if signal_group(signal.SIGTERM):
         loop = asyncio.get_running_loop()
         deadline = loop.time() + TERMINATION_GRACE
-        while _signal_group(process.pid, 0):
+        while signal_group(0):
             remaining = deadline - loop.time()
             if remaining <= 0:
-                _signal_group(process.pid, signal.SIGKILL)
+                signal_group(signal.SIGKILL)
                 break
             await asyncio.sleep(min(0.05, remaining))
     return await process.wait()
@@ -68,7 +77,29 @@ async def _exchange(
     process: asyncio.subprocess.Process,
     payload: bytes,
     accept_input: Callable[[bytes], bool] | None,
+    exchange_input: Callable[
+        [asyncio.StreamReader, asyncio.StreamWriter], Awaitable[bytes]
+    ]
+    | None = None,
 ) -> tuple[bytes, bytes]:
+    if exchange_input is not None:
+        stdin, stdout_reader, stderr_reader = (
+            process.stdin,
+            process.stdout,
+            process.stderr,
+        )
+        assert stdin and stdout_reader and stderr_reader
+
+        async def exchange() -> bytes:
+            try:
+                reply = await exchange_input(stdout_reader, stdin)
+            finally:
+                stdin.close()
+            await stdout_reader.read()
+            return reply
+
+        output, errors = await asyncio.gather(exchange(), stderr_reader.read())
+        return output, errors
     if accept_input is None:
         return await process.communicate(payload)
 
@@ -157,7 +188,9 @@ async def _run_process(
         await _await_cleanup(asyncio.create_task(reap_late_launch()))
         raise
 
-    io = asyncio.create_task(_exchange(process, payload, command.accept_input))
+    io = asyncio.create_task(
+        _exchange(process, payload, command.accept_input, command.exchange_input)
+    )
     try:
         await asyncio.shield(io)
     finally:

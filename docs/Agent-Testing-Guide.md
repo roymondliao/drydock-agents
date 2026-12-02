@@ -28,6 +28,7 @@ DRY_WORKER_TEST_NATIVE_CLAUDE=0 DRY_WORKER_TEST_NATIVE_CODEX=0 \
 - 要測已安裝的 plugin 或真實 host，記錄該 host 版本、啟動模式及 wire／工具事件。實際操作者在原生表單勾選並確認，才算人工 UI 接受流程通過。STDIO fixture 成功、headless 自動取消與 host 發現工具可分別驗收。[首次設定驗收紀錄](../changes/20261130_mcp_worker_onboarding/ACCEPTANCE.md)
 - 自動比對 JSON、模擬模型、檢查 PID 等邏輯應沿用 repo 的測試或驗收 driver。需要執行 worker 產出的程式時先檢閱產物，在任務允許的隔離環境執行。檢驗檔案交付時實際讀取 workspace 的產物。
 - 固定答案格式的原生驗收以同一 backend 的 start/resume 成對核對。記下使用的 schema 旗標、原生終態欄位與型別、可信 binding 和受阻位置。[Worker I/O 重跑指令與紀錄](../changes/20261201_worker_io_contract/ACCEPTANCE.md)
+- 驗收逐輪 workspace 授權時，使用兩個獨立 checkout、可寫暫存目錄及一個未授權探針路徑。比對 CLI 和 MCP 的 argv、設定、binding 與欄位診斷。記下 native 工具的工作目錄、`TMPDIR`、實際測試命令和退出碼。[Workspace access 重跑指令與紀錄](../changes/20261202_worker_workspace_permissions/ACCEPTANCE.md)
 
 ## 回報格式
 

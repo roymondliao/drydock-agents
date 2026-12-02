@@ -1,10 +1,11 @@
-from collections.abc import Callable
+from asyncio import StreamReader, StreamWriter
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from drydock_agents.core.errors import Diagnostic
-from drydock_agents.core.schemas import TaskResult
+from drydock_agents.core.errors import Diagnostic, WorkerError, diagnostic
+from drydock_agents.core.schemas import TaskResult, WorkspaceAccess
 
 
 @dataclass(frozen=True)
@@ -17,6 +18,9 @@ class Command:
     session_file: tuple[str, str] | None = None
     env_remove: frozenset[str] = frozenset()
     session_file_index: int | None = None
+    exchange_input: Callable[[StreamReader, StreamWriter], Awaitable[bytes]] | None = (
+        None
+    )
 
 
 @dataclass(frozen=True)
@@ -48,8 +52,37 @@ class Adapter(Protocol):
     ) -> tuple[Command, dict]: ...
 
     async def prepare_command(
-        self, task: TaskResult, cwd: Path, *, session_id: str | None = None
+        self,
+        task: TaskResult,
+        cwd: Path,
+        *,
+        session_id: str | None = None,
+        workspace_access: WorkspaceAccess | None = None,
     ) -> tuple[Command, dict]:
+        reject_workspace_access(task, workspace_access)
         return self.command(task, cwd, session_id=session_id)
 
     def parse(self, output: Output, task: TaskResult) -> WorkerResult: ...
+
+
+def reject_workspace_access(
+    task: TaskResult, workspace_access: WorkspaceAccess | None
+) -> None:
+    if workspace_access is not None:
+        raise unsupported_workspace_access(
+            task, "Per-round workspace access is not implemented for this adapter."
+        )
+
+
+def unsupported_workspace_access(
+    task: TaskResult, detail: str, *, field: str = "workspace_access"
+) -> WorkerError:
+    return WorkerError(
+        diagnostic(
+            "workspace_access_unsupported",
+            backend=task.backend,
+            field=field,
+            layer="adapter",
+            detail=detail,
+        )
+    )

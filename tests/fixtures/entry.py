@@ -8,16 +8,22 @@ from unittest.mock import patch
 
 from drydock_agents.adapters.claude import ClaudeAdapter
 from drydock_agents.core import profiles
+from drydock_agents.core.adapter import reject_workspace_access
 from drydock_agents.core.discovery import Backend
 from drydock_agents.interfaces import cli
 
 
 class FixtureAdapter(ClaudeAdapter):
-    async def prepare_command(self, task, cwd, *, session_id=None):
+    async def prepare_command(
+        self, task, cwd, *, session_id=None, workspace_access=None
+    ):
+        reject_workspace_access(task, workspace_access)
         return self.command(task, cwd, session_id=session_id)
 
-    def command(self, task, cwd, *, session_id=None):
-        command, metadata = super().command(task, cwd, session_id=session_id)
+    def command(self, task, cwd, *, session_id=None, workspace_access=None):
+        command, metadata = super().command(
+            task, cwd, session_id=session_id, workspace_access=workspace_access
+        )
         script = Path(__file__).with_name("worker.py")
         return replace(
             command, argv=(sys.executable, str(script), *command.argv[1:])
