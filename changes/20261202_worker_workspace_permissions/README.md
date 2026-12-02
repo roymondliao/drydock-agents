@@ -29,7 +29,19 @@ Main agent 可以在一次派工中指定已授權的專案 worktree，讓 worke
 | --- | --- |
 | Codex | 使用 `--sandbox workspace-write` 搭配 `--add-dir <worktree>`，按需加入已授權的暫存目錄。遵守 host 與原生管理政策。 [Codex CLI 參數](https://learn.chatgpt.com/docs/cli/reference) |
 | Claude Code | 使用 `--add-dir <worktree>` 和限定該目錄的 `--allowedTools` Edit 規則。需要 Bash 時，另提供範圍明確的測試指令權限。 [Claude Code 權限規則](https://code.claude.com/docs/en/permissions) |
-| agy | 使用 `--add-dir` 傳入本輪工作目錄與已授權的 runtime 目錄。用原生 sandbox 驗證實際的直譯器路徑及測試工作目錄。 [Antigravity CLI terminal sandbox](https://antigravity.google/docs/sandbox?tab=cli) |
+| agy | 使用 `--add-dir` 傳入本輪工作目錄。外部 runtime 採逐輪的限路徑規則，並驗證實際的直譯器路徑及測試工作目錄。 [Antigravity CLI terminal sandbox](https://antigravity.google/docs/sandbox?tab=cli) |
+
+## 設計與實作任務
+
+[LLD](LLD.md) 定義共用欄位、各 adapter 的原生參數、續接與驗收矩陣。
+
+| 任務 | 交付範圍 | 前置任務 |
+| --- | --- | --- |
+| [TASK-001](TASK-001-core-workspace-access.md) | 共用 request、路徑驗證與 Runner 接線 | — |
+| [TASK-002](TASK-002-codex-workspace-access.md) | Codex 寫入範圍及續接替換 | TASK-001 |
+| [TASK-003](TASK-003-claude-workspace-access.md) | Claude Code 目錄、Edit 與測試指令 | TASK-001 |
+| [TASK-004](TASK-004-agy-workspace-access.md) | agy 目錄、暫存與外部 runtime | TASK-001 |
+| [TASK-005](TASK-005-cli-mcp-acceptance.md) | CLI、MCP 與原生驗收 | TASK-001 至 TASK-004 |
 
 ## 驗收條件
 
