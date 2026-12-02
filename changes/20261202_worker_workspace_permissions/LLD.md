@@ -52,9 +52,9 @@ CLI 的 `start` 和 `resume` 新增 `--worktree`、`--temp-dir`、可重複的 `
 
 ### Codex
 
-首輪使用 `codex exec --sandbox workspace-write --add-dir <worktree>`，若指定 `temp_dir` 再傳一個 `--add-dir`。必要時透過 `-c shell_environment_policy.set.TMPDIR=<TOML 字串>` 讓 agent shell 取得該值。runtime 使用原生 sandbox 的讀取權限。既有 dry 設定、MCP 查詢與 output schema 仍走原先的接線。[Codex adapter](../../src/drydock_agents/adapters/codex/__init__.py#L93) · [Codex CLI 參數](https://learn.chatgpt.com/docs/cli/reference) · [環境設定參考](https://learn.chatgpt.com/docs/config-file/config-reference)
+Codex 0.172.0 以 `-c default_permissions=<名稱>` 和一次性的 `permissions.<名稱>` 設定執行 scoped round。該原生 profile 擴充 `:workspace`，使用本輪 worktree、暫存目錄和已生效的基準 roots。暫存排除規則使用 TOML inline table，`shell_environment_policy.set.TMPDIR` 傳入指定的暫存目錄。runtime 使用原生 sandbox 的讀取權限。既有 dry 設定、MCP 查詢與 output schema 沿用原先流程。[Codex adapter](../../src/drydock_agents/adapters/codex/__init__.py) · [原生 permissions profiles](https://learn.chatgpt.com/docs/permissions)
 
-Codex 0.172.0 的 `exec resume` 子命令以外層 `exec` 的位置接收 `--sandbox` 和 `--add-dir`。原始碼會把 `--add-dir` 追加到原生回傳的 `runtime_workspace_roots`，因此續接需用可替換的 scope。先驗證逐次 `-c sandbox_workspace_write.writable_roots=<本輪陣列>`，搭配明確的有效 sandbox。無外部授權時，須恢復專用 profile 的基準政策，排除先前由 Drydock 注入的目錄。原始碼顯示空陣列能觸發 roots replacement 的路徑限於有效的 `workspace-write` 模式，唯讀基準必須另外驗證。實作前做同一 session 的 A → B → 省略授權對照。若只能追加、無法可靠縮小或恢復範圍，該原生版本的 Codex worktree 功能保持未啟用，既有普通派工可繼續使用。[Codex 0.172.0 resume roots](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/exec/src/lib.rs#L1117-L1129) · [Codex 0.172.0 原生 reset 路徑](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/exec/src/lib.rs#L1611-L1671)
+基準取自 app-server 的 ephemeral `thread/start`，因此空 profile 也能依當前 cwd 取得原生衍生的有效 sandbox。Scoped round 的 profile 定義只在該次 argv 存在。續接帶新 scope 時重新傳送定義。省略 scope 時以 `thread/resume` 做無模型回合的準備檢查，只有原生回報缺少該次授權專屬的 profile ID 才還原基準。原生具名基準使用原生 ID，legacy 基準使用 `--sandbox <mode>` 和明確的 `sandbox_workspace_write.writable_roots`。兩種接線都保有既有 session 和私有 cwd。普通續接沿用既有 exec 參數及診斷。省略輪由原生 profile 載入失敗阻止舊授權繼續生效；Drydock 不建立本地 marker 或鎖。[實作](../../src/drydock_agents/adapters/codex/workspace_access.py) · [原生對照結果](ACCEPTANCE.md)
 
 ### Claude Code
 
@@ -64,9 +64,9 @@ Codex 0.172.0 的 `exec resume` 子命令以外層 `exec` 的位置接收 `--san
 
 ### agy
 
-重複使用 `--add-dir` 加入 worktree 和明確可寫的暫存目錄。runtime 優先透過現有單一 session `--settings <file>` 加入限定絕對路徑的 `permissions.allow` `read_file(...)`。原生文件指出該規則將路徑作為唯讀的 shell sandbox 內容。若原生 settings 會替換同欄位的陣列，沿用 `/permissions` 的 CLI global scope 查詢，只讀取並合併受影響的 allow 規則，保留既有全域 deny、dry deny 與其他原生政策。[agy adapter](../../src/drydock_agents/adapters/agy/__init__.py#L120) · [Antigravity CLI permissions integration](https://antigravity.google/docs/sandbox?tab=cli#cli-permissions-integration)
+Scoped round 啟用 `--sandbox`。agy 透過既有的一次性 `--settings <file>` 傳入 worktree／暫存目錄的精確 `write_file(...)`，以及 runtime 的精確 `read_file(...)`。曾用 `--add-dir` 加入的 worktree 在續接後仍可寫入，因此採用一次性 mount 規則表達本輪授權。前置 `/permissions` 查詢保留 CLI global deny，並在注入本輪目錄規則時讀取與合併 CLI global allow。續接的原生 ID 確認仍先於 prompt。[agy adapter](../../src/drydock_agents/adapters/agy/__init__.py) · [Antigravity CLI permissions integration](https://antigravity.google/docs/sandbox?tab=cli#cli-permissions-integration)
 
-現有實測證明，把 uv Python 目錄加入 workspace 能啟動 `python --version`。唯讀 `read_file` 能否啟動直譯器、載入 library 並跑完測試仍須原生驗收。這個驗收也需在加入額外 runtime 目錄後，確認測試 cwd 指向 worktree。維持 agy 的原生 command 核准機制，因為它的 `command` allow 規則也可能允許在 sandbox 外執行。缺少可用的唯讀 runtime 行為時，交付具體診斷並將該組合列為待支援。[Antigravity CLI terminal sandbox](https://antigravity.google/docs/sandbox?tab=cli)
+agy 1.5.21 的 shell sandbox 拒絕 `read_file(<目錄>/**)`，精確目錄規則可讓 worktree 外的 uv Python 啟動、載入 library 並從正確 cwd 跑完測試。寫入 runtime 的探針由原生 sandbox 拒絕。測試指令依原生 command 核准機制執行。[原生對照結果](ACCEPTANCE.md)
 
 ## 5. 結果與診斷
 

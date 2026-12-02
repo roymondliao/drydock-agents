@@ -1,10 +1,12 @@
 import json
+from pathlib import Path
 
 import pytest
 
 from drydock_agents.adapters.claude import ClaudeAdapter
 from drydock_agents.core.adapter import Output
-from drydock_agents.core.schemas import Status, TaskResult
+from drydock_agents.core.errors import WorkerError
+from drydock_agents.core.schemas import Status, TaskResult, WorkspaceAccess
 
 
 @pytest.fixture
@@ -24,6 +26,34 @@ def task():
 
 def output(data, returncode=0):
     return Output(json.dumps(data, ensure_ascii=False).encode(), b"", returncode)
+
+
+@pytest.mark.parametrize(
+    ("worktree", "argument", "field"),
+    [
+        ("/project*", "safe", "worktree"),
+        ("/project[ab]", "safe", "worktree"),
+        ("/project),Bash(*)", "safe", "worktree"),
+        ("/project", "*", "test_argv[1]"),
+        ("/project", "a && b", "test_argv[1]"),
+        ("/project", "$(echo)", "test_argv[1]"),
+        ("/project", "test:*", "test_argv[1]"),
+        ("/project", "line\nbreak", "test_argv[1]"),
+    ],
+)
+def test_workspace_rules_reject_permission_metacharacters(
+    task, worktree, argument, field
+):
+    with pytest.raises(WorkerError) as rejected:
+        ClaudeAdapter().command(
+            task,
+            Path("/private"),
+            workspace_access=WorkspaceAccess(
+                worktree=worktree, test_argv=["pytest", argument]
+            ),
+        )
+    assert rejected.value.error.code == "workspace_access_unsupported"
+    assert rejected.value.error.field == f"workspace_access.{field}"
 
 
 def test_native_json_preserves_full_response_and_session_errors(task):
@@ -67,6 +97,35 @@ def test_native_json_preserves_full_response_and_session_errors(task):
     assert rejected.error.detail == "No access to model Sonnet"
     assert task.model is not None and task.model in rejected.error.message
     assert rejected.error.remedy
+
+
+@pytest.mark.parametrize("tool", ("Write", "Edit"))
+def test_native_file_denial_keeps_requested_path(task, tool):
+    outcome = ClaudeAdapter().parse(
+        output(
+            {
+                "type": "result",
+                "subtype": "success",
+                "session_id": "7bd743e7-c4a3-425c-9d0d-87cf5f6737a0",
+                "permission_denials": [
+                    {
+                        "tool_name": tool,
+                        "tool_use_id": "toolu_file",
+                        "tool_input": {"file_path": "/repo with spaces/file.py"},
+                        "reason": "Path is outside the allowed working directories",
+                    }
+                ],
+            }
+        ),
+        task,
+    )
+    (warning,) = outcome.warnings
+    assert warning.code == "tool_permission_denied"
+    assert warning.detail == (
+        "Requested path: /repo with spaces/file.py\n"
+        "Harness reason: Path is outside the allowed working directories\n"
+        "Tool call ID: toolu_file"
+    )
 
 
 @pytest.mark.parametrize("web", [False, True])

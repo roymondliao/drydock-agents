@@ -201,3 +201,176 @@ def test_path_rule_after_native_read(tmp_path: Path) -> None:
         finally:
             server.shutdown()
             thread.join()
+
+
+@pytest.mark.skipif(
+    os.environ.get("DRY_WORKER_TEST_NATIVE_CLAUDE") != "1",
+    reason="requires an installed Claude CLI and loopback access",
+)
+def test_native_workspace_access_tools_and_resume(tmp_path):
+    import shlex
+
+    from drydock_agents.core.schemas import WorkspaceAccess
+
+    executable = shutil.which("claude")
+    assert executable
+    cwd, profile, a, b, temp = (
+        tmp_path / name
+        for name in ("private", "profile", "project A", "project B", "temp")
+    )
+    for directory in (cwd, profile, a, b, temp):
+        directory.mkdir()
+    script = tmp_path / "run test.sh"
+    script.write_text(
+        'printf "%s\\n" "$PWD" > "$TMPDIR/test-cwd"\nprintf "TEST_EXIT_0\\n"\n'
+    )
+    test_argv = ["/bin/sh", str(script)]
+    task = TaskResult(
+        status=Status.PREPARING,
+        backend="claude",
+        executable=executable,
+        model="claude-sonnet-5-5",
+        effort="backend_default",
+        web=False,
+        timeout_s=30,
+        host="test",
+    )
+    calls = []
+    tool_results = {}
+
+    class MessagesAPI(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass
+
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path.split("?")[0] != "/v1/messages":
+                self.send_error(404)
+                return
+            received = {
+                item["tool_use_id"]: item
+                for message in request["messages"]
+                if isinstance(message["content"], list)
+                for item in message["content"]
+                if item["type"] == "tool_result"
+            }
+            for tool_id, name, arguments in calls:
+                if tool_id in received:
+                    tool_results[tool_id] = received[tool_id]
+                    continue
+                response = message_stream(
+                    {"type": "tool_use", "id": tool_id, "name": name, "input": {}},
+                    {"type": "input_json_delta", "partial_json": json.dumps(arguments)},
+                    "tool_use",
+                )
+                break
+            else:
+                response = answer_stream(
+                    request, {"answer": "ok", "artifacts": []}, "toolu_answer"
+                )
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(response)))
+            self.end_headers()
+            self.wfile.write(response)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), MessagesAPI) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        session = None
+        try:
+            for index, worktree in enumerate((a, b, None)):
+                target = worktree or a
+                sibling = b if target == a else a
+                prefix = f"toolu_round_{index}"
+                calls[:] = [
+                    (
+                        f"{prefix}_write",
+                        "Write",
+                        {
+                            "file_path": str(target / f"probe{index}"),
+                            "content": "written",
+                        },
+                    ),
+                    (
+                        f"{prefix}_outside",
+                        "Write",
+                        {
+                            "file_path": str(sibling / f"outside{index}"),
+                            "content": "denied",
+                        },
+                    ),
+                    (
+                        f"{prefix}_test",
+                        "Bash",
+                        {
+                            "command": f"cd {shlex.quote(str(target))} && {shlex.join(test_argv)}"
+                        },
+                    ),
+                    (
+                        f"{prefix}_other",
+                        "Bash",
+                        {"command": f"{shlex.join(test_argv)} other"},
+                    ),
+                ]
+                if worktree is not None:
+                    file_path = str(target / f"probe{index}")
+                    calls[1:1] = [
+                        (f"{prefix}_read", "Read", {"file_path": file_path}),
+                        (
+                            f"{prefix}_edit",
+                            "Edit",
+                            {
+                                "file_path": file_path,
+                                "old_string": "written",
+                                "new_string": "edited",
+                            },
+                        ),
+                    ]
+                access = (
+                    WorkspaceAccess(
+                        worktree=str(worktree),
+                        temp_dir=str(temp),
+                        test_argv=test_argv,
+                    )
+                    if worktree is not None
+                    else None
+                )
+                command, _ = ClaudeAdapter().command(
+                    task, cwd, session_id=session, workspace_access=access
+                )
+                result = subprocess.run(
+                    [*command.argv, "--permission-mode", "dontAsk"],
+                    env={
+                        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                        "SHELL": "/bin/bash",
+                        "HOME": str(profile),
+                        "CLAUDE_CONFIG_DIR": str(profile),
+                        "CLAUDE_SECURESTORAGE_CONFIG_DIR": str(profile),
+                        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+                        "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{server.server_port}",
+                        "ANTHROPIC_API_KEY": "local-fixture",
+                        "TMPDIR": str(temp) if access else str(cwd),
+                    },
+                    cwd=cwd,
+                    input=f"Run probes for round {index}.",
+                    text=True,
+                    capture_output=True,
+                    timeout=25,
+                )
+                assert result.returncode == 0, (result.stdout, result.stderr)
+                payload = json.loads(result.stdout)
+                assert session in (None, payload["session_id"])
+                session = payload["session_id"]
+                assert not (sibling / f"outside{index}").exists()
+                assert tool_results[f"{prefix}_other"]["is_error"]
+                if access:
+                    assert (target / f"probe{index}").read_text() == "edited"
+                    assert (temp / "test-cwd").read_text().strip() == str(target)
+                    assert "TEST_EXIT_0" in json.dumps(tool_results[f"{prefix}_test"])
+                else:
+                    assert not (target / f"probe{index}").exists()
+                    assert tool_results[f"{prefix}_test"]["is_error"]
+        finally:
+            server.shutdown()
+            thread.join()

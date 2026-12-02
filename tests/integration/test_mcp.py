@@ -55,6 +55,55 @@ async def test_required_tasks_handshake_handle_and_result(
 
 
 @pytest.mark.asyncio
+async def test_tasks_workspace_access_schema_and_rejection(
+    fixture_env, fixture_entry, worker_cli, monkeypatch
+):
+    launch_log = fixture_env / "launches.txt"
+    monkeypatch.setenv("FIXTURE_LAUNCH_LOG", str(launch_log))
+    glob_path = fixture_env / "checkout*"
+    glob_path.mkdir()
+    async with mcp_stdio(fixture_entry, fixture_env) as mcp:
+        listing = (await mcp.request("tools/list", {}))["result"]["tools"]
+        for tool in listing:
+            if tool["name"] in ("start", "resume"):
+                access_schema = tool["inputSchema"]["properties"]["workspace_access"]
+                (scope_schema,) = (
+                    entry
+                    for entry in access_schema["anyOf"]
+                    if entry["type"] == "object"
+                )
+                assert scope_schema["required"] == ["worktree"]
+
+        for access, code, field in (
+            (
+                {"worktree": str(fixture_env), "test_argv": "scalar"},
+                "invalid_input",
+                "workspace_access.test_argv",
+            ),
+            (
+                {"worktree": str(glob_path)},
+                "workspace_access_unsupported",
+                "workspace_access.worktree",
+            ),
+        ):
+            handle = await mcp.start(
+                task=PROMPT, backend="claude", workspace_access=access
+            )
+            result = (await mcp.terminal(handle))["result"]["structuredContent"]
+            assert result["error"]["code"] == code
+            assert result["error"]["field"] == field
+            args = ["--worktree", access["worktree"]]
+            if "test_argv" in access:
+                args += ["--test-argv-json", json.dumps(access["test_argv"])]
+            cli = worker_cli(
+                "start", "--backend", "claude", "--json", *args, prompt=PROMPT.encode()
+            )
+            assert cli.returncode in (1, 2)
+            assert json.loads(cli.stdout)["error"] == result["error"]
+    assert not launch_log.exists()
+
+
+@pytest.mark.asyncio
 async def test_agent_diagnostics_match_across_interfaces(
     fixture_env, fixture_entry, worker_cli, monkeypatch
 ):
@@ -192,3 +241,94 @@ async def test_sigkill_exit_is_independent_of_native_stdout(
             assert result["session_id"] == "e231118b-c849-483f-a935-d1bd612b5333"
             assert result["error"]["detail"] == "fixture native failure"
         assert launch_log.read_text(encoding="utf-8") == "started\n"
+
+
+@pytest.mark.asyncio
+async def test_scoped_cli_and_mcp_use_same_argv_and_preserve_binding(
+    fixture_env, fixture_entry, worker_cli, monkeypatch
+):
+    monkeypatch.setenv("FIXTURE_SESSION_CONTINUATION", "1")
+    log = fixture_env / "worker-argv.jsonl"
+    monkeypatch.setenv("FIXTURE_WORKER_ARGV", str(log))
+    wire = fixture_env / "worker-request.jsonl"
+    monkeypatch.setenv("FIXTURE_WORKER_REQUEST", str(wire))
+    a, b, temporary, runtime = [
+        fixture_env / name
+        for name in ("checkout A", "checkout B", "test temp", "toolchain")
+    ]
+    for path in (a, b, temporary, runtime):
+        path.mkdir()
+    test_argv = ["/bin/sh", "test command.sh"]
+
+    def cli(operation, worktree, *, binding=None):
+        options = ()
+        if binding:
+            options = (
+                "--session-id",
+                binding["session_id"],
+                "--workspace",
+                binding["workspace"],
+            )
+        result = worker_cli(
+            operation,
+            "--backend",
+            "claude",
+            "--json",
+            *options,
+            "--worktree",
+            str(worktree),
+            "--temp-dir",
+            str(temporary),
+            "--runtime-dir",
+            str(runtime),
+            "--runtime-dir",
+            str(runtime),
+            "--test-argv-json",
+            json.dumps(test_argv),
+            prompt=PROMPT.encode(),
+        )
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout)
+
+    def access(worktree):
+        return {
+            "worktree": str(worktree),
+            "temp_dir": str(temporary),
+            "runtime_dirs": [str(runtime), str(runtime)],
+            "test_argv": test_argv,
+        }
+
+    def binding(result):
+        return {key: result[key] for key in ("backend", "workspace", "session_id")}
+
+    first = cli("start", a)
+    async with mcp_stdio(fixture_entry, fixture_env) as mcp:
+
+        async def task(operation, worktree, **bind):
+            handle = await mcp.call_task(
+                operation, task=PROMPT, workspace_access=access(worktree), **bind
+            )
+            result = (await mcp.terminal(handle))["result"]["structuredContent"]
+            assert result["status"] == "completed", result
+            return result
+
+        second = await task("resume", b, **binding(first))
+        third = await task("start", a, backend="claude")
+    fourth = cli("resume", b, binding=binding(third))
+    assert binding(first) == binding(second)
+    assert binding(third) == binding(fourth)
+    assert first["workspace"] != third["workspace"]
+    assert first["permissions"] == third["permissions"]
+    assert second["permissions"] == fourth["permissions"]
+    assert first["permissions"]["workspace_access"]["runtime_dirs"] == [str(runtime)]
+    assert [json.loads(line) for line in wire.read_text().splitlines()] == [
+        {"task": PROMPT}
+    ] * 4
+    argv = [json.loads(line) for line in log.read_text().splitlines()]
+    for observed, result in zip(argv, (first, second, third, fourth), strict=True):
+        assert observed["cwd"] == result["workspace"]
+        assert observed["tmpdir"] == str(temporary)
+    assert argv[0]["argv"] == argv[2]["argv"]
+    assert argv[1]["argv"] == argv[3]["argv"]
+    assert f"Edit(/{b}/**)" in argv[1]["argv"]
+    assert f"Edit(/{a}/**)" not in argv[1]["argv"]

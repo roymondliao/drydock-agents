@@ -105,6 +105,10 @@ _MESSAGES = {
         "The runner could not prepare a private work directory. No worker was started.",
         "Choose a writable, owner-only workspace_root and retry.",
     ),
+    "workspace_access_unsupported": (
+        "The {backend} adapter cannot apply the requested workspace access. No worker was started.",
+        "Use a backend that supports the requested access.",
+    ),
     "resume_workspace_unavailable": (
         "The runner could not reuse the original private workspace. No worker was started.",
         "Check the original workspace path, the configured workspace root, and ownership and permissions.",
@@ -261,6 +265,7 @@ def validation_error(exc: ValidationError) -> WorkerError:
     value = issue.get("input")
     if (
         issue["type"] == "extra_forbidden"
+        or issue["loc"][:1] == ("workspace_access",)
         or field.partition("[")[0] in ("task", "context", "requirements", "request")
         or not isinstance(value, (str, int, bool))
     ):

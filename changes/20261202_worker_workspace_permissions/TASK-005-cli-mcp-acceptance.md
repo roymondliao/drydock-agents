@@ -1,7 +1,7 @@
 ---
 id: TASK-005
 title: 整合公開入口並驗收三家逐輪權限
-status: planned
+status: completed
 depends_on: [TASK-001, TASK-002, TASK-003, TASK-004]
 ---
 
@@ -17,6 +17,6 @@ depends_on: [TASK-001, TASK-002, TASK-003, TASK-004]
 
 ## 驗收條件
 
-- [ ] CLI 與 MCP 對相同輸入有等價的原生 argv、欄位診斷和受理行為，並完成 CLI → MCP 及 MCP → CLI 的續接。
-- [ ] 三家 backend 對兩個 repo、目錄縮小、未提供授權及 native/host 拒絕情境都有證據。profile 設定前後一致。
-- [ ] 實際測試結果有指令、cwd 與退出碼。只有 worker 回覆、驗證環境受限或工作中斷時，紀錄對應的未驗狀態。
+- [x] CLI 與 MCP fixture 對相同輸入產生等價的原生 argv、欄位診斷和受理行為，並完成 CLI → MCP 及 MCP → CLI 的續接。
+- [x] 三家 backend 各有兩個 repo、目錄縮小、省略授權及原生拒絕的驗收證據，並核對 profile 設定。[ACCEPTANCE](ACCEPTANCE.md)
+- [x] 實際測試結果有指令、cwd 與退出碼。只有 worker 回覆、驗證環境受限或工作中斷時，紀錄對應的未驗狀態。

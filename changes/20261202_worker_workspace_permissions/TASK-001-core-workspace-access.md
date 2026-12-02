@@ -1,7 +1,7 @@
 ---
 id: TASK-001
 title: 定義逐輪 workspace access 契約
-status: planned
+status: completed
 ---
 
 ## 目標
@@ -16,6 +16,6 @@ status: planned
 
 ## 驗收條件
 
-- [ ] 合法的目錄、空格路徑、明確指定的符號連結與重複項都有固定解析行為。不存在的目錄、相對路徑及錯誤型別回對應欄位，零次派工。
-- [ ] `workspace_access` 是執行選項。依現有 `WorkerRequest.message()` 驗證送出的文字；續接沿用既有原生 binding 和私有 cwd。
-- [ ] 兩個併發 round 各自傳送自己的路徑和 `TMPDIR`。普通派工及取消、逾時的清理測試通過。
+- [x] 合法的目錄、空格路徑、明確指定的符號連結與重複項都有固定解析行為。不存在的目錄、相對路徑及錯誤型別回對應欄位，零次派工。
+- [x] `workspace_access` 是執行選項。依現有 `WorkerRequest.message()` 驗證送出的文字；續接沿用既有原生 binding 和私有 cwd。
+- [x] 兩個併發 round 各自傳送自己的路徑和 `TMPDIR`。普通派工及取消、逾時的清理測試通過。

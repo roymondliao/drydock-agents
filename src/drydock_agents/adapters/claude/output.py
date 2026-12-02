@@ -88,10 +88,15 @@ def _permission_warnings(denials: object, backend: str) -> tuple[Diagnostic, ...
             continue
         parts = []
         tool_input = denial.get("tool_input")
-        if name == "Bash" and isinstance(tool_input, dict):
-            command = tool_input.get("command")
-            if isinstance(command, str) and command.strip():
-                parts.append(f"Requested command: {command}")
+        if isinstance(tool_input, dict):
+            if name == "Bash":
+                command = tool_input.get("command")
+                if isinstance(command, str) and command.strip():
+                    parts.append(f"Requested command: {command}")
+            elif name in ("Write", "Edit"):
+                path = tool_input.get("file_path")
+                if isinstance(path, str) and path.strip():
+                    parts.append(f"Requested path: {path}")
         reason = denial.get("reason")
         if isinstance(reason, str) and reason.strip():
             parts.append(f"Harness reason: {reason}")

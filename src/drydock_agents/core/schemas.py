@@ -39,6 +39,37 @@ WorkerText = Annotated[str, AfterValidator(_nonblank)]
 Utf8Text = Annotated[str, AfterValidator(_utf8)]
 
 
+def _no_nul(value: str) -> str:
+    if "\0" in value:
+        raise ValueError("must not contain NUL characters")
+    return value
+
+
+def _absolute_path(value: str) -> str:
+    if not Path(value).is_absolute():
+        raise ValueError("must be an absolute directory path")
+    return value
+
+
+Argument = Annotated[Utf8Text, AfterValidator(_no_nul)]
+AbsoluteDirectory = Annotated[Argument, AfterValidator(_absolute_path)]
+
+
+class WorkspaceAccess(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    worktree: AbsoluteDirectory
+    temp_dir: AbsoluteDirectory | None = None
+    runtime_dirs: list[AbsoluteDirectory] = Field(default_factory=list)
+    test_argv: list[Argument] | None = Field(default=None, min_length=1)
+
+    @field_validator("test_argv")
+    @classmethod
+    def executable_required(cls, value: list[str] | None) -> list[str] | None:
+        if value is not None and not value[0].strip():
+            raise ValueError("must start with a nonblank executable")
+        return value
+
+
 class WorkerRequest(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     task: WorkerText
@@ -80,6 +111,7 @@ class StartRequest(WorkerRequest):
     effort: str | None = None
     web: bool = False
     timeout_s: int = TIMEOUT_SECONDS
+    workspace_access: WorkspaceAccess | None = None
 
     @field_validator("backend", "model", "effort")
     @classmethod

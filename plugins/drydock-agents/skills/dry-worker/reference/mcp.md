@@ -14,6 +14,23 @@ For a new round, call `start` with `backend` and `task`. For a follow-up, call `
 
 When the tool schema advertises `context` and `requirements`, use those optional fields for relevant background and an ordered array of requirements for this round. With older tool schemas, include that information in `task`.
 
+When the schema advertises `workspace_access`, use it for authorized access to existing absolute directories during this round. For example, a `start` request can carry:
+
+```json
+{
+  "backend": "agy",
+  "task": "Run .venv/bin/python -m pytest from /projects/service and report the test exit code.",
+  "workspace_access": {
+    "worktree": "/projects/service",
+    "temp_dir": "/scratch/service-tests",
+    "runtime_dirs": ["/opt/python/3.12"],
+    "test_argv": [".venv/bin/python", "-m", "pytest"]
+  }
+}
+```
+
+On resume, retain the original private workspace binding and submit the access required for the new round. Read the native tool evidence to confirm permissions and tests.
+
 When Tasks capability is unknown, try the requested operation once. A returned handle means the round was accepted. Follow that handle using the host's Tasks support through completion, failure, or cancellation. Read the worker's answer, declared artifact paths, and native binding from the terminal result. `structured_response` contains `answer` and `artifacts` on success. The legacy `response` field carries the answer or any available raw or partial text on failure. Review `error.category`, `error.code`, `error.field`, `error.detail`, and `error.remedy` when present.
 
 Error `-32021` means the request was refused before launch. If the user permits CLI fallback, carry the same request to the [background CLI](cli.md). For MCP-only work, report the refusal. If the connection is lost after acceptance, report the unknown outcome and let the user decide whether to send another round.

@@ -3,6 +3,44 @@ import stat
 from pathlib import Path
 
 from drydock_agents.core.errors import WorkerError, diagnostic
+from drydock_agents.core.schemas import WorkspaceAccess
+
+
+def _resolve_directory(value: str, field: str) -> str:
+    try:
+        directory = Path(value).resolve(strict=True)
+        if not directory.is_dir():
+            raise NotADirectoryError(f"Expected a directory: {directory}")
+        resolved = str(directory)
+        resolved.encode("utf-8")
+    except (OSError, RuntimeError, UnicodeError) as exc:
+        raise WorkerError(
+            diagnostic(
+                "invalid_input",
+                field=f"workspace_access.{field}",
+                reason="expected an existing directory with a UTF-8 path",
+                detail=str(exc)
+                .encode("utf-8", errors="backslashreplace")
+                .decode("utf-8"),
+            )
+        ) from exc
+    return resolved
+
+
+def resolve_workspace_access(access: WorkspaceAccess) -> WorkspaceAccess:
+    return WorkspaceAccess(
+        worktree=_resolve_directory(access.worktree, "worktree"),
+        temp_dir=_resolve_directory(access.temp_dir, "temp_dir")
+        if access.temp_dir is not None
+        else None,
+        runtime_dirs=list(
+            dict.fromkeys(
+                _resolve_directory(path, f"runtime_dirs[{index}]")
+                for index, path in enumerate(access.runtime_dirs)
+            )
+        ),
+        test_argv=access.test_argv,
+    )
 
 
 def create_workspace(root: Path, directory_name: str) -> Path:

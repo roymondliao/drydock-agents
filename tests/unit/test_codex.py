@@ -83,6 +83,24 @@ def test_codex_generic_warning_points_to_json_detail(task):
     assert "warnings[].detail" in notice.remedy
 
 
+def test_codex_uses_path_from_native_command_execution_denial(task):
+    detail = "touch: /previous checkout/probe: Operation not permitted"
+    failed_command = {
+        "type": "item.completed",
+        "item": {
+            "type": "command_execution",
+            "exit_code": 1,
+            "aggregated_output": detail,
+        },
+    }
+    result = CodexAdapter().parse(
+        output(STARTED, failed_command, message("OK"), COMPLETED), task
+    )
+    (warning,) = result.warnings
+    assert warning.code == "tool_permission_denied"
+    assert warning.detail == detail
+
+
 def test_codex_never_uses_commentary_or_updates_as_candidate(task):
     commentary = message('{"answer":"draft","artifacts":[]}')
     commentary["item"]["phase"] = "commentary"

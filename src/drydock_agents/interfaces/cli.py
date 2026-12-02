@@ -5,6 +5,7 @@ import signal
 import sys
 from collections.abc import Callable
 from enum import StrEnum
+from typing import Annotated
 
 import typer
 from pydantic import ValidationError
@@ -241,6 +242,20 @@ class InputFormat(StrEnum):
     JSON = "json"
 
 
+WorktreeOption = Annotated[
+    str | None, typer.Option(help="Absolute checkout directory for this round.")
+]
+TempDirOption = Annotated[
+    str | None, typer.Option(help="Absolute temporary directory for this round.")
+]
+RuntimeDirOption = Annotated[
+    list[str] | None, typer.Option(help="Absolute runtime directory. Repeat as needed.")
+]
+TestArgvOption = Annotated[
+    str | None, typer.Option(help="JSON array for one test command and its arguments.")
+]
+
+
 @app.command()
 def start(
     backend: str = typer.Option(..., help="Worker backend from dry-worker backends."),
@@ -264,6 +279,10 @@ def start(
     input_format: InputFormat = typer.Option(
         InputFormat.TEXT, help="Read task text or a JSON WorkerRequest from stdin."
     ),
+    worktree: WorktreeOption = None,
+    temp_dir: TempDirOption = None,
+    runtime_dir: RuntimeDirOption = None,
+    test_argv_json: TestArgvOption = None,
 ) -> None:
     """Read a task from stdin and wait for the first worker response."""
 
@@ -276,6 +295,10 @@ def start(
         effort=effort,
         web=web,
         timeout_s=timeout_s,
+        worktree=worktree,
+        temp_dir=temp_dir,
+        runtime_dir=runtime_dir,
+        test_argv_json=test_argv_json,
     )
 
 
@@ -296,6 +319,10 @@ def resume(
     input_format: InputFormat = typer.Option(
         InputFormat.TEXT, help="Read task text or a JSON WorkerRequest from stdin."
     ),
+    worktree: WorktreeOption = None,
+    temp_dir: TempDirOption = None,
+    runtime_dir: RuntimeDirOption = None,
+    test_argv_json: TestArgvOption = None,
 ) -> None:
     """Send a follow-up from stdin to the original native session and workspace."""
     _run_round(
@@ -309,6 +336,10 @@ def resume(
         effort=effort,
         web=web,
         timeout_s=timeout_s,
+        worktree=worktree,
+        temp_dir=temp_dir,
+        runtime_dir=runtime_dir,
+        test_argv_json=test_argv_json,
     )
 
 
@@ -318,6 +349,10 @@ def _run_round(
     input_format: InputFormat,
     *,
     backend: str,
+    worktree: str | None,
+    temp_dir: str | None,
+    runtime_dir: list[str] | None,
+    test_argv_json: str | None,
     **options: object,
 ) -> None:
     async def dispatch(runner: Runner, request: StartRequest) -> TaskResult:
@@ -357,8 +392,34 @@ def _run_round(
             if input_format == InputFormat.JSON
             else WorkerRequest(task=task)
         )
+        access = {
+            field: value
+            for field, value in (
+                ("worktree", worktree),
+                ("temp_dir", temp_dir),
+                ("runtime_dirs", runtime_dir),
+            )
+            if value is not None
+        }
+        if test_argv_json is not None:
+            try:
+                test_argv = json.loads(test_argv_json)
+            except ValueError as exc:
+                raise WorkerError(
+                    diagnostic(
+                        "invalid_input",
+                        field="workspace_access.test_argv",
+                        reason="expected a JSON array of command arguments",
+                    )
+                ) from exc
+            access["test_argv"] = test_argv
         request = request_type.model_validate(
-            {**worker.model_dump(), "backend": backend, **options}
+            {
+                **worker.model_dump(),
+                "backend": backend,
+                **options,
+                "workspace_access": access or None,
+            }
         )
         result = asyncio.run(dispatch(runner, request))
         _result(result, as_json)

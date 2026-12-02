@@ -298,6 +298,7 @@ def make_server(runner: Runner) -> FastMCP:
         or the native harness default when no preference is saved.
         Context and requirements apply only to this round. A completed worker
         result includes a format-validated structured_response and its answer text.
+        Use workspace_access for this round's authorized absolute directories.
         Set web=true to allow web tools and Bash curl/wget under native policy.
         Call start once even if the host's Tasks support is unknown. A task handle
         means the dispatch was accepted. Error -32021 means the request was
@@ -316,6 +317,7 @@ def make_server(runner: Runner) -> FastMCP:
         Send only the new task and any context or requirements for this round.
         Explicit options apply only to this round. Omitted model and effort
         each use the saved preference or native default.
+        Supply workspace_access again for directories needed in this round.
         A missing Tasks capability means no worker started. When fallback is
         authorized, run dry-worker resume in the host's background CLI.
         """

@@ -1,9 +1,16 @@
 import json
+import shlex
 from importlib.resources import files
 from pathlib import Path
 
 from drydock_agents.adapters.claude.output import parse_json_result
-from drydock_agents.core.adapter import Adapter, Command, Output, WorkerResult
+from drydock_agents.core.adapter import (
+    Adapter,
+    Command,
+    Output,
+    WorkerResult,
+    unsupported_workspace_access,
+)
 from drydock_agents.core.errors import (
     WorkerError,
     native_error_text,
@@ -11,18 +18,37 @@ from drydock_agents.core.errors import (
 )
 from drydock_agents.core.execution import run_process
 from drydock_agents.core.profiles import profile_command, profile_diagnostic
-from drydock_agents.core.schemas import TaskResult, response_schema
+from drydock_agents.core.schemas import TaskResult, WorkspaceAccess, response_schema
 
 BASE_TOOLS = ("Read", "Grep", "Glob", "Edit", "Write", "Bash")
 WEB_TOOLS = ("WebFetch", "WebSearch")
 WEB_PERMISSION_RULES = (*WEB_TOOLS, "Bash(curl *)", "Bash(wget *)")
+FILE_RULE_METACHARACTERS = frozenset(r"*?[]!\(),")
+BASH_RULE_METACHARACTERS = FILE_RULE_METACHARACTERS | frozenset("${}|&;<>`'\"")
+
+
+def _exact_rule_input(
+    task: TaskResult, value: str, field: str, metacharacters: frozenset[str]
+) -> str:
+    if any(not char.isprintable() or char in metacharacters for char in value):
+        raise unsupported_workspace_access(
+            task,
+            "Claude permission syntax cannot safely represent this value as a literal.",
+            field=f"workspace_access.{field}",
+        )
+    return value
 
 
 class ClaudeAdapter(Adapter):
     login_args = ("auth", "login")
 
     def command(
-        self, task: TaskResult, cwd: Path, *, session_id: str | None = None
+        self,
+        task: TaskResult,
+        cwd: Path,
+        *,
+        session_id: str | None = None,
+        workspace_access: WorkspaceAccess | None = None,
     ) -> tuple[Command, dict]:
         tools = BASE_TOOLS + WEB_TOOLS if task.web else BASE_TOOLS
         dry_settings = files("drydock_agents.adapters.claude").joinpath(
@@ -49,7 +75,26 @@ class ClaudeAdapter(Adapter):
         if task.model is not None:
             argv += ("--model", task.model)
         # Claude's Edit rule covers Write and anchors at the worker's starting cwd.
-        argv += ("--allowedTools", "Edit(/**)")
+        rules = ("Edit(/**)",)
+        if workspace_access is not None:
+            access = workspace_access
+            worktree = _exact_rule_input(
+                task, access.worktree, "worktree", FILE_RULE_METACHARACTERS
+            )
+            argv += ("--add-dir", worktree)
+            if access.temp_dir is not None and access.temp_dir != worktree:
+                argv += ("--add-dir", access.temp_dir)
+            rules += (f"Edit(/{worktree.rstrip('/')}/**)",)
+            if access.test_argv is not None:
+                _exact_rule_input(task, worktree, "worktree", BASH_RULE_METACHARACTERS)
+                test_command = shlex.join(
+                    _exact_rule_input(
+                        task, arg, f"test_argv[{index}]", BASH_RULE_METACHARACTERS
+                    )
+                    for index, arg in enumerate(access.test_argv)
+                )
+                rules += (f"Bash(cd {shlex.quote(worktree)})", f"Bash({test_command})")
+        argv += ("--allowedTools", *rules)
         if task.web:
             argv += WEB_PERMISSION_RULES
         if task.effort != "backend_default":
@@ -62,10 +107,18 @@ class ClaudeAdapter(Adapter):
         }
 
     async def prepare_command(
-        self, task: TaskResult, cwd: Path, *, session_id: str | None = None
+        self,
+        task: TaskResult,
+        cwd: Path,
+        *,
+        session_id: str | None = None,
+        workspace_access: WorkspaceAccess | None = None,
     ) -> tuple[Command, dict]:
+        command = self.command(
+            task, cwd, session_id=session_id, workspace_access=workspace_access
+        )
         await self.check_setup(task, cwd)
-        return self.command(task, cwd, session_id=session_id)
+        return command
 
     async def check_setup(self, task: TaskResult, cwd: Path) -> None:
         query = Command(

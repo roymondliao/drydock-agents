@@ -4,10 +4,15 @@ from pathlib import Path
 import pytest
 
 from drydock_agents.adapters import agy
-from drydock_agents.adapters.agy import AgyAdapter, _global_deny
+from drydock_agents.adapters.agy import AgyAdapter, _global_rules
 from drydock_agents.core.adapter import Output
 from drydock_agents.core.errors import WorkerError
-from drydock_agents.core.schemas import Status, TaskResult, response_schema
+from drydock_agents.core.schemas import (
+    Status,
+    TaskResult,
+    WorkspaceAccess,
+    response_schema,
+)
 
 SESSION = "25b84070-2a4c-470e-a3d0-c616af370af5"
 OTHER = "25b84070-2a4c-470e-a3d0-c616af370af6"
@@ -111,7 +116,7 @@ def test_agy_keeps_only_the_overridden_cli_deny_rules():
             },
         },
     }
-    deny = _global_deny(json.dumps(data).encode())
+    deny, _ = _global_rules(json.dumps(data).encode(), include_allow=False)
     worker, _ = AgyAdapter().command(
         _task(web=True), Path("/test/work"), existing_deny=deny
     )
@@ -121,6 +126,33 @@ def test_agy_keeps_only_the_overridden_cli_deny_rules():
             "deny": ["command(printf)", "read_url(*)", "mcp(*)"],
         }
     }
+    deny, allow = _global_rules(json.dumps(data).encode(), include_allow=True)
+    worker, _ = AgyAdapter().command(
+        _task(version="1.5.21", web=True),
+        Path("/test/work"),
+        existing_deny=deny,
+        existing_allow=allow,
+        workspace_access=WorkspaceAccess(
+            worktree="/repo A", temp_dir="/temp A", runtime_dirs=["/runtime A"]
+        ),
+        session_id=SESSION,
+    )
+    assert worker.session_file is not None
+    assert json.loads(worker.session_file[1]) == {
+        "permissions": {
+            "deny": ["command(printf)", "read_url(*)", "mcp(*)"],
+            "allow": [
+                "command(pwd)",
+                "write_file(/repo A)",
+                "write_file(/temp A)",
+                "read_file(/runtime A)",
+            ],
+        }
+    }
+    assert worker.argv[-3:] == ("--conversation", SESSION, "--sandbox")
+    assert "--add-dir" not in worker.argv
+    assert worker.accept_input and worker.accept_input(json.dumps(_init()).encode())
+    assert "/runtime A" not in worker.argv
 
 
 def test_agy_keeps_full_native_result_and_typed_tool_permission_warning():

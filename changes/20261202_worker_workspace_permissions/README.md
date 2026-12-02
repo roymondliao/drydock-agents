@@ -1,6 +1,6 @@
 # Feature request：逐次派工設定 worker 工作目錄權限
 
-狀態：需求草案
+狀態：已實作，原生驗收及待驗組合見 [ACCEPTANCE](ACCEPTANCE.md)
 
 ## 需求目的
 
@@ -27,9 +27,9 @@ Main agent 可以在一次派工中指定已授權的專案 worktree，讓 worke
 
 | Backend | 本輪參數與驗證重點 |
 | --- | --- |
-| Codex | 使用 `--sandbox workspace-write` 搭配 `--add-dir <worktree>`，按需加入已授權的暫存目錄。遵守 host 與原生管理政策。 [Codex CLI 參數](https://learn.chatgpt.com/docs/cli/reference) |
+| Codex | 0.172.0 使用逐輪具名 permissions profile 傳入目前的 worktree 及暫存目錄，省略授權時依原生基準續接。 [Codex permissions profiles](https://learn.chatgpt.com/docs/permissions) |
 | Claude Code | 使用 `--add-dir <worktree>` 和限定該目錄的 `--allowedTools` Edit 規則。需要 Bash 時，另提供範圍明確的測試指令權限。 [Claude Code 權限規則](https://code.claude.com/docs/en/permissions) |
-| agy | 使用 `--add-dir` 傳入本輪工作目錄。外部 runtime 採逐輪的限路徑規則，並驗證實際的直譯器路徑及測試工作目錄。 [Antigravity CLI terminal sandbox](https://antigravity.google/docs/sandbox?tab=cli) |
+| agy | 使用一次性 settings 的精確目錄規則，worktree 與暫存可寫，外部 runtime 唯讀。測試確認執行的直譯器與實際 cwd。 [Antigravity CLI terminal sandbox](https://antigravity.google/docs/sandbox?tab=cli) |
 
 ## 設計與實作任務
 

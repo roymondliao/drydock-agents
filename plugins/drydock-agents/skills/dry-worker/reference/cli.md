@@ -22,4 +22,15 @@ printf '%s' "$followup" | dry-worker resume --backend "$backend" \
   --session-id "$session_id" --workspace "$workspace" --json
 ```
 
+Both `start` and `resume` accept absolute directory options. Use `--worktree` for the checkout, `--temp-dir` for writable scratch space and one `--runtime-dir` per authorized external runtime. Use `--test-argv-json` for a JSON array containing an executable and its arguments.
+
+```sh
+printf '%s' 'Run .venv/bin/python -m pytest from /projects/service and report the test exit code.' |
+  dry-worker start --backend agy --json --worktree /projects/service \
+    --temp-dir /scratch/service-tests --runtime-dir /opt/python/3.12 \
+    --test-argv-json '[".venv/bin/python","-m","pytest"]'
+```
+
+Prepare the directories before dispatch. On resume, keep `--workspace` from the previous result and pass the current round's options separately. Read `workspace_access_unsupported` details for unavailable native combinations.
+
 Monitor stdout, stderr, and the process exit code. Success includes `structured_response` with `answer` and an `artifacts` array of worker-declared paths. The legacy `response` field and the default text output still carry the complete answer. On failure, read `error.code`, `error.field`, `error.detail`, and `error.remedy` when present, along with any raw or partial response. `incomplete` covers cases such as invalid response format or timeout. `execution_failed` identifies an execution failure. Inspect the available outcome before considering a new dispatch after interrupted observation.

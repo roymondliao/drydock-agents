@@ -1,7 +1,7 @@
 ---
 id: TASK-003
 title: 接上 Claude Code 目錄、Edit 與測試指令
-status: planned
+status: completed
 depends_on: [TASK-001]
 ---
 
@@ -17,5 +17,5 @@ depends_on: [TASK-001]
 
 ## 驗收條件
 
-- [ ] `Edit` 和 `Write` 能操作授權 worktree。無測試指令選項時使用 profile 原生 Bash 規則。
-- [ ] 指定測試可在 worktree 執行至退出，其他指令與相鄰目錄依原生規則拒絕或要求核准。續接可縮小或省略該輪授權。
+- [x] `Edit` 和 `Write` 能操作授權 worktree。無測試指令選項時使用 profile 原生 Bash 規則。
+- [x] 指定測試可在 worktree 執行至退出，其他指令與相鄰目錄依原生規則拒絕或要求核准。續接可縮小或省略該輪授權。

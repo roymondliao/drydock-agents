@@ -18,14 +18,26 @@ Write `task` so a worker opening a fresh session can tell what the user wants ba
 
 Choose one available, enabled backend that matches the task. Honor a specified backend; if unavailable, report why and stop. An empty enabled list disables all workers. Pass model and effort only when explicitly requested for this round. The runner uses each saved Drydock preference when its option is omitted and falls back to the native profile default. Enable web only when requested and allowed by native policy.
 
+## Grant worktree access for this round
+
+Pass the authorized checkout as an existing absolute directory using `--worktree` on the CLI or `workspace_access.worktree` in MCP. Include the checkout path in the task so the worker knows where to work while its private workspace remains the session binding.
+
+Add a writable scratch directory when the task needs a specific `TMPDIR`. If a virtual-environment interpreter points outside the checkout, resolve the symlink and request the specific runtime directory needed for read and execution. For tests, put the exact command and working directory in the task. Supply the executable and argument array when the backend needs permission for a specific command. [CLI options](reference/cli.md) · [MCP fields](reference/mcp.md)
+
+If the runner returns `workspace_access_unsupported` or `tool_permission_denied`, use the diagnostic field and native detail to identify the affected path or command. Keep any follow-up grant within the authorized scope.
+
 ## Resume a conversation
 
 For a request such as “ask the same worker which design is easier to test”, skip first-use setup. Use `resume` with the original result's `backend`, `session_id`, and `workspace`. The worker retains its own conversation. Send the follow-up and any new facts or changed requirements from the main conversation that affect this round. When correcting an answer, identify the specific gap and what would resolve it.
 
 For a follow-up, pass model and effort only when explicitly requested for that follow-up.
 
+Supply the current worktree options on each follow-up that needs them. Omitting them uses the backend's baseline permissions.
+
 ## Evaluate the result
 
 Use `structured_response.answer` for the complete answer. Review it against the user's request and check any requested artifact in the returned workspace before linking it. A successful result certifies the answer's format. Older runners supply the answer as `response`.
+
+For worktree tasks, verify the requested artifacts in the checkout. Check native tool results for effective access. `permissions.workspace_access` reports the requested paths, and the result's `exit_code` describes the harness round. Record the actual test command, working directory and test exit code from tool output or a verifiable test artifact. Mark tests unverified if the worker reply is the only evidence.
 
 On failure, keep any partial response and report the diagnostic, including its field or native detail where present. When a known result needs a correction, send an explicit `resume` with the same binding and the new instruction. If the outcome becomes unknown, report it and let the user decide whether to send another round.
