@@ -2,7 +2,7 @@ import asyncio
 import json
 import os
 import signal
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
 from typing import Literal
 from uuid import uuid4
@@ -93,6 +93,7 @@ class Runner:
         request: StartRequest,
         *,
         defaults: BackendDefaults | WorkerError | None = None,
+        on_backend_selected: Callable[[str], Awaitable[None]] | None = None,
     ) -> TaskResult:
         discovery = self.discovery
         adapter, executable = discovery.resolve(request.backend)
@@ -118,7 +119,9 @@ class Runner:
             timeout_s=request.timeout_s,
             host=self.host,
         )
-        worker = asyncio.create_task(self._perform(discovery, adapter, result, request))
+        worker = asyncio.create_task(
+            self._perform(discovery, adapter, result, request, on_backend_selected)
+        )
         self._active.add(worker)
         try:
             await worker
@@ -139,6 +142,7 @@ class Runner:
         adapter: Adapter,
         result: TaskResult,
         request: StartRequest,
+        on_backend_selected: Callable[[str], Awaitable[None]] | None,
     ) -> None:
         resume = request if isinstance(request, ResumeRequest) else None
         now = asyncio.get_running_loop().time
@@ -154,6 +158,13 @@ class Runner:
         try:
             async with asyncio.timeout_at(deadline):
                 result.status = Status.PREPARING
+                if on_backend_selected is not None:
+                    try:
+                        await on_backend_selected(result.backend)
+                    except Exception:
+                        # Progress is best effort. Cancellation still propagates.
+                        pass
+                    check_deadline()
                 access = (
                     resolve_workspace_access(request.workspace_access)
                     if request.workspace_access is not None

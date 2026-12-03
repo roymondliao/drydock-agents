@@ -13,20 +13,17 @@ from prompt_toolkit.widgets import CheckboxList, Label, RadioList
 from rich.text import Text
 
 from drydock_agents.core.settings import BackendDefaults, DefaultEdits
+from drydock_agents.interfaces.worker_display import worker_display_name
 
 
-_WORKER_LABELS = {
-    "codex": ("Codex", "cyan"),
-    "claude": ("Claude Code", "magenta"),
-    "agy": ("Agy", "green"),
-}
+_WORKER_COLORS = {"codex": "cyan", "claude": "magenta", "agy": "green"}
 
 
 def worker_summary(prefix: str, names: Iterable[str]) -> Text:
     summary = Text(prefix)
     summary.append_text(
         Text(", ").join(
-            Text(name, style=_WORKER_LABELS.get(name, (name, ""))[1]) for name in names
+            Text(name, style=_WORKER_COLORS.get(name, "")) for name in names
         )
         or Text("(none)")
     )
@@ -51,7 +48,8 @@ def _choose(prompt: str | FormattedText, choices: list[tuple[str, str]]) -> str:
 
 
 def _worker_fragment(backend: str) -> tuple[str, str]:
-    name, color = _WORKER_LABELS.get(backend, (backend, ""))
+    name = "Agy" if backend == "agy" else worker_display_name(backend)
+    color = _WORKER_COLORS.get(backend, "")
     return (f"fg:ansi{color}" if color else "", name)
 
 

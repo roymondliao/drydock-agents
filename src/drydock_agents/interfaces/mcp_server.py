@@ -35,8 +35,11 @@ from drydock_agents.core.schemas import (
     StartRequest,
 )
 from drydock_agents.interfaces.dispatch_skill import dispatch_skill_provider
+from drydock_agents.interfaces.worker_display import (
+    backend_progress,
+    worker_display_name,
+)
 
-WORKER_NAMES = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity CLI"}
 SELECTION_FORM = "worker-selection"
 
 
@@ -100,7 +103,7 @@ def _selection_form(available: list[str]) -> InputRequiredResult:
                                     "anyOf": [
                                         {
                                             "const": name,
-                                            "title": WORKER_NAMES.get(name, name),
+                                            "title": worker_display_name(name),
                                         }
                                         for name in available
                                     ]
@@ -291,6 +294,7 @@ def make_server(runner: Runner) -> FastMCP:
     async def start(
         round_arguments: dict[str, Any],
         account_defaults: dict,
+        ctx: Context,
     ) -> dict:
         """Run a worker as a standard MCP background Task.
 
@@ -305,11 +309,12 @@ def make_server(runner: Runner) -> FastMCP:
         rejected before launch: report the missing Tasks capability. For a task
         that permits a CLI fallback, use dry-worker start in the host's background
         CLI. For an MCP-only test, report the error and stop."""
-        return await run_round(StartRequest, round_arguments, account_defaults)
+        return await run_round(StartRequest, round_arguments, account_defaults, ctx)
 
     async def resume(
         round_arguments: dict[str, Any],
         account_defaults: dict,
+        ctx: Context,
     ) -> dict:
         """Send a follow-up to the original session and workspace as a background Task.
 
@@ -321,22 +326,27 @@ def make_server(runner: Runner) -> FastMCP:
         A missing Tasks capability means no worker started. When fallback is
         authorized, run dry-worker resume in the host's background CLI.
         """
-        return await run_round(ResumeRequest, round_arguments, account_defaults)
+        return await run_round(ResumeRequest, round_arguments, account_defaults, ctx)
 
     async def run_round(
         request_type: type[StartRequest],
         round_arguments: dict[str, Any],
         account_defaults: dict,
+        ctx: Context,
     ) -> dict:
+        async def report_backend(backend: str) -> None:
+            await ctx.report_progress(0, message=backend_progress(backend))
+
         try:
             request = request_type.model_validate(round_arguments)
             snapshot = _AccountDefaults.model_validate(account_defaults)
             defaults = (
                 WorkerError(snapshot.error) if snapshot.error else snapshot.values
             )
-            return (await runner.run(request, defaults=defaults)).model_dump(
-                mode="json"
+            result = await runner.run(
+                request, defaults=defaults, on_backend_selected=report_backend
             )
+            return result.model_dump(mode="json")
         except ValidationError as exc:
             return {
                 "error": validation_error(exc).error.model_dump(

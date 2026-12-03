@@ -23,6 +23,7 @@ class McpSession:
             params = {
                 **params,
                 "_meta": {
+                    **params.get("_meta", {}),
                     "io.modelcontextprotocol/protocolVersion": VERSION,
                     "io.modelcontextprotocol/clientInfo": {
                         "name": "drydock-stdio-test",

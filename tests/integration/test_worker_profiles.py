@@ -13,6 +13,7 @@ import threading
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import AsyncExitStack
 from importlib.resources import files
 from pathlib import Path
 
@@ -126,6 +127,13 @@ if barrier := os.environ.get("FIXTURE_PROFILE_BARRIER"):
     deadline = time.monotonic() + 5
     while len(list(barrier.iterdir())) < 2:
         assert time.monotonic() < deadline, "worker did not overlap the other backend"
+        time.sleep(0.02)
+if gate := os.environ.get("FIXTURE_PROGRESS_GATE"):
+    gate = Path(gate)
+    (gate / f"{backend}.ready").touch()
+    deadline = time.monotonic() + 30
+    while not (gate / f"{backend}.release").exists():
+        assert time.monotonic() < deadline
         time.sleep(0.02)
 options = profile / "fixture-defaults.json"
 defaults = json.loads(options.read_text()) if options.exists() else {"model": f"{backend}-default", "effort": "medium"}
@@ -1247,3 +1255,159 @@ async def test_invalid_worker_defaults_report_file_and_field(
     assert error["error"]["field"] == "backends.claude.effort"
     assert str(path) in error["error"]["remedy"]
     assert not (fixture_env / "workspaces").exists()
+
+
+@pytest.fixture
+def progress_gate(fixture_env, profile_workers, monkeypatch):
+    gate = fixture_env / "progress"
+    gate.mkdir()
+    monkeypatch.setenv("FIXTURE_PROGRESS_GATE", str(gate))
+    return gate
+
+
+@pytest.mark.asyncio
+async def test_cli_backend_progress_while_workers_are_running(
+    fixture_entry,
+    fixture_env,
+    progress_gate,
+):
+    async def launch(stack, operation, backend, *args):
+        child = await asyncio.create_subprocess_exec(
+            *fixture_entry,
+            operation,
+            "--backend",
+            backend,
+            *args,
+            cwd=fixture_env,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+        async def reap():
+            if child.returncode is None:
+                child.terminate()
+                try:
+                    await asyncio.wait_for(child.wait(), 10)
+                except TimeoutError:
+                    if child.returncode is None:
+                        child.kill()
+                    await child.wait()
+
+        stack.push_async_callback(reap)
+        assert child.stdin and child.stderr
+        child.stdin.write(b"progress fixture")
+        await child.stdin.drain()
+        child.stdin.close()
+        return child
+
+    async def assert_working(child, backend, expected):
+        assert child.stderr is not None
+        async with asyncio.timeout(10):
+            assert await child.stderr.readline() == expected
+            while not (progress_gate / f"{backend}.ready").exists():
+                await asyncio.sleep(0.02)
+        assert child.returncode is None
+
+    async with AsyncExitStack() as stack:
+        claude = await launch(stack, "start", "claude")
+        agy = await launch(stack, "start", "agy", "--json", "--progress")
+        await assert_working(claude, "claude", b"Backend: Claude Code\n")
+        await assert_working(agy, "agy", b"Backend: Antigravity CLI\n")
+        for backend in ("claude", "agy"):
+            (progress_gate / f"{backend}.release").touch()
+        async with asyncio.timeout(10):
+            text, errors = await claude.communicate()
+            assert claude.returncode == 0 and errors == b""
+            assert re.fullmatch(
+                rb"progress fixture\|progress fixture\|[^|\r\n]+\|[^|\r\n]+\n", text
+            )
+            assert b"Backend:" not in text
+            payload, errors = await agy.communicate()
+            assert agy.returncode == 0
+            assert b"worker_warning" in errors and b"Backend:" not in errors
+        initial = json.loads(payload)
+        assert initial["backend"] == "agy"
+        for suffix in ("ready", "release"):
+            (progress_gate / f"agy.{suffix}").unlink()
+        resume = await launch(
+            stack,
+            "resume",
+            "agy",
+            "--json",
+            "--progress",
+            "--session-id",
+            initial["session_id"],
+            "--workspace",
+            initial["workspace"],
+        )
+        await assert_working(resume, "agy", b"Backend: Antigravity CLI\n")
+        (progress_gate / "agy.release").touch()
+        async with asyncio.timeout(10):
+            payload, errors = await resume.communicate()
+        assert resume.returncode == 0
+        assert b"worker_warning" in errors and b"Backend:" not in errors
+        assert binding(json.loads(payload)) == binding(initial)
+
+
+@pytest.mark.asyncio
+async def test_mcp_backend_progress_is_stable_and_task_local(
+    fixture_entry,
+    fixture_env,
+    progress_gate,
+):
+    async with mcp_stdio(fixture_entry, fixture_env) as mcp:
+
+        async def poll(handle, expected):
+            async with asyncio.timeout(10):
+                while True:
+                    reply = await mcp.request("tasks/get", {"taskId": handle["taskId"]})
+                    result = reply["result"]
+                    assert result["status"] == "working", result
+                    if "statusMessage" in result:
+                        break
+                    await asyncio.sleep(0.02)
+                assert result["statusMessage"] == expected
+                repeat = await mcp.request("tasks/get", {"taskId": handle["taskId"]})
+                assert repeat["result"]["status"] == "working"
+                assert repeat["result"]["statusMessage"] == expected
+
+        async def finish(backend, handle):
+            (progress_gate / f"{backend}.release").touch()
+            terminal = await mcp.terminal(handle)
+            assert terminal["status"] == "completed"
+            result = terminal["result"]["structuredContent"]
+            assert result["status"] == "completed" and result["backend"] == backend
+            return result
+
+        claude = await mcp.start(backend="claude", task="first")
+        reply = await mcp.request(
+            "tools/call",
+            {
+                "name": "start",
+                "arguments": {"backend": "codex", "task": "other"},
+                "_meta": {"progressToken": "fixture-token"},
+            },
+        )
+        codex = reply["result"]
+        assert codex["resultType"] == "task" and codex["taskId"] != claude["taskId"]
+        await poll(claude, "Backend: Claude Code")
+        await poll(codex, "Backend: Codex")
+        initial = await finish("claude", claude)
+        await finish("codex", codex)
+        for suffix in ("ready", "release"):
+            (progress_gate / f"claude.{suffix}").unlink()
+        resume = await mcp.call_task("resume", **binding(initial), task="follow-up")
+        await poll(resume, "Backend: Claude Code")
+        assert binding(await finish("claude", resume)) == binding(initial)
+
+        (fixture_env / "bin" / "agy").unlink()
+        for backend in ("unknown", "agy"):
+            handle = await mcp.start(backend=backend, task="refused")
+            terminal = await mcp.terminal(handle)
+            assert "statusMessage" not in terminal
+            assert (
+                terminal["result"]["structuredContent"]["error"]["code"]
+                == "backend_unavailable"
+            )
+            assert not (progress_gate / f"{backend}.ready").exists()

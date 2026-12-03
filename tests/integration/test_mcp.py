@@ -185,6 +185,11 @@ async def test_tasks_cancel_and_eof_reap_worker_group(
             while not (paths := list((fixture_env / "workspaces").glob("*/child.pid"))):
                 await asyncio.sleep(0.02)
         pid = await wait_for_child(paths[0])
+        working = (await mcp.request("tasks/get", {"taskId": handle["taskId"]}))[
+            "result"
+        ]
+        assert working["status"] == "working"
+        assert working["statusMessage"] == "Backend: Claude Code"
         if cancel:
             ack = await mcp.request("tasks/cancel", {"taskId": handle["taskId"]})
             assert "error" not in ack

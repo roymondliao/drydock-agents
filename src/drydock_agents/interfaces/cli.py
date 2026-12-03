@@ -39,6 +39,7 @@ from drydock_agents.core.settings import (
     load_enabled_backends,
     update_enabled_backends,
 )
+from drydock_agents.interfaces.worker_display import backend_progress
 
 app = typer.Typer(
     help="Dispatch a dry-mode worker in a private workspace and read its response.",
@@ -254,6 +255,10 @@ RuntimeDirOption = Annotated[
 TestArgvOption = Annotated[
     str | None, typer.Option(help="JSON array for one test command and its arguments.")
 ]
+ProgressOption = Annotated[
+    bool,
+    typer.Option("--progress", help="Write backend progress to stderr with --json."),
+]
 
 
 @app.command()
@@ -283,6 +288,7 @@ def start(
     temp_dir: TempDirOption = None,
     runtime_dir: RuntimeDirOption = None,
     test_argv_json: TestArgvOption = None,
+    progress: ProgressOption = False,
 ) -> None:
     """Read a task from stdin and wait for the first worker response."""
 
@@ -299,6 +305,7 @@ def start(
         temp_dir=temp_dir,
         runtime_dir=runtime_dir,
         test_argv_json=test_argv_json,
+        progress=progress,
     )
 
 
@@ -323,6 +330,7 @@ def resume(
     temp_dir: TempDirOption = None,
     runtime_dir: RuntimeDirOption = None,
     test_argv_json: TestArgvOption = None,
+    progress: ProgressOption = False,
 ) -> None:
     """Send a follow-up from stdin to the original native session and workspace."""
     _run_round(
@@ -340,6 +348,7 @@ def resume(
         temp_dir=temp_dir,
         runtime_dir=runtime_dir,
         test_argv_json=test_argv_json,
+        progress=progress,
     )
 
 
@@ -353,8 +362,17 @@ def _run_round(
     temp_dir: str | None,
     runtime_dir: list[str] | None,
     test_argv_json: str | None,
+    progress: bool,
     **options: object,
 ) -> None:
+    async def report_backend(backend: str) -> None:
+        line = f"{backend_progress(backend)}\n".encode(
+            sys.stderr.encoding or "utf-8",
+            errors=sys.stderr.errors or "backslashreplace",
+        )
+        # Bypass buffering so a closed pipe cannot cause exit 120 at shutdown.
+        os.write(sys.stderr.fileno(), line)
+
     async def dispatch(runner: Runner, request: StartRequest) -> TaskResult:
         loop = asyncio.get_running_loop()
         dispatch_task = asyncio.current_task()
@@ -368,7 +386,10 @@ def _run_round(
 
         loop.add_signal_handler(signal.SIGTERM, on_terminate)
         try:
-            return await runner.run(request)
+            return await runner.run(
+                request,
+                on_backend_selected=report_backend if progress or not as_json else None,
+            )
         except asyncio.CancelledError:
             if terminated:
                 raise typer.Exit(128 + signal.SIGTERM) from None
