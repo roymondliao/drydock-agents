@@ -6,6 +6,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 from contextlib import AsyncExitStack
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,7 +22,6 @@ from drydock_agents.adapters.claude import adapter as claude_adapter
 from drydock_agents.core import profiles
 from drydock_agents.core.adapter import Command, Output
 from drydock_agents.core.browser import BrowserRound
-from drydock_agents.core.browser import round as browser_round
 from drydock_agents.core.errors import WorkerError
 from drydock_agents.core.execution import command_environment, run_process
 from drydock_agents.core.schemas import Status, TaskResult, WorkspaceAccess
@@ -237,18 +237,6 @@ def configure_profile(backend, profile, url, monkeypatch):
         )
 
 
-class CountingDriver:
-    def __init__(self, *_):
-        pass
-
-    async def prepare(self, *_):
-        pass
-
-    async def run(self, _name, _snapshot, _raw, argv, log):
-        log.write_text(f"FIXTURE_TEST_RAN {argv!r}\n")
-        return 0
-
-
 async def run_native_fixture(backend: str, command: Command, prompt: str) -> Output:
     if backend != "agy":
         return await run_process(command, prompt)
@@ -319,8 +307,6 @@ async def test_native_profile_browser_resume(backend, version, monkeypatch, tmp_
     ) or shutil.which(backend)
     assert executable
     assert version in subprocess.check_output([executable, "--version"], text=True)
-    monkeypatch.setattr(browser_round, "DockerDriver", CountingDriver)
-    monkeypatch.setenv("DRY_WORKER_BROWSER_IMAGE", "unused-by-fixture")
     native = BACKENDS[backend].adapter
     assert native is not None
     with TemporaryDirectory(prefix=".browser-plugin-", dir=Path.cwd()) as root:
@@ -334,7 +320,8 @@ async def test_native_profile_browser_resume(backend, version, monkeypatch, tmp_
         subprocess.run(["git", "init", "--quiet", str(cwd)], check=True)
         (project / "test-input").write_text("fixture")
         access = WorkspaceAccess(
-            worktree=str(project), test_argv=["node", "local fixture", "", "*"]
+            worktree=str(project),
+            test_argv=[sys.executable, "-c", "print('FIXTURE_TEST_RAN')"],
         )
         task = TaskResult(
             backend=backend,

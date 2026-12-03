@@ -261,7 +261,10 @@ TestArgvOption = Annotated[
 ]
 BrowserOption = Annotated[
     bool,
-    typer.Option("--browser", help="Request isolated browser testing for this round."),
+    typer.Option(
+        "--browser",
+        help="Run the fixed browser test argv in the worktree with the runner's host permissions.",
+    ),
 ]
 ProgressOption = Annotated[
     bool,

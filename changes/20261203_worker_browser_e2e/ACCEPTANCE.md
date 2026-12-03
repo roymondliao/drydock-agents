@@ -13,6 +13,7 @@ macOS 上從 host 啟動 Claude Code 2.1.335，使用暫存 profile，啟用 she
 探針沿用專案 fixture 的 chromiumSandbox=false。此設定僅描述本次探針。正式產品沿用專案的瀏覽器設定。此次驗證到 MCP server 的執行權限，完整 Drydock start／resume 與 worker 讀回結果待 TASK-008。macOS 上直接走 Agy worker sandbox 的補測即使允許 read_url(localhost) 與 read_url(127.0.0.1)，仍在 page.goto 收到 ERR_ACCESS_DENIED。
 
 以下 TASK-001 至 006 為原 Docker 版本的歷史驗收，其通過狀態只適用於當時的實作。
+已移除的歷史測試與資源可使用 `git show d79b673:<repo 相對路徑>` 查閱。
 
 ## TASK-001
 
@@ -256,3 +257,17 @@ git diff --check
 完整 suite **345 passed、6 skipped**（913.48 秒）。跳過 Agy detached auth 拒絕兩案、Agy 舊 scope loopback 一案、需專用登入與 uv Python 目錄的 Agy live runtime 一案，以及另行 opt-in 的舊 native I/O 兩案。TASK-006 的三家原生 Docker、wheel CLI／MCP 與缺 Chromium 案例均有執行。
 
 聚焦驗證 `tests/integration/test_browser_runner.py`、兩項 wheel 檢查（`test_installed_browser_cli_and_mcp` 與 `test_installed_wheel_skill_catalog`）、`tests/unit/test_browser_docker.py` 為 **15 passed**。補上的 wheel CLI／MCP 政策拒絕斷言獨立重跑為 **1 passed**。以 `python -I` 確認從新 venv 載入 runtime 和 MCP 模組，wheel 內 launcher 與來源完全一致、追加參數退出 64。安裝後 MCP 提供的 skill 與 CLI／MCP reference 亦逐位元核對。Ruff、ty、Git whitespace 檢查通過，使用 `sh -n` 與 JSON parser 檢查文件範例。Docker 查無殘留 browser 測試容器。
+
+## TASK-007
+
+在 macOS arm64 實測 host 子程序。Docker daemon 未啟動，沒有使用映像設定。測試確認裸 PATH 指令及 worktree 相對入口都在實際 checkout 執行，保留空白、空參數、字面星號、host 環境和專案中的符號連結依賴。實際 launcher 兩輪得到 1、0，日誌截斷限制為 8 KiB，並列出持久目錄裡的一般產物，略過連結。
+
+實測無效／重送請求、多餘 launcher 參數、缺少入口、spawn 失敗與 channel 撤銷。測試程序收到 SIGTERM 時，launcher 與 attempt 的退出碼皆為 143。取消、round timeout、啟動後尚未交出 handle 及正常退出都回收當輪程序群組。測試在日誌已出現 started 後觸發取消，驗證原日誌仍可讀，且同時進行的另一輪仍可讀取獨立的 host loopback 服務。啟動競態由測試 gate 控制，process group 與 socket 都是真實資源。
+
+```sh
+DRY_WORKER_TEST_BROWSER_NATIVE=codex,claude,agy .venv/bin/python -m pytest -q -rs --tb=short \
+  tests/integration/test_browser_{runtime,contract,native_policy,native_channels}.py \
+  tests/unit/test_browser_adapter_policy.py
+```
+
+**67 passed**（67.23 秒）。Ruff、ty、Git diff 檢查通過。CLI start／resume help 及 MCP 工具描述均說明 host 執行。三家原生版本為 Codex 0.172.0、Claude Code 2.1.335 和 Agy 1.5.22；以原生 harness、localhost 模型 stub 與簡單 host test command 核對入口權限。這輪的程序生命週期驗收使用可控專案測試程式，真正 Chromium 與安裝入口見 TASK-008。

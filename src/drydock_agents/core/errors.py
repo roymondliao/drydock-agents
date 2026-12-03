@@ -110,8 +110,8 @@ _MESSAGES = {
         "Use a backend that supports the requested access.",
     ),
     "browser_runtime_unavailable": (
-        "The runner has no isolated browser runtime. No worker was started.",
-        "Use a runner with browser testing enabled to run this request.",
+        "The runner could not prepare the host browser test. No worker was started.",
+        "Check the worktree and test executable in the runner's environment.",
     ),
     "browser_policy_unavailable": (
         "The native {backend} policy cannot isolate this browser round. No worker was started.",
@@ -131,7 +131,7 @@ _MESSAGES = {
     ),
     "browser_cleanup_failed": (
         "The runner could not finish cleaning up the browser round.",
-        "Check the local browser runtime and container state.",
+        "Check the host test process group and browser test logs.",
     ),
     "resume_workspace_unavailable": (
         "The runner could not reuse the original private workspace. No worker was started.",

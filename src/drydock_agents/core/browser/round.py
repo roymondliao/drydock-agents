@@ -12,18 +12,17 @@ from pathlib import Path
 from uuid import uuid4
 
 from drydock_agents.core import profiles
-from drydock_agents.core.browser.docker import (
-    DockerCleanupError,
-    DockerDriver,
-    DockerError,
-)
 from drydock_agents.core.browser.files import (
     READ_FILE,
+    artifact_paths,
     check_disjoint,
-    copy_tree,
     mount_identity,
     open_directory,
-    protected_name,
+)
+from drydock_agents.core.browser.host import (
+    BrowserCleanupError,
+    resolve_executable,
+    run_test,
 )
 from drydock_agents.core.errors import WorkerError, diagnostic
 from drydock_agents.core.execution import _await_cleanup
@@ -45,36 +44,6 @@ class BrowserBinding:
     launcher: Path
     inbox: Path
     replies: Path
-
-
-def _worktree(path: Path, home: Path) -> Path:
-    root = path.resolve(strict=True)
-    reserved = (
-        "/bin",
-        "/sbin",
-        "/usr",
-        "/etc",
-        "/dev",
-        "/proc",
-        "/sys",
-        "/run",
-        "/System",
-        "/Library",
-        "/private/var/db",
-        "/private/var/run",
-    )
-    system = [Path(item).resolve() for item in reserved]
-    if (
-        home.is_relative_to(root)
-        or any(protected_name(part) for part in root.parts)
-        or any(
-            root.is_relative_to(path) or path.is_relative_to(root) for path in system
-        )
-    ):
-        raise ValueError(
-            "Browser testing requires a project worktree outside host system and profile paths"
-        )
-    return root
 
 
 def _temporary_roots() -> tuple[Path, ...]:
@@ -114,22 +83,16 @@ def _valid_request(inbox: int, name: str, request_id: str) -> bool:
         return False
 
 
-def _make_scratch(root: Path) -> tuple[Path, Path]:
-    snapshot, raw = root / "project", root / "output"
-    snapshot.mkdir(mode=0o755)
-    snapshot.chmod(0o755)
-    raw.mkdir()
-    # This controlled bind is the only durable write destination in the container.
-    raw.chmod(0o777)
-    return snapshot, raw
-
-
 def _reply_summary(log: Path) -> bytes:
+    truncated = b"[output truncated]\n"
     with log.open("rb") as stream:
         size = stream.seek(0, os.SEEK_END)
-        stream.seek(max(0, size - REPLY_LIMIT))
+        if size > REPLY_LIMIT:
+            stream.seek(size - REPLY_LIMIT + len(truncated))
+            return truncated + stream.read(REPLY_LIMIT - len(truncated))
+        stream.seek(0)
         tail = stream.read(REPLY_LIMIT)
-    return (b"[output truncated]\n" + tail) if size > REPLY_LIMIT else tail
+    return tail
 
 
 class BrowserRound:
@@ -157,10 +120,8 @@ class BrowserRound:
         self._deadline = deadline
         self._name = f"drydock-browser-{uuid4().hex}"
         self._attempts: list[BrowserTestAttempt] = []
-        self._source: int | None = None
         self._inbox: int | None = None
         self._control: tempfile.TemporaryDirectory[str] | None = None
-        self._scratch: tempfile.TemporaryDirectory[str] | None = None
         self._broker: asyncio.Task[None] | None = None
         self._active: asyncio.Task[None] | None = None
         self._active_attempt: BrowserTestAttempt | None = None
@@ -190,8 +151,8 @@ class BrowserRound:
             raise RuntimeError("A browser round can only be entered once")
         self._entered = True
         try:
-            await self._prepare()
-        except (DockerError, OSError, ValueError, TimeoutError) as exc:
+            self._prepare()
+        except (OSError, ValueError) as exc:
             await self._close_shielded("cancelled")
             raise WorkerError(
                 diagnostic(
@@ -209,15 +170,13 @@ class BrowserRound:
             raise
         return self
 
-    async def _prepare(self) -> None:
-        image = os.environ.get("DRY_WORKER_BROWSER_IMAGE")
-        if not image:
-            raise DockerError(
-                "DRY_WORKER_BROWSER_IMAGE must name an already-loaded image"
-            )
-        project = _worktree(self._worktree, profiles.account_home().resolve())
+    def _prepare(self) -> None:
+        self._worktree = self._worktree.resolve(strict=True)
+        project = open_directory(self._worktree)
+        os.close(project)
+        self._executable = resolve_executable(self._argv[0], self._worktree)
         excluded = (
-            project,
+            self._worktree,
             *(path.resolve() for path in self._caller_roots),
             *_temporary_roots(),
         )
@@ -226,31 +185,14 @@ class BrowserRound:
         resolved = root.resolve()
         check_disjoint(resolved, excluded)
         check_disjoint(root.absolute(), excluded)
-        mount_root = str(resolved)
-        mount_root.encode("utf-8")
-        if any(character in mount_root for character in ',"\r\n'):
-            raise ValueError("Browser storage path cannot be encoded as a Docker mount")
+        if any(character in str(resolved) for character in "\r\n"):
+            raise ValueError(
+                "Browser storage path must fit on one launcher command line"
+            )
+        str(resolved).encode("utf-8")
         profiles.private_directory(account, create=True)
         profiles.private_directory(root, create=True)
         root = resolved
-        self._source = open_directory(project)
-        parent = open_directory(project.parent)
-        try:
-            if mount_identity(self._source) != mount_identity(parent):
-                raise ValueError("The project worktree is a separate mount")
-        finally:
-            os.close(parent)
-
-        self._scratch = tempfile.TemporaryDirectory(prefix="staging-", dir=root)
-        self._driver = DockerDriver(Path(self._scratch.name), excluded)
-        with tempfile.TemporaryDirectory(
-            prefix="preflight-", dir=self._scratch.name
-        ) as staging:
-            snapshot, raw = _make_scratch(Path(staging))
-            await copy_tree(self._source, snapshot)
-            await self._driver.prepare(
-                image, f"{self._name}-prepare", snapshot, raw, self._argv[0]
-            )
 
         results = root / "results"
         profiles.private_directory(results, create=True)
@@ -328,35 +270,24 @@ class BrowserRound:
     async def _attempt(
         self, request_id: str, attempt: BrowserTestAttempt, log: Path
     ) -> None:
-        assert self._source is not None and self._scratch is not None
         reply_code = 125
+        artifacts = log.parent / "artifacts"
         try:
-            with tempfile.TemporaryDirectory(
-                prefix="attempt-", dir=self._scratch.name
-            ) as staging:
-                snapshot, raw = _make_scratch(Path(staging))
-                await copy_tree(self._source, snapshot)
-                code = await self._driver.run(
-                    f"{self._name}-{attempt.number}", snapshot, raw, self._argv, log
-                )
-                attempt.exit_code = code
-                saved = log.parent / "artifacts"
-                saved.mkdir(mode=0o700)
-                source = open_directory(raw)
-                try:
-                    attempt.artifacts = [
-                        str(path)
-                        for path in await copy_tree(source, saved, artifacts=True)
-                    ]
-                finally:
-                    os.close(source)
+            artifacts.mkdir(mode=0o700)
+            code = await run_test(
+                self._executable, self._argv, self._worktree, log, artifacts
+            )
+            if code < 0:
+                code = 128 - code
+            attempt.exit_code = code
+            attempt.artifacts = await asyncio.to_thread(artifact_paths, artifacts)
             attempt.status = "passed" if code == 0 else "failed"
             reply_code = code
         except asyncio.CancelledError:
             attempt.status = self._stop_status
             reply_code = 124 if attempt.status == "timed_out" else 125
             raise
-        except (DockerError, OSError, ValueError, TimeoutError) as exc:
+        except (OSError, ValueError) as exc:
             if self._closing:
                 attempt.status = self._stop_status
             with log.open("ab") as stream:
@@ -365,7 +296,7 @@ class BrowserRound:
                         "utf-8", errors="backslashreplace"
                     )
                 )
-            if isinstance(exc, DockerCleanupError):
+            if isinstance(exc, BrowserCleanupError):
                 raise
         finally:
             self._publish(request_id, reply_code, _reply_summary(log))
@@ -374,7 +305,7 @@ class BrowserRound:
         async def close() -> None:
             try:
                 await self._close(status)
-            except (DockerError, OSError, ValueError, TimeoutError) as exc:
+            except (OSError, ValueError) as exc:
                 self.cleanup_error = str(exc) or type(exc).__name__
 
         await _await_cleanup(asyncio.create_task(close()))
@@ -410,12 +341,10 @@ class BrowserRound:
                         raise outcome
         finally:
             self._binding = None
-            for fd in (self._inbox, self._source):
-                if fd is not None:
-                    os.close(fd)
-            for directory in (self._control, self._scratch):
-                if directory is not None:
-                    directory.cleanup()
+            if self._inbox is not None:
+                os.close(self._inbox)
+            if self._control is not None:
+                self._control.cleanup()
 
     async def __aexit__(self, exc_type, exc, traceback) -> None:
         timed_out = exc_type is TimeoutError or (

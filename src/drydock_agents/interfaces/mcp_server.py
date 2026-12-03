@@ -303,7 +303,8 @@ def make_server(runner: Runner) -> FastMCP:
         Context and requirements apply only to this round. A completed worker
         result includes a format-validated structured_response and its answer text.
         Use workspace_access for this round's authorized absolute directories.
-        Set browser=true with a worktree and test_argv to request isolated browser testing.
+        Set browser=true with a worktree and test_argv to run the fixed test command
+        in that worktree with the runner's host permissions.
         Set web=true to allow web tools and Bash curl/wget under native policy.
         Call start once even if the host's Tasks support is unknown. A task handle
         means the dispatch was accepted. Error -32021 means the request was
@@ -324,7 +325,8 @@ def make_server(runner: Runner) -> FastMCP:
         Explicit options apply only to this round. Omitted model and effort
         each use the saved preference or native default.
         Supply workspace_access again for directories needed in this round.
-        Set browser=true again with a worktree and test_argv to request isolated browser testing.
+        Set browser=true again with a worktree and test_argv to run this round's fixed
+        test command with the runner's host permissions.
         A missing Tasks capability means no worker started. When fallback is
         authorized, run dry-worker resume in the host's background CLI.
         """

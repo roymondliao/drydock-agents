@@ -1,46 +1,33 @@
-"""TASK-003 BrowserRound tests with a real shell channel and local Docker."""
+"""Exercise host test commands through the real round launcher."""
 
 import asyncio
 import json
 import os
-import re
-import shutil
+import shlex
+import signal
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile
 
 import pytest
 
-from drydock_agents.core import profiles
-from drydock_agents.core.browser import BrowserRound
-from drydock_agents.core.browser import docker, round as round_module
+from drydock_agents.core import execution, profiles
+from drydock_agents.core.browser import BrowserRound, host
 from drydock_agents.core.errors import WorkerError
 from drydock_agents.core.schemas import WorkspaceAccess
 
-FIXTURE = Path(__file__).parents[1] / "fixtures/browser_e2e"
-IMAGE = os.environ.get("DRY_WORKER_TEST_BROWSER_IMAGE")
 pytestmark = pytest.mark.asyncio
-docker_required = pytest.mark.skipif(
-    not IMAGE,
-    reason="set DRY_WORKER_TEST_BROWSER_IMAGE to the loaded TASK-001 fixture image",
-)
 
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
     worktree = tmp_path / "checkout with spaces"
     worktree.mkdir()
-    for name in ("login.cjs", "index.html"):
-        shutil.copyfile(FIXTURE / name, worktree / name)
-    if IMAGE:
-        monkeypatch.setenv("DRY_WORKER_BROWSER_IMAGE", IMAGE)
-    else:
-        monkeypatch.setenv("DRY_WORKER_BROWSER_IMAGE", "local-fixture:loaded")
-    # Keep controls out of the pytest and native temporary roots.
-    with TemporaryDirectory(prefix=".browser-runtime-", dir=Path.cwd()) as host:
-        account = Path(host).resolve() / "account"
+    with TemporaryDirectory(prefix=".browser-host-", dir=Path.cwd()) as directory:
+        account = Path(directory).resolve() / "account"
         monkeypatch.setattr(profiles, "profile_root", lambda: account)
-        yield worktree, account
+        monkeypatch.setattr(execution, "TERMINATION_GRACE", 0.2)
+        yield worktree
 
 
 def browser_round(worktree, *argv, writable_roots=(), deadline=None):
@@ -60,10 +47,14 @@ def submit(binding, request_id, **extra):
 
 async def reply(binding, request_id):
     path = binding.replies / request_id
-    async with asyncio.timeout(5):
-        while not path.exists():
-            await asyncio.sleep(0.02)
+    await until(path.is_file)
     return path.read_bytes()
+
+
+async def until(condition):
+    async with asyncio.timeout(5):
+        while not condition():
+            await asyncio.sleep(0.025)
 
 
 async def launch(binding, *args):
@@ -75,7 +66,7 @@ async def launch(binding, *args):
         stderr=asyncio.subprocess.PIPE,
     )
     try:
-        async with asyncio.timeout(30):
+        async with asyncio.timeout(15):
             stdout, stderr = await proc.communicate()
         return proc.returncode, stdout, stderr
     finally:
@@ -84,321 +75,265 @@ async def launch(binding, *args):
             await proc.wait()
 
 
-async def test_browser_channel_rejects_invalid_requests_and_deduplicates(
-    project, monkeypatch
-):
-    worktree, account = project
-    secret = worktree.parent / "secret"
-    secret.write_text("fixture host secret")
-    started = asyncio.Event()
-    release = asyncio.Event()
-    accepted = []
-
-    class GatedDriver:
-        def __init__(self, *_):
-            pass
-
-        async def prepare(self, *_):
-            pass
-
-        async def run(self, name, snapshot, raw, argv, log):
-            accepted.append(argv)
-            assert (snapshot / "index.html").exists()
-            assert not (snapshot / ".git").exists()
-            assert not (snapshot / ".env").exists()
-            started.set()
-            await release.wait()
-            log.write_bytes(b"log\n" * 5000)
-            (raw / "trace.zip").write_bytes(b"test trace")
-            (raw / "escape").symlink_to(secret)
-            (raw / "outside-dir").symlink_to(secret.parent, target_is_directory=True)
-            return 1
-
-    monkeypatch.setattr(round_module, "DockerDriver", GatedDriver)
-    (worktree / ".git").write_text("gitdir: outside")
-    (worktree / ".env").write_text("fixture secret")
-    access = WorkspaceAccess(
-        worktree=str(worktree), test_argv=["node", "login.cjs", "a b", "", "*"]
+@pytest.mark.parametrize("command", ("project-test", "./tools/project-test"))
+async def test_host_round_uses_live_worktree_and_argv(project, monkeypatch, command):
+    tools = project / "tools"
+    tools.mkdir()
+    executable = tools / "project-test"
+    executable.write_text(
+        f'#!/bin/sh\nexec {shlex.quote(sys.executable)} ./test-project.py "$@"\n'
     )
-    scope = BrowserRound(access, private_workspace=worktree.parent / "private")
-    assert access.test_argv is not None
-    access.test_argv[:] = ["/bin/false"]
-    async with scope:
-        binding = scope.binding
-        assert binding.launcher.is_relative_to(account)
-        assert (await launch(binding, "/bin/false"))[0] == 64
-        submit(binding, "invalidArgv00001", argv=["/bin/false"])
-        assert (await reply(binding, "invalidArgv00001")).startswith(b"64\n")
-        submit(binding, "idMismatch000001", id="otherRequest0001")
-        assert (await reply(binding, "idMismatch000001")).startswith(b"64\n")
-        submit(binding, "oversizedReq0001", extra="x" * 2048)
-        assert (await reply(binding, "oversizedReq0001")).startswith(b"64\n")
-        (binding.inbox / "linkedRequest001.json").symlink_to(secret)
+    executable.chmod(0o700)
+    (project / "current").write_text("broken")
+    (project / "dependency").symlink_to(project / "current")
+    (project / "test-project.py").write_text(
+        """
+import os, sys
+from pathlib import Path
+
+assert Path.cwd() == Path(os.environ["HOST_FIXTURE_WORKTREE"])
+assert sys.argv[1:] == ["a b", "", "*"]
+assert sys.stdin.read() == ""
+current = Path("dependency").read_text()
+Path("used-host").write_text(current)
+artifacts = Path(os.environ["DRY_WORKER_BROWSER_ARTIFACTS"])
+(artifacts / "report.txt").write_text(current)
+(artifacts / "link").symlink_to(Path.cwd() / "dependency")
+print("x" * 10000, flush=True)
+print(current, file=sys.stderr, flush=True)
+sys.exit(current == "broken")
+"""
+    )
+    monkeypatch.setenv("PATH", os.pathsep.join(("tools", os.defpath)))
+    monkeypatch.setenv("HOST_FIXTURE_WORKTREE", str(project))
+    turn = browser_round(project, command, "a b", "", "*")
+    async with turn:
+        binding = turn.binding
+        first = await launch(binding)
+        assert first[0] == 1 and first[1].endswith(b"broken\n")
+        assert first[1].startswith(b"[output truncated]\n")
+        (project / "current").write_text("ready")
+        assert (await launch(binding))[0] == 0
+        assert (project / "used-host").read_text() == "ready"
+    assert not binding.launcher.exists()
+    assert (await launch(binding))[0] != 0
+    assert [attempt.exit_code for attempt in turn.result().attempts] == [1, 0]
+    for attempt, expected in zip(
+        turn.result().attempts, ("broken", "ready"), strict=True
+    ):
+        assert attempt.log_path and Path(attempt.log_path).stat().st_size > 10_000
+        assert [Path(path).read_text() for path in attempt.artifacts] == [expected]
+
+
+async def test_browser_channel_rejects_invalid_requests_and_deduplicates(project):
+    (project / "test.py").write_text(
+        """
+from pathlib import Path
+import time
+with Path("runs").open("a") as log:
+    log.write("run\\n")
+while not Path("release").exists():
+    time.sleep(0.02)
+"""
+    )
+    a = browser_round(project, sys.executable, "test.py")
+    peer = browser_round(project, "/usr/bin/true")
+    async with a, peer:
+        binding = a.binding
+        assert (await launch(binding, "extra"))[0] == 64
+        assert not list(peer.binding.inbox.iterdir())
+        for name, payload in (
+            ("invalidArgv00001", {"argv": ["other"]}),
+            ("idMismatch000001", {"id": "otherRequest0001"}),
+            ("oversizedReq0001", {"extra": "x" * 2048}),
+        ):
+            submit(binding, name, **payload)
+            assert (await reply(binding, name)).startswith(b"64\n")
+        (binding.inbox / "linkedRequest001.json").symlink_to(project / "test.py")
         assert (await reply(binding, "linkedRequest001")).startswith(b"64\n")
         os.mkfifo(binding.inbox / "fifoRequest00001.json")
         assert (await reply(binding, "fifoRequest00001")).startswith(b"64\n")
-        assert accepted == []
+        assert not (project / "runs").exists()
         submit(binding, "sameRequest00001")
-        async with asyncio.timeout(5):
-            await started.wait()
+        await until((project / "runs").exists)
         submit(binding, "sameRequest00001")
         submit(binding, "busyRequest00001")
         assert (await reply(binding, "busyRequest00001")).startswith(b"75\n")
         assert not (binding.replies / "sameRequest00001").exists()
-        release.set()
-        first = await reply(binding, "sameRequest00001")
-        assert first.startswith(b"1\n[output truncated]\n")
-        assert len(first) < 8300
+        (project / "release").touch()
+        assert (await reply(binding, "sameRequest00001")) == b"0\n"
         submit(binding, "sameRequest00001")
-        async with asyncio.timeout(5):
-            while (binding.inbox / "sameRequest00001.json").exists():
-                await asyncio.sleep(0.02)
-        assert await reply(binding, "sameRequest00001") == first
-        assert accepted == [("node", "login.cjs", "a b", "", "*")]
+        await until(lambda: not (binding.inbox / "sameRequest00001.json").exists())
+        assert (await reply(binding, "sameRequest00001")) == b"0\n"
+        assert (project / "runs").read_text() == "run\n"
+        assert peer.result().status == "not_run"
 
-    assert not binding.launcher.exists()
-    assert not binding.inbox.parent.exists()
-    (attempt,) = scope.result().attempts
-    assert attempt.exit_code == 1 and attempt.status == "failed"
-    assert attempt.log_path and Path(attempt.log_path).read_bytes() == b"log\n" * 5000
-    assert [Path(path).name for path in attempt.artifacts] == ["trace.zip"]
-    assert secret.read_text() == "fixture host secret"
+
+async def test_signal_has_same_status_in_launcher_and_result(project):
+    turn = browser_round(
+        project,
+        sys.executable,
+        "-c",
+        "import os, signal; os.kill(os.getpid(), signal.SIGTERM)",
+    )
+    async with turn:
+        assert (await launch(turn.binding))[0] == 128 + signal.SIGTERM
+    (attempt,) = turn.result().attempts
+    assert attempt.status == "failed"
+    assert attempt.exit_code == 128 + signal.SIGTERM
 
 
 @pytest.mark.parametrize(
-    "unsafe",
-    (
-        "worktree-link",
-        "worktree-hardlink",
-        "scope-overlap",
-        "temporary-root",
-        "host-root",
-    ),
+    "condition", ("missing-command", "missing-worktree", "overlap")
 )
-async def test_browser_rejects_host_path_boundaries(project, monkeypatch, unsafe):
-    worktree, account = project
-
-    class NoDocker:
-        def __init__(self, *_):
-            if unsafe not in ("worktree-link", "worktree-hardlink"):
-                pytest.fail("The runtime reached Docker before rejecting host paths")
-
-    monkeypatch.setattr(round_module, "DockerDriver", NoDocker)
-    roots = ()
-    if unsafe == "worktree-link":
-        (worktree / "outside").symlink_to(worktree.parent)
-    elif unsafe == "worktree-hardlink":
-        outside = worktree.parent / "outside"
-        outside.write_text("host fixture")
-        os.link(outside, worktree / "outside")
-    elif unsafe == "scope-overlap":
-        roots = (account.parent,)
-    elif unsafe == "temporary-root":
-        monkeypatch.setattr(
-            profiles, "profile_root", lambda: worktree.parent / "account"
-        )
-    else:
-        worktree = profiles.account_home()
-    scope = browser_round(worktree, "/bin/sh", writable_roots=roots)
+async def test_prepare_rejects_unavailable_host_scope(project, condition):
+    path = project / "missing" if condition == "missing-worktree" else project
+    argv = "./missing" if condition == "missing-command" else "/usr/bin/true"
+    roots = (profiles.profile_root().parent,) if condition == "overlap" else ()
+    turn = browser_round(path, argv, writable_roots=roots)
     with pytest.raises(WorkerError) as error:
-        async with scope:
-            pytest.fail("Unsafe runtime was enabled")
+        async with turn:
+            pytest.fail("Prepared an unavailable scope")
     assert error.value.error.code == "browser_runtime_unavailable"
-    assert scope.result().status == "not_run"
+    assert turn.result().status == "not_run"
 
 
-async def test_browser_deadline_finalizes_active_attempt(project, monkeypatch):
-    worktree, _ = project
-    running = asyncio.Event()
-
-    class WaitingDriver:
-        def __init__(self, *_):
-            pass
-
-        async def prepare(self, *_):
-            pass
-
-        async def run(self, name, snapshot, raw, argv, log):
-            log.write_text("started\n")
-            running.set()
-            await asyncio.Future()
-
-    monkeypatch.setattr(round_module, "DockerDriver", WaitingDriver)
-    deadline = asyncio.get_running_loop().time() + 1
-    scope = browser_round(worktree, "/bin/sh", deadline=deadline)
-    with pytest.raises(TimeoutError):
-        async with asyncio.timeout_at(deadline):
-            async with scope:
-                binding = scope.binding
-                submit(binding, "deadline00000001")
-                await running.wait()
-                await asyncio.Future()
-    (attempt,) = scope.result().attempts
-    assert attempt.status == "timed_out" and attempt.exit_code is None
-    assert attempt.log_path and Path(attempt.log_path).read_text() == "started\n"
-    assert not binding.inbox.parent.exists()
-
-
-@docker_required
-async def test_browser_round_runs_chromium_twice_and_persists_logs(project):
-    worktree, account = project
-    # Exercise safe artifact collection with data actually made inside Docker.
-    (worktree / "run.sh").write_text(
-        'ln -s /etc/passwd "$DRY_WORKER_BROWSER_ARTIFACTS/escape"\n'
-        "exec node login.cjs\n"
-    )
-    scope = browser_round(worktree, "/bin/sh", "run.sh")
-    async with scope:
-        binding = scope.binding
-        first = await launch(binding)
-        assert first[0] == 1 and b"LOGIN=Login broken" in first[1], first
-        page = worktree / "index.html"
-        page.write_text(page.read_text().replace("Login broken", "Login ready"))
-        second = await launch(binding)
-        assert second[0] == 0 and b"LOGIN=Login ready" in second[1], second
-        ids = [path.name for path in binding.replies.iterdir()]
-        assert len(ids) == 2 and all(
-            re.fullmatch(r"[A-Za-z0-9]{16}", item) for item in ids
-        )
-        assert scope.result().status == "passed"
-
-    assert not binding.inbox.parent.exists()
-    attempts = scope.result().attempts
-    assert [(attempt.number, attempt.exit_code) for attempt in attempts] == [
-        (1, 1),
-        (2, 0),
-    ]
-    for attempt, expected in zip(
-        attempts, ("Login broken", "Login ready"), strict=True
-    ):
-        assert attempt.log_path is not None
-        path = Path(attempt.log_path)
-        assert path.is_relative_to(account)
-        assert expected in path.read_text()
-        assert len(attempt.artifacts) == 1
-        with ZipFile(attempt.artifacts[0]) as trace:
-            assert trace.testzip() is None
-            assert any(name.endswith(".trace") for name in trace.namelist())
-        print(
-            f"attempt={attempt.number} exit={attempt.exit_code} log={path} trace={attempt.artifacts[0]}"
-        )
-
-
-@docker_required
-@pytest.mark.parametrize("stage", ("create", "attach"))
-async def test_browser_cancellation_removes_real_container_and_keeps_logs(
-    project, monkeypatch, stage
-):
-    worktree, account = project
-    ready = asyncio.Event()
-    release = asyncio.Event()
-    created = None
-    attach_process = None
-    docker_call = docker.DockerDriver._call
-    spawn = asyncio.create_subprocess_exec
-
-    async def intercept(self, *args):
-        nonlocal created
-        output = await docker_call(self, *args)
-        if args[0] == "create" and args[2].endswith("-2"):
-            assert output.returncode == 0
-            created = (self, args[2])
-            if stage == "create":
-                ready.set()
-                await release.wait()
-        return output
-
-    async def capture(*args, **kwargs):
-        nonlocal attach_process
-        result = await spawn(*args, **kwargs)
-        if args[-3:-1] == ("start", "--attach") and args[-1].endswith("-2"):
-            attach_process = result
-            ready.set()
-        return result
-
-    monkeypatch.setattr(docker.DockerDriver, "_call", intercept)
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", capture)
-    (worktree / "wait.sh").write_text("echo task-completed\n")
-    scope = browser_round(worktree, "/bin/sh", "wait.sh")
-    binding = None
-    launcher_task = None
-
-    async def run():
-        nonlocal binding, launcher_task
-        async with scope:
-            binding = scope.binding
-            assert (await launch(binding))[0] == 0
-            (worktree / "wait.sh").write_text("echo task-active\nexec sleep 120\n")
-            launcher_task = asyncio.create_task(launch(binding))
-            await asyncio.Future()
-
-    dispatch = asyncio.create_task(run())
-    logger = asyncio.create_task(ready.wait())
+def live(pid):
     try:
-        async with asyncio.timeout(25):
-            done, _ = await asyncio.wait(
-                (dispatch, logger), return_when=asyncio.FIRST_COMPLETED
-            )
-            if dispatch in done:
-                dispatch.result()
-                pytest.fail("Browser round ended before the cancellation gate")
-        assert created is not None
-        driver, name = created
-        present = await docker_call(driver, "container", "inspect", name)
-        assert present.returncode == 0
-        if stage == "attach":
-            async with asyncio.timeout(5):
-                while True:
-                    state = await docker_call(
-                        driver,
-                        "container",
-                        "inspect",
-                        "--format",
-                        "{{.State.Running}}",
-                        name,
-                    )
-                    if state.stdout.strip() == b"true":
-                        break
-                    await asyncio.sleep(0.05)
-        dispatch.cancel()
-        if stage == "create":
-            assert binding is not None
-            async with asyncio.timeout(5):
-                while binding.launcher.exists():
-                    await asyncio.sleep(0.02)
-            assert not dispatch.done(), "cleanup must settle in-flight Docker creation"
-            assert (
-                await docker_call(driver, "container", "inspect", name)
-            ).returncode == 0
-            dispatch.cancel()
-        release.set()
-        with pytest.raises(asyncio.CancelledError):
-            await dispatch
-        assert binding is not None and not binding.inbox.parent.exists()
-        assert launcher_task is not None
-        assert (await launcher_task)[0] == 125
-        result = await spawn(
-            *driver._cli,
-            "container",
-            "inspect",
-            name,
-            env=driver._env,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("end", ("normal", "cancel", "timeout", "startup"))
+async def test_host_group_cleanup_keeps_peer_and_host_service(
+    project, monkeypatch, end
+):
+    if end == "startup":
+        spawned = asyncio.Event()
+        release_handle = asyncio.Event()
+        spawn = host.asyncio.create_subprocess_exec
+
+        async def intercept(*args, **kwargs):
+            process = await spawn(*args, **kwargs)
+            if len(args) > 1 and args[1] == "parent.py":
+                spawned.set()
+                await release_handle.wait()
+            return process
+
+        monkeypatch.setattr(host.asyncio, "create_subprocess_exec", intercept)
+
+    peer_ready = asyncio.Event()
+    release_peer = asyncio.Event()
+
+    async def respond(reader, writer):
+        await reader.readline()
+        peer_ready.set()
+        await release_peer.wait()
+        writer.write(b"response from independent host service\n")
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    async with await asyncio.start_server(respond, "127.0.0.1", 0) as service:
+        port = service.sockets[0].getsockname()[1]
+        (project / "parent.py").write_text(
+            '''
+import subprocess, sys, time
+from pathlib import Path
+child = subprocess.Popen([sys.executable, "-c", """
+import os, signal, time
+from pathlib import Path
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+Path("child.pid").write_text(str(os.getpid()))
+time.sleep(120)
+"""])
+while not Path("child.pid").exists():
+    time.sleep(0.02)
+print("started", flush=True)
+if sys.argv[1] == "normal":
+    while not Path("exit-normally").exists():
+        time.sleep(0.02)
+else:
+    time.sleep(120)
+'''
         )
-        _, errors = await result.communicate()
-        assert result.returncode == 1 and b"No such" in errors
-        if stage == "attach":
-            assert attach_process is not None and attach_process.returncode is not None
-        first, second = scope.result().attempts
-        assert first.log_path and "task-completed" in Path(first.log_path).read_text()
-        assert second.status == "cancelled" and second.exit_code is None
-        assert second.log_path and Path(second.log_path).is_file()
-        assert not list((account / "browser").glob("staging-*"))
-    finally:
-        release.set()
-        dispatch.cancel()
-        logger.cancel()
-        await asyncio.gather(dispatch, logger, return_exceptions=True)
-        if launcher_task is not None:
-            await launcher_task
+        deadline = asyncio.get_running_loop().time() + 3 if end == "timeout" else None
+        turn = browser_round(
+            project, sys.executable, "parent.py", end, deadline=deadline
+        )
+        ready = asyncio.Event()
+
+        async def dispatch():
+            async with asyncio.timeout_at(deadline), turn:
+                binding = turn.binding
+                submit(binding, "processGroup0001")
+                ready.set()
+                if end == "normal":
+                    assert (await reply(binding, "processGroup0001")).startswith(b"0\n")
+                else:
+                    await asyncio.Future()
+
+        async def check_cleanup(task):
+            await ready.wait()
+            binding = turn.binding
+            child_file = project / "child.pid"
+            await until(lambda: child_file.exists() and bool(child_file.read_text()))
+            await until(
+                lambda: any(
+                    "started" in log.read_text()
+                    for log in binding.launcher.parent.parent.glob(
+                        "results/*/attempt-1/output.log"
+                    )
+                )
+            )
+            pid = int(child_file.read_text())
+            if end == "startup":
+                assert spawned.is_set()
+            if end in ("cancel", "startup"):
+                task.cancel()
+                await until(lambda: not binding.launcher.exists())
+                if end == "startup":
+                    assert not task.done()
+                    release_handle.set()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            elif end == "timeout":
+                with pytest.raises(TimeoutError):
+                    await task
+            else:
+                (project / "exit-normally").touch()
+                await task
+            await until(lambda: not live(pid))
+            (attempt,) = turn.result().attempts
+            assert attempt.status == {"normal": "passed", "timeout": "timed_out"}.get(
+                end, "cancelled"
+            )
+            assert attempt.exit_code == (0 if end == "normal" else None)
+            assert attempt.log_path and "started" in Path(attempt.log_path).read_text()
+            assert not binding.inbox.parent.exists()
+            assert turn.cleanup_error is None
+
+        task = asyncio.create_task(dispatch())
+        command = (
+            f"import socket; s=socket.create_connection(('127.0.0.1', {port})); "
+            "s.sendall(b'get\\n'); print(s.recv(1024).decode())"
+        )
+        async with browser_round(project, sys.executable, "-c", command) as peer:
+            peer_task = asyncio.create_task(launch(peer.binding))
+            try:
+                async with asyncio.timeout(5):
+                    await peer_ready.wait()
+                await check_cleanup(task)
+                assert not peer_task.done()
+                release_peer.set()
+                result = await peer_task
+                assert result[0] == 0 and b"independent host service" in result[1]
+            finally:
+                release_peer.set()
+                if end == "startup":
+                    release_handle.set()
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, peer_task, return_exceptions=True)
