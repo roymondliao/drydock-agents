@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -87,6 +88,20 @@ if resume:
 else:
     assert not list(Path.cwd().iterdir())
     Path("received.txt").write_bytes(prompt.encode("utf-8"))
+if launcher := os.environ.get("FIXTURE_BROWSER_LAUNCHER"):
+    instruction = prompt.split("\n\nRun the required browser test with ", 1)[1]
+    invocation = shlex.split(instruction.splitlines()[1])
+    assert invocation == ["/bin/sh", launcher]
+    for action in json.loads(os.environ.get("FIXTURE_BROWSER_ACTIONS", "[]")):
+        if action == "fix":
+            project = Path(os.environ["FIXTURE_BROWSER_PROJECT"])
+            (project / "page-state").write_text("ready")
+        elif action == "block":
+            project = Path(os.environ["FIXTURE_BROWSER_PROJECT"])
+            (project / "block").touch()
+        else:
+            assert action == "run"
+            subprocess.run(invocation, capture_output=True, timeout=30, check=False)
 if recovery_dir is not None:
     if not resume:
         assert session_id is not None

@@ -19,6 +19,11 @@ from drydock_agents.core import profiles
 from drydock_agents.core.runner import Runner
 from drydock_agents.interfaces.cli import main
 profiles.account_home = lambda: Path(os.environ["FIXTURE_ACCOUNT_HOME"])
+if fixture_modules := os.environ.get("FIXTURE_BROWSER_MODULES"):
+    import sys
+    sys.path.insert(0, fixture_modules)
+    from browser_dispatch import install
+    install()
 if request_log := os.environ.get("FIXTURE_CORE_REQUEST_LOG"):
     run_round = Runner.run
 

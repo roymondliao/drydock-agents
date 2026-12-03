@@ -117,6 +117,22 @@ _MESSAGES = {
         "The native {backend} policy cannot isolate this browser round. No worker was started.",
         "Check the native policy details and use a supported browser configuration.",
     ),
+    "browser_test_not_run": (
+        "The worker did not run the required browser test.",
+        "Ask the worker to invoke the browser test launcher during the round.",
+    ),
+    "browser_test_failed": (
+        "The last browser test exited with code {exit_code}.",
+        "Inspect the browser test log and fix the failing test or application.",
+    ),
+    "browser_test_error": (
+        "The last browser test did not finish normally ({status}).",
+        "Inspect the browser test log for execution details.",
+    ),
+    "browser_cleanup_failed": (
+        "The runner could not finish cleaning up the browser round.",
+        "Check the local browser runtime and container state.",
+    ),
     "resume_workspace_unavailable": (
         "The runner could not reuse the original private workspace. No worker was started.",
         "Check the original workspace path, the configured workspace root, and ownership and permissions.",

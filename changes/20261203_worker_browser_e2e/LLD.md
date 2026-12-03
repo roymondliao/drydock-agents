@@ -20,7 +20,7 @@
 
 輸入無效時沿用既有 validation error。Runner 的失敗清理會清除 structured_response，因此 browser_test 應從 Core 獨立序列化。[結果收集](../../src/drydock_agents/core/runner.py)
 
-正式派工在接入 BrowserRound 前仍以 `browser_runtime_unavailable` 結束合法 browser 請求。CLI JSON 與 MCP 終態結果的 `browser_test` 為 `{"status":"not_run","attempts":[]}`。CLI 退出 1，文字模式將測試摘要寫至 stderr。TASK-003 的 BrowserRound 可獨立執行；TASK-005 會替換此準備檢查。
+準備失敗時，CLI JSON 與 MCP 終態結果包含 `{"status":"not_run","attempts":[]}`。Worker 成功但未呼叫入口時使用 `browser_test_not_run`。末次測試非零退出或異常時分別使用 `browser_test_failed`、`browser_test_error`，並提供日誌路徑。既有 worker 或 timeout 診斷優先，清理問題另以 `browser_cleanup_failed` 附上。CLI 整輪失敗退出 1，文字模式將測試摘要寫至 stderr。
 
 ### test_argv 契約
 
@@ -46,7 +46,7 @@ TASK-003 提供 `BrowserRound(access, private_workspace=..., writable_roots=...,
 
 在 `Runner._perform` 完成路徑解析、profile 和版本選擇後，建立 async context manager `BrowserRound`（建議放在 `core/browser/`）。進入時檢查本機隔離引擎、映像、worktree 與 backend 支援，產生本輪 launcher 路徑、channel 與執行紀錄。在既有 `Adapter.prepare_command` 增加選填的 browser binding；普通派工沿用原呼叫方式，以維持現有 adapter／測試替身相容性。Core 在傳給 worker 的任務指示附上 launcher 的確切調用方式，保留 WorkerRequest.message() 的 JSON 結構及輸出 schema。Agy 續接依原有 init ID 交握送入指示。[Adapter 契約](../../src/drydock_agents/core/adapter.py) · [Agy 交握](../../src/drydock_agents/adapters/agy/protocol.py)
 
-Core 已開始接收 inbox 檔案並完成 adapter 能力檢查後才執行 harness。每輪一次執行一個已接受的 attempt，依前述 request ID 規則處理重送及並行呼叫。正常退出、準備失敗、逾時、取消與 shutdown 均在 finally 先撤銷入口，再終止容器、通知等待者並移除控制資料。取消期間 shield 清理；沿用 Core 的總 deadline。保留本輪已完成的產物。[程序回收](../../src/drydock_agents/core/execution.py)
+Core 已開始接收 inbox 檔案並完成 adapter 能力檢查後才執行 harness。每輪一次執行一個已接受的 attempt，依前述 request ID 規則處理重送及並行呼叫。正常退出、準備失敗、逾時、取消與 shutdown 均先撤銷入口，再終止容器、通知等待者並移除控制資料。取消或逾時時，撤銷入口可與 harness 回收並行，Runner 等兩者定案後才結束。清理採 shield 並保留本輪已完成的產物。[程序回收](../../src/drydock_agents/core/execution.py)
 
 ## 固定入口與權限
 

@@ -166,6 +166,7 @@ class BrowserRound:
         self._active_attempt: BrowserTestAttempt | None = None
         self._stop_status: BrowserAttemptStatus = "cancelled"
         self._binding: BrowserBinding | None = None
+        self.cleanup_error: str | None = None
         self._entered = False
         self._closing = False
 
@@ -370,7 +371,13 @@ class BrowserRound:
             self._publish(request_id, reply_code, _reply_summary(log))
 
     async def _close_shielded(self, status: BrowserAttemptStatus) -> None:
-        await _await_cleanup(asyncio.create_task(self._close(status)))
+        async def close() -> None:
+            try:
+                await self._close(status)
+            except (DockerError, OSError, ValueError, TimeoutError) as exc:
+                self.cleanup_error = str(exc) or type(exc).__name__
+
+        await _await_cleanup(asyncio.create_task(close()))
 
     async def _close(self, status: BrowserAttemptStatus) -> None:
         try:

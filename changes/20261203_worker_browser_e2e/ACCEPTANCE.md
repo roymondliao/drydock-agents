@@ -163,3 +163,30 @@ git diff --check
 選用 PATH 上的上述版本，或以 `DRY_WORKER_TEST_BROWSER_CODEX`、`DRY_WORKER_TEST_BROWSER_CLAUDE`、`DRY_WORKER_TEST_BROWSER_AGY` 指定新 browser fixture 的原生 CLI 路徑。保留作業系統預設 pytest 暫存目錄，因強制 `--basetemp` 到 `/private/tmp` 會改變 Codex implicit workspace baseline 正對照。
 
 待驗範圍包含其他版本或平台、有效企業管理政策、實際 Max 登入派工、原生 browser／web 同時啟用，以及以正式 Runner 接上 Docker driver 後的 CLI／MCP、取消與逾時回收。web／browser 的四種組合已在三家 adapter 的 start／resume 共 24 個 unit case 核對。
+
+## TASK-005
+
+- **CLI／MCP。** 實際 CLI 子程序及 FastMCP STDIO Tasks 以同一個 Runner、BrowserRound、shell launcher 和可控 driver 執行。驗證 CLI start → MCP resume、MCP start → CLI resume，兩組保有 workspace 與 session ID，各輪使用不同入口。兩次 attempt 的退出碼為 41、0，完整保留日誌和 ZIP。CLI JSON 成功只寫 stdout，CLI 文字將測試摘要寫到 stderr。MCP working task 可取消，wire 終態為 `cancelled`，等待本機 channel/staging 清除後第一筆 ZIP 仍可讀。[跨入口測試](../../tests/integration/test_browser_contract.py)
+- **診斷。** 缺少映像、driver 準備失敗及 adapter 拒絕授權時皆未啟動 harness，測試結果為 `not_run`。驗證成功回覆但未執行、末次非零、driver 錯誤，以及 schema／原生 worker 失敗與測試結果並存。清理錯誤會留下獨立診斷。合成 fixture harness 核對實際 Worker JSON 中的 launcher，含空白、空參數與星號的測試 argv 由 Core 原樣送到 driver。
+- **原生 Codex + Docker。** macOS 26.6.2 arm64、Codex 0.172.0、Docker Desktop 4.87.0／Engine 29.7.2、Playwright 1.58.0。loopback 模型從真正的 Worker JSON 讀取入口。原生 launcher 先在 Docker 觸發 Chromium 失敗，原生 `apply_patch` 修正 HTML，重跑通過。原生 resume 保留 session 與 workspace，用新入口再跑一次成功。三個 trace ZIP 均可讀。[Runner 原生流程](../../tests/integration/test_browser_runner.py)
+- **實際容器清理。** 以 fixture harness 長時間執行第二筆測試，分別驗證取消、round timeout 和 shutdown。取消一輪時同一 Runner 的另一輪完成。清理前確認容器存在，清理後從仍存在的 host cwd 以獨立空白 Docker config 和同一 Unix socket 執行 `container inspect`，確認退出 1 並回報 `No such container`。入口及 staging 均移除，第一筆 Chromium trace 保留。初次測試重用已移除的 staging cwd，導致驗收探針本身回 FileNotFoundError；修正獨立查詢後通過。
+
+```sh
+.venv/bin/python -m pytest -q -rs --tb=short tests/unit \
+  tests/integration/test_{browser_contract,cli,mcp,resume,worker_io}.py
+
+DRY_WORKER_TEST_BROWSER_IMAGE=drydock-browser-probe:playwright-1.58.0 \
+DRY_WORKER_TEST_BROWSER_NATIVE=codex,claude,agy \
+  .venv/bin/python -m pytest -q -rs --tb=short \
+  tests/integration/test_browser_{runner,runtime,isolation,native_policy,native_channels}.py
+
+docker ps -a --filter 'name=drydock-browser-' --format '{{.Names}} {{.Status}}'
+env -u VIRTUAL_ENV uvx --offline --from ruff==0.15.5 ruff check
+env -u VIRTUAL_ENV uvx --offline --from ruff==0.15.5 ruff format --check
+env -u VIRTUAL_ENV uvx --offline --from ty==0.0.78 ty check
+git diff --check
+```
+
+單元與 CLI／MCP 回歸 **235 passed**（5 分 42 秒）。Docker、原生 scope 與 Runner 組合 **25 passed**（52.78 秒），沒有跳過案例。Ruff 0.15.5 lint／format、ty 0.0.78 與 Git diff 檢查通過，Docker 查無殘留瀏覽器測試容器。
+
+本輪 native + Docker 的正式 Runner 證據涵蓋 Codex 與本機模型 stub。Claude／Agy 的權限來自 TASK-004 原生 fixture，CLI／MCP 跨入口與取消線路由 TASK-005 fixture 驗證。使用正式模型與各原生 backend 經入口到 Docker 的其餘組合、不同平台與企業政策仍待驗。
