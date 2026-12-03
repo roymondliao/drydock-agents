@@ -29,12 +29,13 @@ macOS 可行性探針以本機模型 stub 驅動三家原生 harness。三個 wo
 
 ## 派工介面
 
-一次 `start` 或 `resume` 算一輪。假設 repo 的 `package.json` 定義了 `test:e2e`，以下是功能完成後的同一筆派工。範例路徑請換成實際 checkout 的絕對路徑。
+一次 `start` 或 `resume` 算一輪。範例使用已載入的 Linux 映像，內含 Chromium、專案依賴及 `project-e2e` 腳本。範例路徑請換成實際乾淨 checkout 的絕對路徑。[映像及專案腳本範例](../../plugins/drydock-agents/skills/dry-worker/reference/cli.md#browser-tests)
 
 ```sh
+export DRY_WORKER_BROWSER_IMAGE=my-project-e2e:local
 printf '%s\n' '修正登入按鈕，執行 E2E 並回報結果。' |
   dry-worker start --backend codex --browser --worktree /projects/my-app-fix \
-    --test-argv-json '["pnpm","run","test:e2e"]'
+    --test-argv-json '["/usr/local/bin/project-e2e"]'
 ```
 
 呼叫 MCP 的 `start` 時，傳入以下工具參數。
@@ -46,7 +47,7 @@ printf '%s\n' '修正登入按鈕，執行 E2E 並回報結果。' |
   "browser": true,
   "workspace_access": {
     "worktree": "/projects/my-app-fix",
-    "test_argv": ["pnpm", "run", "test:e2e"]
+    "test_argv": ["/usr/local/bin/project-e2e"]
   }
 }
 ```
@@ -85,7 +86,9 @@ CLI 沿用 `--test-argv-json`，MCP 沿用 `workspace_access.test_argv`。新增
 
 ## 驗收條件
 
-- [ ] 從 Codex、Claude Code 和 Agy 的原生 sandbox 各自呼叫固定入口。測試隔離環境內的本機 app，確認 worker 讀到結果、修正 worktree 後能在同一輪重跑。涵蓋先前 Chromium 啟動受阻的 macOS Codex 組合。
-- [ ] CLI 和 MCP 各驗證 `start` 及 `resume`。以兩個使用不同測試指令的 worktree 派工，核對 runner 的實際工作目錄、`argv`、退出碼及測試產物。
-- [ ] 驗證缺少 worktree 或 `test_argv`、runner 不可用及 harness 無法呼叫入口時，兩個入口都會在 worker 開始前提供診斷。未啟用 `browser` 時，普通派工與既有 `test_argv` 行為符合回歸測試。
-- [ ] 以兩輪並行派工驗證測試範圍隔離。驗證 worker 嘗試更換測試指令、跨輪使用入口，以及取消或逾時後重用授權皆被拒絕，且該輪測試程序會回收。
+- [x] 從 Codex、Claude Code 和 Agy 的原生 sandbox 各自呼叫固定入口。測試隔離環境內的本機 app，確認 worker 修正 worktree 後能在同一輪重跑。涵蓋 macOS 原生 Codex 與 Docker Chromium。
+- [x] CLI 和 MCP 各驗證 `start` 及 `resume`。從乾淨安裝的 wheel，以兩個使用不同測試指令的 worktree 派工，核對 runner 的實際工作目錄、`argv`、退出碼及測試產物。
+- [x] 驗證缺少 worktree 或 `test_argv`、runner 不可用及 harness 無法授權入口時，兩個入口都會在 worker 開始前提供診斷。未啟用 `browser` 時，普通派工與既有 `test_argv` 行為符合回歸測試。
+- [x] 以兩輪並行派工驗證測試範圍隔離。核對附加 argv 與跨輪呼叫遭拒、取消或逾時後入口撤銷，以及容器回收結果。
+
+[實測矩陣、重跑方式與待驗範圍](ACCEPTANCE.md#task-006)

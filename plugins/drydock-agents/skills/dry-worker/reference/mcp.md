@@ -36,3 +36,23 @@ When Tasks capability is unknown, try the requested operation once. A returned h
 Once the worker enters preparation, `tasks/get` includes a `statusMessage` such as `Backend: Codex` in each `working` response. In Claude Code, open `/tasks` and select the running task to see the backend in its status line. The final result includes the backend identifier and the native binding for resume. [Claude Code MCP task status](https://code.claude.com/docs/en/mcp#report-status-results-and-questions)
 
 Error `-32021` means the request was refused before launch. If the user permits CLI fallback, carry the same request to the [background CLI](cli.md). For MCP-only work, report the refusal. If the connection is lost after acceptance, report the unknown outcome and let the user decide whether to send another round.
+
+## Browser tests
+
+When the user requests a browser test and the tool schema advertises `browser`, send the fixed test command as an argv array. The MCP server's environment must set `DRY_WORKER_BROWSER_IMAGE` to an already-loaded Linux image with Chromium and the project's test dependencies. The server needs a local Docker Unix-socket context. Use a clean checkout without host dependency trees or symlinks. [Image setup and wrapper example](cli.md#browser-tests)
+
+Call `start` with:
+
+```json
+{
+  "backend": "codex",
+  "task": "Fix the login test and verify it.",
+  "browser": true,
+  "workspace_access": {
+    "worktree": "/projects/service",
+    "test_argv": ["/usr/local/bin/project-e2e"]
+  }
+}
+```
+
+For `resume`, add the exact `session_id` and `workspace` from the prior result, retain its `backend`, and send the new task and current round's browser options. Follow the Tasks handle to its terminal result. Check `structuredContent.status` and `error` for the dispatch outcome, then inspect `browser_test.attempts` for test exit codes, logs and traces. A cancelled task can retain local artifacts from its completed attempts. Browser policy and runtime diagnostics apply equally to CLI and MCP.

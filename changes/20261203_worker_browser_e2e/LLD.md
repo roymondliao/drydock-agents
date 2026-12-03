@@ -83,6 +83,6 @@ TASK-001 的三家 shell 探針均在共用 worktree、temp_dir 及兩個私有 
 
 Core 固定開啟來源 worktree，以目錄描述符複製一般檔案；排除 Git metadata 與常見的本機憑證路徑，拒絕 socket、特殊檔案、符號連結、硬連結與可識別的子掛載。Linux 以 mount ID 比對，其他 Unix 以裝置識別檢查。TASK-001 的固定輸入拒絕證據仍適用於該 fixture；實際 kernel 子掛載與更多專案類型仍待驗。僅允許將 Core 建立的快照和產物目錄掛入容器。專案不得取得 host socket、profile、容器引擎控制通道或登入環境。
 
-準備階段應拒絕遠端或不可用的引擎、未載入或不相容的映像、無法使用上述掛載與隔離條件、以及映像／快照中缺少可執行的測試入口或瀏覽器 runtime 的組合。主機原生 venv 或 macOS 套件可能與容器 ABI 不同，需使用映像內相容 runtime。普通任務及 init 不依賴容器服務。[容器政策與實測](ACCEPTANCE.md#docker-與-chromium)
+準備階段拒絕遠端或不可用的引擎、未載入或不相容的映像，以及無法使用上述掛載與隔離條件的組合。隔離 probe 檢查測試入口可執行，並以同一非 root 帳號執行映像自帶的 Chromium `--version`。支援 `/usr/bin` 標準位置及 `/ms-playwright` 下的 Chromium 或 headless shell。其他位置由映像的 `DRY_WORKER_CHROMIUM_EXECUTABLE` 指定絕對路徑。probe 不執行 checkout 裡的程式。缺少可執行入口或 Chromium 時在 harness 啟動前回 `browser_runtime_unavailable`。使用乾淨 checkout，把 host 依賴樹留在外部。瀏覽器執行及專案依賴由映像提供，必要時在私有 `/tmp` 內建立可寫副本。普通任務及 init 不依賴容器服務。[容器政策與實測](ACCEPTANCE.md#docker-與-chromium)
 
 容器以本輪與 attempt 唯一識別。取消時先撤銷入口，等待已發出的 create 定案，再按容器名稱清理；執行中的 attach 子程序也會回收。控制、暫存、持久結果分開放在 owner-only 的 `~/.drydock-agents/browser/` 下，並先核對呼叫端與原生暫存的有效寫入根目錄。測試日誌串流到持久目錄，回傳摘要保留至多 8 KiB 日誌尾端。專案可透過 `DRY_WORKER_BROWSER_ARTIFACTS` 寫入 trace／報告；容器移除後只複製範圍內的一般檔案，並提供本機路徑。[驗收工作](TASK-006-acceptance.md)

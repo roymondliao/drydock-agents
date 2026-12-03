@@ -26,6 +26,8 @@ Add a writable scratch directory when the task needs a specific `TMPDIR`. If a v
 
 If the runner returns `workspace_access_unsupported` or `tool_permission_denied`, use the diagnostic field and native detail to identify the affected path or command. Keep any follow-up grant within the authorized scope.
 
+For an isolated browser test requested by the user, opt in for the current round and pass the project test argv. The worker receives the fixed launcher from Drydock. Verify each attempt using the runner's test exit codes, logs and artifacts. [CLI browser tests](reference/cli.md#browser-tests) · [MCP browser tests](reference/mcp.md#browser-tests)
+
 ## Resume a conversation
 
 For a request such as “ask the same worker which design is easier to test”, skip first-use setup. Use `resume` with the original result's `backend`, `session_id`, and `workspace`. The worker retains its own conversation. Send the follow-up and any new facts or changed requirements from the main conversation that affect this round. When correcting an answer, identify the specific gap and what would resolve it.

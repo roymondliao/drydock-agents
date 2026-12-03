@@ -41,6 +41,19 @@ npx skills add roymondliao/drydock-agents --skill dry-worker
 
 兩個入口都接受本輪任務，以及選填的背景和要求。CLI 預設從 stdin 讀取 UTF-8 任務文字，可用 `--input-format json` 傳入物件。成功的 JSON 或 MCP 結果會在 `structured_response` 附上全文及 worker 聲明的產物路徑。主代理判斷答案並核對產物，需要補答時可明確續接同一個原生對話。[Worker I/O 驗收](changes/20261201_worker_io_contract/ACCEPTANCE.md)
 
+### 在派工中執行瀏覽器測試
+
+準備支援的 dedicated worker profile、本機 Unix socket 的 Docker context，以及已載入、含 Chromium 與專案測試依賴的相容 Linux 映像。在啟動 CLI 或 MCP server 的環境設定 `DRY_WORKER_BROWSER_IMAGE`。目前 macOS 驗證版本為 Codex 0.172.0、Claude Code 2.1.335 與 Agy 1.5.22。Claude 另要求個人 Pro／Max profile 及可核對的政策。[原生政策與驗收](changes/20261203_worker_browser_e2e/ACCEPTANCE.md#task-006)
+
+```sh
+export DRY_WORKER_BROWSER_IMAGE=my-project-e2e:local
+printf '%s\n' '修正登入按鈕並驗證瀏覽器測試。' |
+  dry-worker start --backend codex --browser --worktree "$PWD" \
+    --test-argv-json '["/usr/local/bin/project-e2e"]' --json
+```
+
+映像需包含範例的 `project-e2e` 腳本、`pnpm` 與測試依賴。使用乾淨 checkout，將 host 的 `node_modules`、pnpm store 及 venv 留在 checkout 之外。快照排除 Git metadata 與已知憑證路徑，並拒絕符號連結、硬連結、特殊檔案與可辨識的子掛載。MCP 使用 `browser: true` 和 `workspace_access.worktree`／`test_argv`。續接沿用結果中的 backend、session ID 和 workspace，並提供本輪測試選項。從 `browser_test.attempts` 檢查每次的退出碼、日誌和 trace。把 trace 寫到 `DRY_WORKER_BROWSER_ARTIFACTS` 指向的目錄以保留。[CLI 腳本範例](plugins/drydock-agents/skills/dry-worker/reference/cli.md#browser-tests) · [MCP](plugins/drydock-agents/skills/dry-worker/reference/mcp.md#browser-tests) · [隔離與限制](changes/20261203_worker_browser_e2e/LLD.md#隔離執行與產物)
+
 ## 手動設定 MCP
 
 ### 從已安裝的 Drydock 載入 Claude Code skill

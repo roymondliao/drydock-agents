@@ -190,3 +190,55 @@ git diff --check
 單元與 CLI／MCP 回歸 **235 passed**（5 分 42 秒）。Docker、原生 scope 與 Runner 組合 **25 passed**（52.78 秒），沒有跳過案例。Ruff 0.15.5 lint／format、ty 0.0.78 與 Git diff 檢查通過，Docker 查無殘留瀏覽器測試容器。
 
 本輪 native + Docker 的正式 Runner 證據涵蓋 Codex 與本機模型 stub。Claude／Agy 的權限來自 TASK-004 原生 fixture，CLI／MCP 跨入口與取消線路由 TASK-005 fixture 驗證。使用正式模型與各原生 backend 經入口到 Docker 的其餘組合、不同平台與企業政策仍待驗。
+
+## TASK-006
+
+驗收環境為 macOS 26.6.2 arm64、CPython 3.14.8、Docker Desktop 4.87.0／Engine 29.7.2、Playwright 1.58.0，使用 TASK-003 的已載入本機映像。每筆通過或測試失敗的正常 attempt 均核對 `output.log` 及可讀的 Chromium `artifacts/trace.zip`，ZIP 內有 `.trace` 記錄。瀏覽器 stdout 的 `LOGIN=Login broken`／`LOGIN=Login ready` 對應退出 1／0。測試自己建立及清理隔離 profile；以下 repo 測試可重現結果。
+
+| 版本與入口 | 派工與實際命令 | 預期／實際 |
+| --- | --- | --- |
+| Codex 0.172.0，原生 Runner start／resume | Responses API loopback，`web=true`，`node login.cjs`；用原生 `apply_patch` 修正 HTML | start `[1,0]`，resume `[0]`，皆符合；續接嘗試舊 shell launcher 得 `No such file or directory`，只有新入口產生 attempt。 |
+| Claude Code 2.1.335，原生 Runner start／resume | Messages API loopback，`web=true`，`node login.cjs`；用原生 `Edit`。測試用合成個人 Pro metadata 通過帳號 gate | start `[1,0]`，resume `[0]`，皆符合；原生 shell、檔案工具與 Docker 使用正式程式路徑。 |
+| Agy 1.5.22，原生 Runner start／resume | Gemini API loopback，`web=true`，`node login.cjs`；用原生 `write_file` 改寫 HTML | start `[1,0]`，resume `[0]`，皆符合；原生 sandbox 下觸發實際 Docker 測試。 |
+| wheel 0.3.0，CLI start → MCP resume | fixture Claude 2.1.332，實際安裝的 CLI／STDIO；checkout A `["node","login.cjs"]` → checkout B `["/bin/sh","run.sh","spaced arg","","*"]` | 兩輪皆 `[1,0]`、harness exit 0，保留相同 workspace／session。B 的 `INSTALLED_B_ARGV_OK` 實證參數邊界；每輪兩個 trace。 |
+| wheel 0.3.0，MCP start → CLI resume | 同樣 fixture、兩個 checkout 及命令；另執行省略 browser 的 MCP 派工 | 兩輪皆 `[1,0]`、harness exit 0，B 的 argv 日誌及 traces 齊全；普通派工無 `browser_test`。 |
+| wheel 0.3.0，CLI 與 MCP 政策拒絕 | fixture 注入 adapter refusal，登入及原生政策不需要使用真實帳號 | 兩個入口得到相同 `browser_policy_unavailable`，`not_run` 與空陣列。CLI exit 1，MCP Tasks 終態交付失敗結果，harness 啟動次數為零。 |
+| 實際 Docker 缺 Chromium | 有 Node 24.13.0 的衍生映像移除 `/ms-playwright`；請求 `["node","login.cjs"]` | 準備回 `browser_runtime_unavailable`，指出 Chromium 缺失。harness 啟動次數為零，`not_run` 與空陣列。 |
+| fixture Runner 取消／逾時／shutdown | 實際 Docker，`/bin/sh run.sh` 先完成 Chromium，再讓第二筆等待 | 第一筆 exit 0 與可讀 trace；第二筆 `cancelled` 或 `timed_out`、exit null；Docker 回 `No such container`。MCP Tasks 取消也驗證既有 artifact 可用。 |
+
+未驗組合包括三家原生 harness 各自經安裝的 CLI／MCP 派工、真實遠端模型及企業管理策略、其他平台／版本與不同 Chromium 執行檔分佈。測試輪全程以 Docker OCI 隔離及 Chromium fixture 的無內建 sandbox 模式執行。TASK-001 記錄的實際 kernel 子掛載與一般專案類型限制仍適用。Chromium 預檢只確認映像版本指令與動態執行環境，應用與測試框架是否就緒由實際 attempt 驗證。[原生 Runner 與 Docker](../../tests/integration/test_browser_runner.py) · [安裝後入口與診斷](../../tests/integration/test_browser_contract.py) · [安裝後 skill catalog](../../tests/integration/test_mcp_skills.py)
+
+先照 TASK-001 準備已載入的正對照映像。從 repo 根目錄重建離線 wheel 和負對照映像，並用新 venv 執行安裝後的 console script。
+
+```sh
+scratch="$(mktemp -d /private/tmp/drydock-browser-wheel.XXXXXX)"
+uv build --offline --wheel --out-dir "$scratch/dist"
+uv venv --python "$PWD/.venv/bin/python" "$scratch/venv"
+uv export --offline --frozen --no-dev --no-emit-project --no-hashes \
+  --output-file "$scratch/requirements.txt"
+uv pip install --offline --python "$scratch/venv/bin/python" \
+  -r "$scratch/requirements.txt" "$scratch"/dist/*.whl
+
+docker build --pull=false --network=none -t drydock-browser-probe:no-chromium - <<'EOF'
+FROM drydock-browser-probe:playwright-1.58.0
+RUN rm -rf /ms-playwright && node --version
+EOF
+
+DRY_WORKER_TEST_WHEEL_VENV="$scratch/venv" \
+DRY_WORKER_TEST_SKILLS_WHEEL="$scratch/venv/bin/dry-worker" \
+DRY_WORKER_TEST_BROWSER_IMAGE=drydock-browser-probe:playwright-1.58.0 \
+DRY_WORKER_TEST_NO_CHROMIUM_IMAGE=drydock-browser-probe:no-chromium \
+DRY_WORKER_TEST_BROWSER_NATIVE=codex,claude,agy \
+DRY_WORKER_TEST_NATIVE_CODEX=1 DRY_WORKER_TEST_NATIVE_CLAUDE=1 \
+  .venv/bin/python -m pytest -q -rs --tb=short
+
+docker ps -a --filter 'name=drydock-browser-' --format '{{.Names}} {{.Status}}'
+uvx --offline --from ruff==0.15.5 ruff check
+uvx --offline --from ruff==0.15.5 ruff format --check
+uvx --offline --from ty==0.0.78 ty check
+git diff --check
+```
+
+完整 suite **345 passed、6 skipped**（913.48 秒）。跳過 Agy detached auth 拒絕兩案、Agy 舊 scope loopback 一案、需專用登入與 uv Python 目錄的 Agy live runtime 一案，以及另行 opt-in 的舊 native I/O 兩案。TASK-006 的三家原生 Docker、wheel CLI／MCP 與缺 Chromium 案例均有執行。
+
+聚焦驗證 `tests/integration/test_browser_runner.py`、兩項 wheel 檢查（`test_installed_browser_cli_and_mcp` 與 `test_installed_wheel_skill_catalog`）、`tests/unit/test_browser_docker.py` 為 **15 passed**。補上的 wheel CLI／MCP 政策拒絕斷言獨立重跑為 **1 passed**。以 `python -I` 確認從新 venv 載入 runtime 和 MCP 模組，wheel 內 launcher 與來源完全一致、追加參數退出 64。安裝後 MCP 提供的 skill 與 CLI／MCP reference 亦逐位元核對。Ruff、ty、Git whitespace 檢查通過，使用 `sh -n` 與 JSON parser 檢查文件範例。Docker 查無殘留 browser 測試容器。

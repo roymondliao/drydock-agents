@@ -96,6 +96,10 @@ if launcher := os.environ.get("FIXTURE_BROWSER_LAUNCHER"):
         if action == "fix":
             project = Path(os.environ["FIXTURE_BROWSER_PROJECT"])
             (project / "page-state").write_text("ready")
+        elif action == "fix-html":
+            project = Path(os.environ["FIXTURE_BROWSER_PROJECT"])
+            page = project / "index.html"
+            page.write_text(page.read_text().replace("Login broken", "Login ready"))
         elif action == "block":
             project = Path(os.environ["FIXTURE_BROWSER_PROJECT"])
             (project / "block").touch()

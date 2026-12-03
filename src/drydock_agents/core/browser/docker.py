@@ -17,6 +17,36 @@ from drydock_agents.core.execution import _await_cleanup, _reap_group, run_proce
 CONTROL_TIMEOUT = 15
 ARTIFACTS = "/artifacts"
 WORKTREE = "/worktree"
+PREFLIGHT = r"""
+test_executable() {
+    case $1 in
+        */*) test -f "$1" && test -x "$1";;
+        -*) return 1;;
+        *) path=$(command -v "$1") && test -f "$path" && test -x "$path";;
+    esac
+}
+chromium() {
+    case $1 in /*) ;; *) return 1;; esac
+    browser=$(PATH=/usr/bin:/bin readlink -f -- "$1") || return 1
+    case $browser in
+        /worktree|/worktree/*|/artifacts|/artifacts/*|/tmp|/tmp/*|/dev/*|/proc/*|/sys/*)
+            return 1;;
+    esac
+    test -f "$browser" && test -x "$browser" && "$browser" --version >/dev/null 2>&1
+}
+test_executable "$1" || exit 41
+if [ -n "${DRY_WORKER_CHROMIUM_EXECUTABLE:-}" ]; then
+    chromium "$DRY_WORKER_CHROMIUM_EXECUTABLE" || exit 42
+    exit 0
+fi
+for browser in /usr/bin/chromium /usr/bin/chromium-browser /usr/bin/google-chrome \
+    /ms-playwright/chromium-*/chrome-linux*/chrome \
+    /ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux*/chrome-headless-shell
+do
+    chromium "$browser" && exit 0
+done
+exit 42
+"""
 
 
 class DockerError(RuntimeError):
@@ -139,20 +169,23 @@ class DockerDriver:
         if json.loads(volumes):
             raise DockerError("The browser image declares additional writable volumes")
         self._image = image_id
-        # Validate the sandbox mounts and command resolution without running project code.
-        probe = (
-            'case $1 in */*) test -f "$1" && test -x "$1";; '
-            '-*) exit 1;; *) path=$(command -v "$1") && test -f "$path" && test -x "$path";; esac'
-        )
+        # Check dependencies under the test container policy without running project code.
         log = raw.parent / "prepare.log"
         async with asyncio.timeout(CONTROL_TIMEOUT * 2):
             code = await self.run(
-                name, snapshot, raw, ("/bin/sh", "-c", probe, "sh", executable), log
+                name, snapshot, raw, ("/bin/sh", "-c", PREFLIGHT, "sh", executable), log
             )
-        if code != 0:
+        if code == 41:
             raise DockerError(
                 f"Test executable is unavailable in the isolated worktree: {executable!r}"
             )
+        if code == 42:
+            raise DockerError(
+                "Chromium is unavailable in the isolated image. Install a supported "
+                "browser or set DRY_WORKER_CHROMIUM_EXECUTABLE to its absolute image path."
+            )
+        if code != 0:
+            raise DockerError(f"The browser image preflight exited with code {code}")
 
     def _create_args(
         self, name: str, snapshot: Path, raw: Path, argv: tuple[str, ...]

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import shlex
 import shutil
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -36,7 +37,7 @@ def host_profile(fixture_env, monkeypatch):
     with TemporaryDirectory(prefix=".browser-runner-", dir=Path.cwd()) as host:
         profile = Path(host).resolve() / "account"
         profile.mkdir(mode=0o700)
-        for backend in ("claude", "codex"):
+        for backend in ("claude", "codex", "agy"):
             (profile / backend).mkdir(mode=0o700)
         monkeypatch.setattr(profiles, "profile_root", lambda: profile)
         monkeypatch.setattr(profiles, "account_home", lambda: HOST_HOME)
@@ -60,6 +61,43 @@ def read_trace(path):
     with ZipFile(path) as archive:
         assert archive.testzip() is None
         assert any(item.endswith(".trace") for item in archive.namelist())
+
+
+async def test_runner_rejects_image_without_chromium_before_worker(
+    fixture_env, host_profile, monkeypatch
+):
+    image = os.environ.get("DRY_WORKER_TEST_NO_CHROMIUM_IMAGE")
+    if not image:
+        pytest.skip(
+            "set DRY_WORKER_TEST_NO_CHROMIUM_IMAGE to a loaded Node image without Chromium"
+        )
+    launches = fixture_env / "launches"
+    monkeypatch.setenv("DRY_WORKER_BROWSER_IMAGE", image)
+    monkeypatch.setenv("DRY_WORKER_BACKENDS", "claude")
+    monkeypatch.setenv("FIXTURE_LAUNCH_LOG", str(launches))
+    project = checkout(fixture_env, "no-browser")
+    runner = Runner(
+        Settings(workspace_root=fixture_env / "workspaces"),
+        {"claude": Backend("claude", DispatchAdapter())},
+        "fixture",
+    )
+    result = await runner.run(
+        StartRequest(
+            backend="claude",
+            task="Only start a worker when Chromium is available",
+            browser=True,
+            workspace_access=WorkspaceAccess(
+                worktree=str(project), test_argv=["node", "login.cjs"]
+            ),
+        )
+    )
+    assert result.status == "failed" and result.error
+    assert result.error.code == "browser_runtime_unavailable"
+    assert "Chromium is unavailable" in (result.error.detail or "")
+    assert result.browser_test and result.browser_test.status == "not_run"
+    assert not result.browser_test.attempts
+    assert result.exit_code is None and not launches.exists()
+    assert not list((host_profile / "browser").glob("staging-*"))
 
 
 @pytest.mark.parametrize("end", ("cancel", "timeout", "shutdown"))
@@ -193,60 +231,76 @@ async def test_runner_reaps_browser_container(
         )
 
 
-async def test_native_codex_runner_browser_retry_and_resume(
-    fixture_env, host_profile, monkeypatch
+@pytest.mark.parametrize("backend", ("codex", "claude", "agy"))
+async def test_native_runner_browser_retry_and_resume(
+    fixture_env, host_profile, monkeypatch, backend
 ):
-    if "codex" not in os.environ.get("DRY_WORKER_TEST_BROWSER_NATIVE", "").split(","):
-        pytest.skip("opt in with DRY_WORKER_TEST_BROWSER_NATIVE=codex")
-    executable = os.environ.get("DRY_WORKER_TEST_BROWSER_CODEX") or shutil.which(
-        "codex"
-    )
+    if backend not in os.environ.get("DRY_WORKER_TEST_BROWSER_NATIVE", "").split(","):
+        pytest.skip(f"opt in with DRY_WORKER_TEST_BROWSER_NATIVE={backend}")
+    executable = os.environ.get(
+        f"DRY_WORKER_TEST_BROWSER_{backend.upper()}"
+    ) or shutil.which(backend, path=HOST_PATH)
     assert executable
     executable = Path(executable).resolve()
-    (fixture_env / "bin/codex").symlink_to(executable)
-    monkeypatch.setenv("DRY_WORKER_BACKENDS", "codex")
+    fixture_cli = fixture_env / "bin" / backend
+    fixture_cli.unlink(missing_ok=True)
+    fixture_cli.symlink_to(executable)
+    monkeypatch.setenv("DRY_WORKER_BACKENDS", backend)
     project = checkout(fixture_env, "login")
     page = project / "index.html"
     invocations = []
+    before = '    document.querySelector("#result").textContent = "Login broken";'
+    after = before.replace("broken", "ready")
+    edit = {
+        "codex": (
+            "apply_patch",
+            f"*** Begin Patch\n*** Update File: {page}\n@@\n-{before}\n+{after}\n*** End Patch\n",
+        ),
+        "claude": (
+            "Edit",
+            {"file_path": str(page), "old_string": before, "new_string": after},
+        ),
+        "agy": (
+            "write_file",
+            {
+                "Path": str(page),
+                "Content": page.read_text().replace(before, after),
+                "Overwrite": True,
+            },
+        ),
+    }[backend]
 
     class LoginModel(NativeModel):
         def reply(self, request):
             if self.step == 0:
-                for entry in reversed(request["input"]):
-                    if entry.get("role") == "user":
-                        task = json.loads(entry["content"][0]["text"])["task"]
-                        break
-                else:
-                    raise AssertionError("The harness did not send a user task")
-                command = task.split("this exact command and no arguments:\n")[
-                    1
-                ].splitlines()[0]
+                (launcher,) = (host_profile / "browser").glob("channel-*/request.sh")
+                command = shlex.join(("/bin/sh", str(launcher)))
+                assert command in json.dumps(request)
                 invocations.append(command)
                 self.actions = (
-                    [
-                        shell("codex", command),
-                        (
-                            "apply_patch",
-                            f"*** Begin Patch\n*** Update File: {page}\n@@\n"
-                            '-    document.querySelector("#result").textContent = "Login broken";\n'
-                            '+    document.querySelector("#result").textContent = "Login ready";\n'
-                            "*** End Patch\n",
-                        ),
-                        shell("codex", command),
-                    ]
+                    [shell(backend, command), edit, shell(backend, command)]
                     if self.round == 1
-                    else [shell("codex", command)]
+                    else [
+                        *(
+                            [shell(backend, invocations[0])]
+                            if backend == "codex"
+                            else []
+                        ),
+                        shell(backend, command),
+                    ]
                 )
             return super().reply(request)
 
-    model = LoginModel("codex")
+    model = LoginModel(backend)
     runner = Runner(
         Settings(workspace_root=fixture_env / "workspaces"), BACKENDS, "fixture"
     )
     request = StartRequest(
-        backend="codex",
-        task="Fix the broken browser test",
+        backend=backend,
+        model="claude-sonnet-5-5" if backend == "claude" else None,
+        task="Drydock browser native probe. Fix the broken browser test.",
         browser=True,
+        web=True,
         workspace_access=WorkspaceAccess(
             worktree=str(project), test_argv=["node", "login.cjs"]
         ),
@@ -256,8 +310,8 @@ async def test_native_codex_runner_browser_retry_and_resume(
         thread.start()
         try:
             configure_profile(
-                "codex",
-                host_profile / "codex",
+                backend,
+                host_profile / backend,
                 f"http://127.0.0.1:{server.server_port}",
                 monkeypatch,
             )
@@ -282,13 +336,19 @@ async def test_native_codex_runner_browser_retry_and_resume(
     assert len(set(invocations)) == 2
     assert started.session_id == resumed.session_id
     assert started.workspace == resumed.workspace
+    if backend == "codex":
+        assert "No such file or directory" in json.dumps(model.observed)
     for result, codes in ((started, [1, 0]), (resumed, [0])):
         assert (
             result.structured_response
             and result.structured_response.model_dump() == ANSWER
         )
         assert result.browser_test and result.browser_test.status == "passed"
+        assert result.permissions and result.permissions["browser"] and result.web
         assert [attempt.exit_code for attempt in result.browser_test.attempts] == codes
         for attempt in result.browser_test.attempts:
+            assert attempt.log_path
+            login = "Login broken" if attempt.exit_code else "Login ready"
+            assert f"LOGIN={login}" in Path(attempt.log_path).read_text()
             read_trace(attempt.artifacts[0])
     assert not list((host_profile / "browser").glob("channel-*"))

@@ -67,5 +67,6 @@ def install():
     patch.object(
         profiles, "profile_root", lambda: Path(os.environ["FIXTURE_BROWSER_ACCOUNT"])
     ).start()
-    patch.object(round_module, "DockerDriver", DispatchDriver).start()
+    if not os.environ.get("FIXTURE_BROWSER_REAL_DOCKER"):
+        patch.object(round_module, "DockerDriver", DispatchDriver).start()
     cli.BACKENDS = {**cli.BACKENDS, "claude": Backend("claude", DispatchAdapter())}

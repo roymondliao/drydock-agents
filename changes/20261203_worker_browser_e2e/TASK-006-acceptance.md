@@ -1,7 +1,7 @@
 ---
 id: TASK-006
 title: 驗收原生 harness、CLI／MCP 與安裝套件
-status: pending
+status: completed
 ---
 
 ## 驗收原生 harness、CLI／MCP 與安裝套件
@@ -16,6 +16,8 @@ status: pending
 
 ## 驗收條件
 
-- [ ] Codex、Claude Code、Agy 各至少實測一次同輪失敗、修改、重跑通過。CLI 和 MCP 各自覆蓋 start 與 resume；在驗收表逐列標明哪些 backend／入口組合為原生、fixture 或跳過。
-- [ ] 驗證政策不可用、跨輪呼叫舊入口、取消、web 與 browser 同時啟用；回歸普通派工及 wheel 裡的 launcher。
-- [ ] 更新使用指引和 TASK-001 建立的 ACCEPTANCE.md。每列附版本、派工方式、命令、預期／實際退出碼、日誌與可用 trace，依證據勾選 README 驗收條件。
+- [x] Codex、Claude Code、Agy 各至少實測一次同輪失敗、修改、重跑通過。CLI 和 MCP 各自覆蓋 start 與 resume；在驗收表逐列標明哪些 backend／入口組合為原生、fixture 或跳過。
+- [x] 驗證政策不可用、映像缺少 Chromium、跨輪呼叫舊入口、取消、web 與 browser 同時啟用；回歸普通派工及 wheel 裡的 launcher。
+- [x] 更新使用指引和 TASK-001 建立的 ACCEPTANCE.md。每列附版本、派工方式、命令、預期／實際退出碼、日誌與可用 trace，依證據勾選 README 驗收條件。
+
+[重跑命令、版本與待驗範圍](ACCEPTANCE.md#task-006)

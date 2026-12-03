@@ -1,14 +1,222 @@
 import asyncio
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 import pytest
 from tasks_stdio import mcp_stdio
+from test_browser_runtime import FIXTURE, IMAGE, docker_required
 from test_cli import PROMPT, RESPONSE
 
 SESSION = "7bd743e7-c4a3-425c-9d0d-87cf5f6737a0"
+WHEEL_VENV = os.environ.get("DRY_WORKER_TEST_WHEEL_VENV")
+HOST_PATH = os.environ.get("PATH", os.defpath)
+
+
+@pytest.mark.asyncio
+@docker_required
+async def test_installed_browser_cli_and_mcp(
+    browser_dispatch, fixture_env, monkeypatch
+):
+    if not WHEEL_VENV:
+        pytest.skip("set DRY_WORKER_TEST_WHEEL_VENV to a clean wheel installation")
+    venv = Path(WHEEL_VENV).resolve(strict=True)
+    executable = str(venv / "bin/dry-worker")
+    python = str(venv / "bin/python")
+    repo = Path(__file__).parents[2]
+    # Check the resource and module origin before installing subprocess fixture hooks.
+    subprocess.run(
+        [
+            python,
+            "-I",
+            "-c",
+            """
+import importlib.resources
+import subprocess
+import sys
+from pathlib import Path
+from drydock_agents.core.browser import BrowserRound
+from drydock_agents.interfaces.mcp_server import _WorkerTasks
+import drydock_agents
+import drydock_agents.core.browser.round as runtime
+import drydock_agents.interfaces.mcp_server as server
+for module in (drydock_agents, runtime, server):
+    assert Path(module.__file__).is_relative_to(Path(sys.prefix)), module.__file__
+assert BrowserRound.__module__ == runtime.__name__
+assert _WorkerTasks.__module__ == server.__name__
+resource = importlib.resources.files(runtime.__package__) / "request.sh"
+assert resource.read_bytes() == Path(sys.argv[1]).read_bytes()
+with importlib.resources.as_file(resource) as launcher:
+    rejection = subprocess.run(["/bin/sh", str(launcher), "extra"], capture_output=True)
+    assert rejection.returncode == 64 and b"takes no arguments" in rejection.stderr
+""",
+            str(repo / "src/drydock_agents/core/browser/request.sh"),
+        ],
+        cwd=fixture_env,
+        check=True,
+        timeout=15,
+    )
+    bootstrap = fixture_env / "bootstrap"
+    bootstrap.mkdir()
+    (bootstrap / "sitecustomize.py").write_text(
+        """
+import os
+import sys
+sys.path.insert(0, os.environ["FIXTURE_BROWSER_MODULES"])
+from browser_dispatch import install
+install()
+"""
+    )
+    monkeypatch.setenv("PYTHONPATH", str(bootstrap))
+    monkeypatch.setenv("PATH", os.pathsep.join((os.environ["PATH"], HOST_PATH)))
+    monkeypatch.setenv("DRY_WORKER_BACKENDS", "claude")
+    monkeypatch.setenv("FIXTURE_BROWSER_REAL_DOCKER", "1")
+    monkeypatch.setenv("DRY_WORKER_BROWSER_IMAGE", IMAGE)
+    monkeypatch.setenv("FIXTURE_BROWSER_ACTIONS", '["run","fix-html","run"]')
+
+    a, b = (fixture_env / name for name in ("installed A", "installed B"))
+    for project in (a, b):
+        project.mkdir()
+        subprocess.run(["git", "init", "--quiet", str(project)], check=True)
+        for filename in ("index.html", "login.cjs"):
+            shutil.copyfile(FIXTURE / filename, project / filename)
+    (b / "run.sh").write_text(
+        """set -eu
+[ "$#" = 3 ] && [ "$1" = "spaced arg" ] && [ "$2" = "" ] && [ "$3" = "*" ] || exit 42
+echo "INSTALLED_B_ARGV_OK"
+exec node login.cjs
+"""
+    )
+    argv_a = ["node", "login.cjs"]
+    argv_b = ["/bin/sh", "run.sh", "spaced arg", "", "*"]
+
+    def prepare(project):
+        page = project / "index.html"
+        page.write_text(page.read_text().replace("Login ready", "Login broken"))
+
+    def cli(operation, project, argv, **binding):
+        prepare(project)
+        extra = [
+            item
+            for key, value in binding.items()
+            for item in (f"--{key.replace('_', '-')}", value)
+        ]
+        result = subprocess.run(
+            [
+                executable,
+                operation,
+                "--backend",
+                "claude",
+                "--json",
+                "--browser",
+                "--worktree",
+                str(project),
+                "--test-argv-json",
+                json.dumps(argv),
+                *extra,
+            ],
+            cwd=fixture_env,
+            input=b"Fix the login test.",
+            capture_output=True,
+            timeout=30,
+        )
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        return json.loads(result.stdout)
+
+    def binding(result):
+        return {key: result[key] for key in ("session_id", "workspace")}
+
+    async with mcp_stdio([executable], fixture_env) as mcp:
+
+        async def remote(operation, project, argv, **previous):
+            prepare(project)
+            handle = await mcp.call_task(
+                operation,
+                backend="claude",
+                browser=True,
+                task="Fix the login test.",
+                workspace_access={"worktree": str(project), "test_argv": argv},
+                **previous,
+            )
+            terminal = await mcp.terminal(handle, timeout=30)
+            assert terminal["status"] == "completed"
+            return terminal["result"]["structuredContent"]
+
+        first = cli("start", a, argv_a)
+        second = await remote("resume", b, argv_b, **binding(first))
+        third = await remote("start", a, argv_a)
+        fourth = cli("resume", b, argv_b, **binding(third))
+        plain = await mcp.start(backend="claude", task="Ordinary installed dispatch.")
+        plain_result = (await mcp.terminal(plain))["result"]["structuredContent"]
+        assert (
+            plain_result["status"] == "completed" and "browser_test" not in plain_result
+        )
+
+    assert binding(first) == binding(second)
+    assert binding(third) == binding(fourth)
+    for result, project in ((first, a), (second, b), (third, a), (fourth, b)):
+        assert result["status"] == "completed" and result["exit_code"] == 0
+        assert result["permissions"]["workspace_access"]["worktree"] == str(project)
+        attempts = result["browser_test"]["attempts"]
+        assert result["browser_test"]["status"] == "passed"
+        assert [(attempt["number"], attempt["exit_code"]) for attempt in attempts] == [
+            (1, 1),
+            (2, 0),
+        ]
+        for attempt, label in zip(
+            attempts, ("Login broken", "Login ready"), strict=True
+        ):
+            log = Path(attempt["log_path"]).read_text()
+            assert f"LOGIN={label}" in log
+            assert ("INSTALLED_B_ARGV_OK" in log) == (project == b)
+            with ZipFile(attempt["artifacts"][0]) as trace:
+                assert trace.testzip() is None
+                assert any(path.endswith(".trace") for path in trace.namelist())
+
+    launches = fixture_env / "rejected-launches"
+    monkeypatch.setenv("FIXTURE_LAUNCH_LOG", str(launches))
+    monkeypatch.setenv("FIXTURE_BROWSER_POLICY_FAIL", "1")
+    rejected = subprocess.run(
+        [
+            executable,
+            "start",
+            "--backend",
+            "claude",
+            "--browser",
+            "--json",
+            "--worktree",
+            str(a),
+            "--test-argv-json",
+            json.dumps(argv_a),
+        ],
+        cwd=fixture_env,
+        input=b"Probe policy refusal.",
+        capture_output=True,
+        timeout=30,
+    )
+    assert rejected.returncode == 1, rejected.stderr
+    async with mcp_stdio([executable], fixture_env) as mcp:
+        handle = await mcp.start(
+            backend="claude",
+            browser=True,
+            task="Probe policy refusal.",
+            workspace_access={"worktree": str(a), "test_argv": argv_a},
+        )
+        terminal = await mcp.terminal(handle)
+        assert terminal["status"] == "completed"
+        refused_mcp = terminal["result"]["structuredContent"]
+    refused_cli = json.loads(rejected.stdout)
+    assert refused_cli["error"] == refused_mcp["error"]
+    assert refused_cli["error"]["code"] == "browser_policy_unavailable"
+    for result in (refused_cli, refused_mcp):
+        assert result["status"] == "failed" and result["exit_code"] is None
+        assert result["browser_test"] == {"status": "not_run", "attempts": []}
+    assert not launches.exists()
+    assert not list((browser_dispatch / "browser").glob("channel-*"))
 
 
 @pytest.fixture
