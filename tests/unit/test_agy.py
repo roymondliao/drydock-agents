@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from drydock_agents.adapters import agy
-from drydock_agents.adapters.agy import AgyAdapter, _global_rules
+from drydock_agents.adapters.agy import AgyAdapter, workspace_access
+from drydock_agents.adapters.agy.workspace_access import _global_rules
 from drydock_agents.core.adapter import Output
 from drydock_agents.core.errors import WorkerError
 from drydock_agents.core.schemas import (
@@ -295,7 +295,7 @@ async def test_agy_permissions_preserves_native_failure_evidence(monkeypatch, tm
     async def run_process(command):
         return next(outputs)
 
-    monkeypatch.setattr(agy, "run_process", run_process)
+    monkeypatch.setattr(workspace_access, "run_process", run_process)
     for code, detail in (
         ("authentication_failed", "Authentication required"),
         ("worker_start_failed", blocked),
