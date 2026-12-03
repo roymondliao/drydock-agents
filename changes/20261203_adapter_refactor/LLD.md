@@ -14,7 +14,7 @@
 
 ### Agy 串流與錯誤處理
 
-protocol.py 提供事件解碼、conversation UUID 驗證、stdin 編碼和 accept_input callback。續接收到符合預期 ID 的 init 後才送任務。output.py 共用事件與 ID 解析，檢查 result 數量、最終 session 衝突、partial response、工具與 web 警告。`_native_error` 和 `_failure_detail` 同時供權限查詢及輸出解析使用，可放在 Agy 專用的 diagnostics.py，避免 workspace_access 和 output 互相匯入。[目前的 Agy 實作](../../src/drydock_agents/adapters/agy/__init__.py)
+`protocol.py` 提供事件解碼、conversation UUID 驗證、stdin 編碼和 accept_input callback。續接收到符合預期 ID 的 init 後才送任務。`output.py` 共用事件與 ID 解析，檢查 result 數量、最終 session 衝突、partial response、工具與 web 警告。權限查詢與輸出解析都從 `diagnostics.py` 匯入 `native_error` 和 `failure_detail`。[Agy 協定](../../src/drydock_agents/adapters/agy/protocol.py) · [Agy 輸出](../../src/drydock_agents/adapters/agy/output.py) · [Agy 診斷](../../src/drydock_agents/adapters/agy/diagnostics.py)
 
 ## 遷移與驗證
 

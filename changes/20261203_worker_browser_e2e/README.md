@@ -4,7 +4,7 @@
 
 ## 問題
 
-Coding worker 需要在同一輪修改程式、執行瀏覽器 E2E、讀取失敗結果，再修正並重跑。現有 `workspace_access` 可授權 worktree、暫存目錄、外部 runtime 路徑及指定測試指令。測試指令目前由 Claude Code adapter 轉成原生 Bash 核准規則。測試能否啟動瀏覽器及連線到本機 app，仍由各 harness 的原生 sandbox 決定。[權限請求](../../src/drydock_agents/core/schemas.py#L58) · [Claude Code adapter](../../src/drydock_agents/adapters/claude/__init__.py#L88)
+Coding worker 需要在同一輪修改程式、執行瀏覽器 E2E、讀取失敗結果，再修正並重跑。現有 `workspace_access` 可授權 worktree、暫存目錄、外部 runtime 路徑及指定測試指令。測試指令目前由 Claude Code adapter 轉成原生 Bash 核准規則。測試能否啟動瀏覽器及連線到本機 app，仍由各 harness 的原生 sandbox 決定。[權限請求](../../src/drydock_agents/core/schemas.py#L58) · [Claude Code adapter](../../src/drydock_agents/adapters/claude/workspace_access.py#L37)
 
 在 macOS 使用 Codex 0.172.0 和 Drydock 產生的 sandbox 參數實測，開啟本機連線後可以綁定 port 並連到 `127.0.0.1`，但 Chromium 仍在註冊 Mach port 時被拒絕。同一支 Playwright 測試在 host 可讀取本機測試頁。這次實測涵蓋 Codex。[Codex sandbox 參數](../../src/drydock_agents/adapters/codex/workspace_access.py#L129)
 

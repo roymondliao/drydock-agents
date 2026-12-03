@@ -16,6 +16,7 @@ adapters/
     plugins/
       __init__.py
       web.py                  本輪 web 設定與相應回報
+    diagnostics.py            Agy 權限查詢與輸出共用的原生錯誤解析
     protocol.py               Agy 的串流編碼與 resume 交握
     dry-settings.json         Claude Code 的套件資源
 ```

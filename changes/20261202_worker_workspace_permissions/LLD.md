@@ -52,19 +52,19 @@ CLI 的 `start` 和 `resume` 新增 `--worktree`、`--temp-dir`、可重複的 `
 
 ### Codex
 
-Codex 0.172.0 以 `-c default_permissions=<名稱>` 和一次性的 `permissions.<名稱>` 設定執行 scoped round。該原生 profile 擴充 `:workspace`，使用本輪 worktree、暫存目錄和已生效的基準 roots。暫存排除規則使用 TOML inline table，`shell_environment_policy.set.TMPDIR` 傳入指定的暫存目錄。runtime 使用原生 sandbox 的讀取權限。既有 dry 設定、MCP 查詢與 output schema 沿用原先流程。[Codex adapter](../../src/drydock_agents/adapters/codex/__init__.py) · [原生 permissions profiles](https://learn.chatgpt.com/docs/permissions)
+Codex 0.172.0 以 `-c default_permissions=<名稱>` 和一次性的 `permissions.<名稱>` 設定執行 scoped round。該原生 profile 擴充 `:workspace`，使用本輪 worktree、暫存目錄和已生效的基準 roots。暫存排除規則使用 TOML inline table，`shell_environment_policy.set.TMPDIR` 傳入指定的暫存目錄。runtime 使用原生 sandbox 的讀取權限。既有 dry 設定、MCP 查詢與 output schema 沿用原先流程。[Codex adapter](../../src/drydock_agents/adapters/codex/adapter.py#L146) · [原生 permissions profiles](https://learn.chatgpt.com/docs/permissions)
 
 基準取自 app-server 的 ephemeral `thread/start`，因此空 profile 也能依當前 cwd 取得原生衍生的有效 sandbox。Scoped round 的 profile 定義只在該次 argv 存在。續接帶新 scope 時重新傳送定義。省略 scope 時以 `thread/resume` 做無模型回合的準備檢查，只有原生回報缺少該次授權專屬的 profile ID 才還原基準。原生具名基準使用原生 ID，legacy 基準使用 `--sandbox <mode>` 和明確的 `sandbox_workspace_write.writable_roots`。兩種接線都保有既有 session 和私有 cwd。普通續接沿用既有 exec 參數及診斷。省略輪由原生 profile 載入失敗阻止舊授權繼續生效；Drydock 不建立本地 marker 或鎖。[實作](../../src/drydock_agents/adapters/codex/workspace_access.py) · [原生對照結果](ACCEPTANCE.md)
 
 ### Claude Code
 
-`--add-dir` 加入 worktree，按需加入可寫暫存目錄。在既有 `--allowedTools` 保留私有 workspace 的 `Edit(/**)`，並追加以雙斜線錨定的 worktree 規則 `Edit(//absolute/path/**)`。runtime 依原生 Bash sandbox 的有效讀取政策。保留 safe mode、原生 deny 與管理規則。[Claude adapter](../../src/drydock_agents/adapters/claude/__init__.py#L25) · [Claude Code file tool permissions](https://code.claude.com/docs/en/permissions) · [Bash sandbox](https://code.claude.com/docs/en/sandboxing)
+`--add-dir` 加入 worktree，按需加入可寫暫存目錄。在既有 `--allowedTools` 保留私有 workspace 的 `Edit(/**)`，並追加以雙斜線錨定的 worktree 規則 `Edit(//absolute/path/**)`。runtime 依原生 Bash sandbox 的有效讀取政策。保留 safe mode、原生 deny 與管理規則。[Claude adapter](../../src/drydock_agents/adapters/claude/workspace_access.py) · [Claude Code file tool permissions](https://code.claude.com/docs/en/permissions) · [Bash sandbox](https://code.claude.com/docs/en/sandboxing)
 
 提供 `test_argv` 時，用 POSIX shell quoting 產生單一測試子命令，加入對應的 `Bash(<exact-command>)`。切換 cwd 和測試指令各自接受原生檢查。實測若需要額外允許 `cd`，只加入 `Bash(cd <確切 worktree>)`。若路徑或參數會被原生 permission parser 解讀為無法限定的 glob，傳回帶欄位的 `workspace_access_unsupported`。驗收同時檢查成功寫檔、指定命令可執行與不同命令仍依原生核准流程處理。[Claude Code compound commands](https://code.claude.com/docs/en/permissions#compound-commands)
 
 ### agy
 
-Scoped round 啟用 `--sandbox`。agy 透過既有的一次性 `--settings <file>` 傳入 worktree／暫存目錄的精確 `write_file(...)`，以及 runtime 的精確 `read_file(...)`。曾用 `--add-dir` 加入的 worktree 在續接後仍可寫入，因此採用一次性 mount 規則表達本輪授權。前置 `/permissions` 查詢保留 CLI global deny，並在注入本輪目錄規則時讀取與合併 CLI global allow。續接的原生 ID 確認仍先於 prompt。[agy adapter](../../src/drydock_agents/adapters/agy/__init__.py) · [Antigravity CLI permissions integration](https://antigravity.google/docs/sandbox?tab=cli#cli-permissions-integration)
+Scoped round 啟用 `--sandbox`。agy 透過既有的一次性 `--settings <file>` 傳入 worktree／暫存目錄的精確 `write_file(...)`，以及 runtime 的精確 `read_file(...)`。曾用 `--add-dir` 加入的 worktree 在續接後仍可寫入，因此採用一次性 mount 規則表達本輪授權。前置 `/permissions` 查詢保留 CLI global deny，並在注入本輪目錄規則時讀取與合併 CLI global allow。續接的原生 ID 確認仍先於 prompt。[agy adapter](../../src/drydock_agents/adapters/agy/workspace_access.py#L103) · [Antigravity CLI permissions integration](https://antigravity.google/docs/sandbox?tab=cli#cli-permissions-integration)
 
 agy 1.5.21 的 shell sandbox 拒絕 `read_file(<目錄>/**)`，精確目錄規則可讓 worktree 外的 uv Python 啟動、載入 library 並從正確 cwd 跑完測試。寫入 runtime 的探針由原生 sandbox 拒絕。測試指令依原生 command 核准機制執行。[原生對照結果](ACCEPTANCE.md)
 
