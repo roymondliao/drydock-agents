@@ -5,7 +5,13 @@ from functools import partial
 from hashlib import sha256
 from pathlib import Path
 
+from drydock_agents.adapters.codex.plugins.browser import (
+    browser_paths,
+    verified_rule_directories,
+)
 from drydock_agents.core.adapter import Command, unsupported_workspace_access
+from drydock_agents.core.browser.policy import unsupported_browser
+from drydock_agents.core.browser.round import BrowserBinding
 from drydock_agents.core.execution import run_process
 from drydock_agents.core.profiles import profile_command
 from drydock_agents.core.schemas import TaskResult, WorkspaceAccess
@@ -127,7 +133,14 @@ def _restore_args(sandbox: dict, profile_id: str | None) -> tuple[str, ...]:
 
 
 def _scoped_args(
-    name: str, access: WorkspaceAccess, sandbox: dict, profile_id: str | None
+    name: str,
+    access: WorkspaceAccess,
+    sandbox: dict,
+    profile_id: str | None,
+    *,
+    task: TaskResult | None = None,
+    browser: BrowserBinding | None = None,
+    rule_directories: tuple[Path, ...] = (),
 ) -> tuple[str, ...]:
     mode = sandbox.get("type")
     if mode not in ("readOnly", "workspaceWrite") or profile_id not in (
@@ -138,7 +151,14 @@ def _scoped_args(
         raise ValueError(
             "Scoped workspace access requires a native read-only or workspace-write baseline."
         )
-    roots = dict.fromkeys((*_legacy_roots(sandbox), access.worktree, access.temp_dir))
+    baseline = _legacy_roots(sandbox)
+    browser_roots: tuple[str, ...] = ()
+    browser_reads: tuple[Path, ...] = ()
+    if browser is not None:
+        assert task is not None
+        inbox, browser_reads = browser_paths(task, browser, baseline)
+        browser_roots = (str(inbox),)
+    roots = dict.fromkeys((*baseline, access.worktree, access.temp_dir, *browser_roots))
     root_rules = ", ".join(
         f"{_toml_string(path)}=true" for path in roots if path is not None
     )
@@ -158,12 +178,18 @@ def _scoped_args(
     ):
         if mode == "readOnly" or sandbox.get(key) is True:
             temp_rules.append(f'{_toml_string(path)}="read"')
+    temp_rules.extend(
+        f'{_toml_string(str(path))}="read"'
+        for path in (*browser_reads, *rule_directories)
+    )
     if temp_rules:
         settings.append(f"{prefix}.filesystem={{{', '.join(temp_rules)}}}")
     if access.temp_dir is not None:
         settings.append(
             f"shell_environment_policy.set.TMPDIR={_toml_string(access.temp_dir)}"
         )
+    if browser is not None:
+        settings.append('approval_policy="never"')
     return tuple(arg for setting in settings for arg in ("-c", setting))
 
 
@@ -174,6 +200,7 @@ async def round_workspace_args(
     session_id: str | None,
     access: WorkspaceAccess | None,
     config_args: tuple[str, ...],
+    browser: BrowserBinding | None = None,
 ) -> tuple[str, ...]:
     if task.version != SCOPED_VERSION or (access is None and session_id is None):
         return ()
@@ -202,11 +229,58 @@ async def round_workspace_args(
             return ()
 
     try:
+        rule_directories: tuple[Path, ...] = ()
+        if browser is not None:
+            reply = await _query(
+                task,
+                cwd,
+                (*config_args, "-c", 'approval_policy="never"'),
+                "config/read",
+                {"cwd": str(cwd), "includeLayers": True},
+            )
+            if reply["result"]["config"]["approval_policy"] != "never":
+                raise ValueError(
+                    "Codex did not apply the no-approval policy for this browser round."
+                )
+            rule_directories = verified_rule_directories(
+                task, reply["result"]["layers"]
+            )
         sandbox, profile_id = await _baseline(task, cwd, config_args)
         if access is None:
             return _restore_args(sandbox, profile_id)
-        return _scoped_args(name, access, sandbox, profile_id)
+        if browser is not None:
+            roots = [
+                cwd,
+                Path(access.worktree),
+                *(Path(path) for path in _legacy_roots(sandbox)),
+            ]
+            if access.temp_dir:
+                roots.append(Path(access.temp_dir))
+            roots = [root.resolve() for root in roots]
+            if any(
+                directory.is_relative_to(root) or root.is_relative_to(directory)
+                for directory in rule_directories
+                for root in roots
+            ):
+                raise ValueError(
+                    "Codex execution rules overlap a writable browser scope."
+                )
+        return _scoped_args(
+            name,
+            access,
+            sandbox,
+            profile_id,
+            task=task,
+            browser=browser,
+            rule_directories=(*rule_directories, cwd / ".codex")
+            if browser is not None
+            else (),
+        )
     except QUERY_ERRORS as exc:
+        if browser is not None:
+            raise unsupported_browser(
+                task, str(exc) or "Codex did not confirm its baseline."
+            ) from exc
         raise unsupported_workspace_access(
             task,
             str(exc) or "Codex did not confirm an effective native workspace policy.",

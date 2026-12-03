@@ -30,9 +30,13 @@ jobs:
         run: |
           uv sync --locked --no-dev --no-install-project
           uv pip install --python "$UV_PROJECT_ENVIRONMENT/bin/python" --no-deps "$RUNNER_TEMP"/dist/*.whl
+      - name: Install Chromium and Linux browser dependencies
+        run: uv run --no-sync python -m playwright install --with-deps --only-shell chromium
       - name: Run fixture and installed-wheel tests
         env:
           DRY_WORKER_TEST_SKILLS_WHEEL: ${{ runner.temp }}/wheel-env/bin/dry-worker
+          DRY_WORKER_TEST_HOST_BROWSER: "1"
+          DRY_WORKER_TEST_WHEEL_VENV: ${{ runner.temp }}/wheel-env
         run: uv run --no-sync pytest -q
 
   plugin-distribution:

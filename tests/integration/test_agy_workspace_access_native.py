@@ -14,7 +14,8 @@ from threading import Thread
 
 import pytest
 
-from drydock_agents.adapters import BACKENDS, agy
+from drydock_agents.adapters import BACKENDS
+from drydock_agents.adapters.agy import adapter, workspace_access
 from drydock_agents.core import runner as runner_module
 from drydock_agents.core.runner import Runner
 from drydock_agents.core.schemas import (
@@ -219,7 +220,7 @@ async def test_agy_native_workspace_scope_replacement(account_profiles, monkeypa
         with ThreadingHTTPServer(("127.0.0.1", 0), Gemini) as server:
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
-            native_profile = agy.profile_command
+            native_profile = adapter.profile_command
 
             def use_loopback(command, task):
                 command = native_profile(command, task)
@@ -232,7 +233,8 @@ async def test_agy_native_workspace_scope_replacement(account_profiles, monkeypa
                     },
                 )
 
-            monkeypatch.setattr(agy, "profile_command", use_loopback)
+            monkeypatch.setattr(adapter, "profile_command", use_loopback)
+            monkeypatch.setattr(workspace_access, "profile_command", use_loopback)
             monkeypatch.setenv("DRY_WORKER_BACKENDS", "agy")
             monkeypatch.delenv("DRY_WORKER_DEPTH", raising=False)
             runner = Runner(Settings(workspace_root=private), BACKENDS, "fixture")

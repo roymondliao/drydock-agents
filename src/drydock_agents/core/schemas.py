@@ -1,10 +1,18 @@
 import json
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from drydock_agents.core.errors import Diagnostic
 
@@ -110,6 +118,10 @@ class StartRequest(WorkerRequest):
     model: str | None = None
     effort: str | None = None
     web: bool = False
+    browser: bool = Field(
+        default=False,
+        description="Request browser testing for this round. Requires workspace_access.worktree and workspace_access.test_argv.",
+    )
     timeout_s: int = TIMEOUT_SECONDS
     workspace_access: WorkspaceAccess | None = None
 
@@ -128,6 +140,21 @@ class StartRequest(WorkerRequest):
                 "timeout_s must be 900 + 300 × n, where n is a non-negative integer"
             )
         return value
+
+    @model_validator(mode="after")
+    def browser_requires_test_command(self) -> Self:
+        if not self.browser:
+            return self
+        if self.workspace_access is None:
+            field = "worktree"
+        elif self.workspace_access.test_argv is None:
+            field = "test_argv"
+        else:
+            return self
+        raise ValidationError.from_exception_data(
+            type(self).__name__,
+            [{"type": "missing", "loc": ("workspace_access", field), "input": None}],
+        )
 
 
 class ResumeRequest(StartRequest):
@@ -160,6 +187,22 @@ class BackendInfo(BaseModel):
     remedy: str | None = None
 
 
+BrowserAttemptStatus = Literal["passed", "failed", "error", "timed_out", "cancelled"]
+
+
+class BrowserTestAttempt(BaseModel):
+    number: int = Field(ge=1)
+    status: BrowserAttemptStatus
+    exit_code: int | None = None
+    log_path: str | None = None
+    artifacts: list[str] = Field(default_factory=list)
+
+
+class BrowserTestResult(BaseModel):
+    status: Literal["not_run", BrowserAttemptStatus] = "not_run"
+    attempts: list[BrowserTestAttempt] = Field(default_factory=list)
+
+
 class TaskResult(BaseModel):
     round: int | None = 1
     status: Status
@@ -183,3 +226,6 @@ class TaskResult(BaseModel):
     structured_response: WorkerResponse | None = None
     error: Diagnostic | None = None
     warnings: list[Diagnostic] = Field(default_factory=list)
+    browser_test: BrowserTestResult | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )

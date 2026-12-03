@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -12,11 +13,6 @@ if sys.argv[1:] == ["--version"]:
         sys.exit(1)
     print("2.1.332 (Fixture)")
     sys.exit()
-
-if sys.argv[1:] == ["auth", "status", "--json"]:
-    logged_in = not os.environ.get("FIXTURE_CLAUDE_NO_AUTH")
-    print(json.dumps({"loggedIn": logged_in}))
-    sys.exit(0 if logged_in else 1)
 
 if sys.argv[1:] == ["grandchild"]:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -87,6 +83,24 @@ if resume:
 else:
     assert not list(Path.cwd().iterdir())
     Path("received.txt").write_bytes(prompt.encode("utf-8"))
+if launcher := os.environ.get("FIXTURE_BROWSER_LAUNCHER"):
+    instruction = prompt.split("\n\nRun the required browser test with ", 1)[1]
+    invocation = shlex.split(instruction.splitlines()[1])
+    assert invocation == ["/bin/sh", launcher]
+    for action in json.loads(os.environ.get("FIXTURE_BROWSER_ACTIONS", "[]")):
+        if action == "fix":
+            project = Path(os.environ["FIXTURE_BROWSER_PROJECT"])
+            (project / "page-state").write_text("ready")
+        elif action == "fix-html":
+            project = Path(os.environ["FIXTURE_BROWSER_PROJECT"])
+            page = project / "index.html"
+            page.write_text(page.read_text().replace("Login broken", "Login ready"))
+        elif action == "block":
+            project = Path(os.environ["FIXTURE_BROWSER_PROJECT"])
+            (project / "block").touch()
+        else:
+            assert action == "run"
+            subprocess.run(invocation, capture_output=True, timeout=30, check=False)
 if recovery_dir is not None:
     if not resume:
         assert session_id is not None

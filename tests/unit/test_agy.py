@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from drydock_agents.adapters import agy
-from drydock_agents.adapters.agy import AgyAdapter, _global_rules
+from drydock_agents.adapters.agy import AgyAdapter, workspace_access
+from drydock_agents.adapters.agy.workspace_access import _global_rules
 from drydock_agents.core.adapter import Output
 from drydock_agents.core.errors import WorkerError
 from drydock_agents.core.schemas import (
@@ -58,12 +58,11 @@ def _output(*events, stderr=b"", returncode=0):
     )
 
 
-def test_agy_native_command_options_and_input():
+@pytest.mark.parametrize("web", (False, True))
+def test_agy_native_command_options_and_input(web):
     adapter = AgyAdapter()
     cwd = Path("/test/work")
-    first, info = adapter.command(
-        _task(web=True, model="new-model", effort="high"), cwd
-    )
+    first, info = adapter.command(_task(web=web, model="new-model", effort="high"), cwd)
     assert first.cwd == cwd
     assert first.env_overrides == {"DRY_WORKER_DEPTH": "1"}
     assert "--disable-slash-commands" in first.argv
@@ -78,23 +77,26 @@ def test_agy_native_command_options_and_input():
     }
     assert first.session_file is not None
     assert first.session_file[0] == "--settings"
-    assert json.loads(first.session_file[1]) == {
-        "permissions": {"deny": ["mcp(*)"]},
-    }
-    assert info["web_url_access"] == "native" and info["web_search"] == "native"
-
-    resumed, info = adapter.command(_task(), cwd, session_id=SESSION)
-    for command in (first, resumed):
+    resumed, resumed_info = adapter.command(_task(web=web), cwd, session_id=SESSION)
+    deny = ["mcp(*)"] if web else ["mcp(*)", "read_url(*)", "execute_url(*)"]
+    for command, summary in ((first, info), (resumed, resumed_info)):
         assert (
             command.argv[command.argv.index("--json-schema") + 1] == response_schema()
         )
+        assert command.session_file is not None
+        assert command.session_file[0] == "--settings"
+        assert command.session_file_index is None
+        assert json.loads(command.session_file[1]) == {"permissions": {"deny": deny}}
+        assert command.cwd == cwd
+        assert command.env_overrides == {"DRY_WORKER_DEPTH": "1"}
+        assert summary["web"] is web and summary["web_search"] == "native"
+        assert summary["web_url_access"] == ("native" if web else "deny")
+        assert summary["context_filter"] == "partial"
     assert resumed.argv[-2:] == ("--conversation", SESSION)
     assert not any(flag.startswith(("--model", "--effort")) for flag in resumed.argv)
-    assert resumed.session_file is not None
-    assert json.loads(resumed.session_file[1]) == {
-        "permissions": {"deny": ["mcp(*)", "read_url(*)", "execute_url(*)"]},
-    }
-    assert info["web_url_access"] == "deny" and info["context_filter"] == "partial"
+    assert resumed.accept_input is not None
+    assert resumed.accept_input(json.dumps(_init()).encode())
+    assert not resumed.accept_input(json.dumps(_init(OTHER)).encode())
 
 
 def test_agy_keeps_only_the_overridden_cli_deny_rules():
@@ -155,7 +157,8 @@ def test_agy_keeps_only_the_overridden_cli_deny_rules():
     assert "/runtime A" not in worker.argv
 
 
-def test_agy_keeps_full_native_result_and_typed_tool_permission_warning():
+@pytest.mark.parametrize("web", (False, True))
+def test_agy_keeps_full_native_result_and_typed_tool_permission_warning(web):
     step = {
         "event": "step_update",
         "step_update": {
@@ -169,13 +172,19 @@ def test_agy_keeps_full_native_result_and_typed_tool_permission_warning():
             },
         },
     }
-    result = AgyAdapter().parse(_output(_init(), step, _result()), _task(web=True))
+    result = AgyAdapter().parse(_output(_init(), step, _result()), _task(web=web))
     assert result.error is None
     assert result.response == RESPONSE and result.session_id == SESSION
     assert result.model is None and result.usage == {"input_tokens": 100}
-    (warning,) = result.warnings
+    warning, *web_warnings = result.warnings
     assert warning.code == "tool_permission_denied"
     assert warning.detail and "Workspace policy rejected it" in warning.detail
+    if web:
+        assert not web_warnings
+    else:
+        (search_warning,) = web_warnings
+        assert search_warning.code == "worker_warning"
+        assert "search_web" in search_warning.message
 
 
 def test_agy_keeps_partial_text_and_known_id_on_crash():
@@ -286,7 +295,7 @@ async def test_agy_permissions_preserves_native_failure_evidence(monkeypatch, tm
     async def run_process(command):
         return next(outputs)
 
-    monkeypatch.setattr(agy, "run_process", run_process)
+    monkeypatch.setattr(workspace_access, "run_process", run_process)
     for code, detail in (
         ("authentication_failed", "Authentication required"),
         ("worker_start_failed", blocked),

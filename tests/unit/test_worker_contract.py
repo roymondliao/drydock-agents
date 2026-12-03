@@ -6,6 +6,8 @@ from pydantic import ValidationError
 from drydock_agents.core.errors import validation_error
 from drydock_agents.core.runner import Runner
 from drydock_agents.core.schemas import (
+    BrowserTestAttempt,
+    BrowserTestResult,
     StartRequest,
     Status,
     TaskResult,
@@ -24,13 +26,63 @@ def test_worker_message_keeps_only_round_input():
         requirements=[" first ", "second"],
         backend="claude",
         web=True,
+        browser=True,
         model="fixture",
-        workspace_access=WorkspaceAccess(worktree="/project checkout"),
+        workspace_access=WorkspaceAccess(
+            worktree="/project checkout", test_argv=["pnpm run test:e2e"]
+        ),
     )
     assert json.loads(request.message()) == {
         "task": task,
         "context": "@missing.txt",
         "requirements": [" first ", "second"],
+    }
+
+
+def test_browser_result_serializes_independently_of_worker_exit():
+    result = TaskResult(
+        backend="claude",
+        executable="fixture",
+        effort="backend_default",
+        status=Status.RUNNING,
+        web=False,
+        timeout_s=900,
+        host="fixture",
+        browser_test=BrowserTestResult(),
+    )
+    assert result.model_dump(mode="json")["browser_test"] == {
+        "status": "not_run",
+        "attempts": [],
+    }
+
+    result.browser_test = BrowserTestResult(
+        status="cancelled",
+        attempts=[
+            BrowserTestAttempt(number=1, status="failed", exit_code=1, log_path="/log"),
+            BrowserTestAttempt(number=2, status="cancelled", artifacts=["/trace.zip"]),
+        ],
+    )
+    result.exit_code = 0
+    payload = json.loads(result.model_dump_json())
+    assert payload["exit_code"] == 0
+    assert payload["browser_test"] == {
+        "status": "cancelled",
+        "attempts": [
+            {
+                "number": 1,
+                "status": "failed",
+                "exit_code": 1,
+                "log_path": "/log",
+                "artifacts": [],
+            },
+            {
+                "number": 2,
+                "status": "cancelled",
+                "exit_code": None,
+                "log_path": None,
+                "artifacts": ["/trace.zip"],
+            },
+        ],
     }
 
 

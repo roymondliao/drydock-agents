@@ -1,10 +1,13 @@
 import asyncio
 import json
+import os
 import signal
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
+from rich.text import Text
 
 PROMPT = "  社區迎新活動有哪些做法？\r\n\n保留空白與換行　🌏\n "
 RESPONSE = f"第一段 🌱\n\n{PROMPT}\n第二段　再見。\n"
@@ -28,6 +31,7 @@ async def test_unsupported_backend_fails_with_stdin_still_open(
         "--backend",
         backend,
         "--json",
+        "--progress",
         cwd=fixture_env,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
@@ -41,7 +45,9 @@ async def test_unsupported_backend_fails_with_stdin_still_open(
         assert error["backend"] == backend
         assert "claude" in error["supported"]
         assert expected in error["message"]
-        assert expected in (await cli.stderr.read()).decode()
+        stderr = (await cli.stderr.read()).decode()
+        assert expected in stderr
+        assert "Backend:" not in stderr
         assert not (fixture_env / "workspaces").exists()
     finally:
         if cli.returncode is None:
@@ -66,12 +72,51 @@ def test_cli_start_delivers_directly_without_records(worker_cli, fixture_env):
     assert workspace.parent == fixture_env / "workspaces"
     assert list(workspace.parent.rglob("*")) == [workspace, workspace / "received.txt"]
     assert "diagnostics" not in started
+    assert "browser_test" not in started
     assert started["config_dir"] == str(fixture_env / "account/.drydock-agents/claude")
     assert stat.S_IMODE(workspace.stat().st_mode) == 0o700
     assert started["permissions"]["policy"] == "native"
     get = worker_cli("get", "obsolete", "--json")
     assert get.returncode == 2
     assert b"No such command" in get.stderr
+
+
+@pytest.mark.parametrize("operation", ("start", "resume"))
+def test_progress_help_exposes_only_opt_in_flag(worker_cli, operation):
+    help_result = worker_cli(operation, "--help")
+    assert help_result.returncode == 0
+    help_text = Text.from_ansi(help_result.stdout.decode()).plain
+    assert "--progress" in help_text
+    assert "--no-progress" not in help_text
+
+
+@pytest.mark.parametrize(
+    "options",
+    ((), ("--json", "--progress"), ("--json",)),
+    ids=("text", "json-progress", "json"),
+)
+def test_closed_stderr_pipe_preserves_final_output(fixture_entry, fixture_env, options):
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        result = subprocess.run(
+            [*fixture_entry, "start", "--backend", "claude", *options],
+            cwd=fixture_env,
+            input=PROMPT.encode(),
+            stdout=subprocess.PIPE,
+            stderr=writer,
+            check=False,
+            timeout=15,
+        )
+    finally:
+        os.close(writer)
+    assert result.returncode == 0
+    if "--json" in options:
+        payload = json.loads(result.stdout)
+        assert payload["status"] == "completed"
+        assert payload["response"] == RESPONSE
+    else:
+        assert result.stdout == RESPONSE.encode()
 
 
 def test_overrides_and_validation_before_acceptance(worker_cli, fixture_env):
@@ -81,11 +126,12 @@ def test_overrides_and_validation_before_acceptance(worker_cli, fixture_env):
         ((), "invalid_input", b" \r\n"),
     ):
         invalid = worker_cli(
-            "start", "--backend", "claude", "--json", *args, prompt=prompt
+            "start", "--backend", "claude", "--json", "--progress", *args, prompt=prompt
         )
         assert invalid.returncode == 2, invalid.stderr
         assert json.loads(invalid.stdout)["error"]["code"] == code
         assert code.encode() in invalid.stderr
+        assert b"Backend:" not in invalid.stderr
     assert not (fixture_env / "workspaces").exists()
     valid = worker_cli(
         "start",

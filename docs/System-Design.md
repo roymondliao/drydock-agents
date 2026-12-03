@@ -100,9 +100,17 @@ src/drydock_agents/
     adapters/
         __init__.py             單一 backend 目錄與 adapter 註冊
         models.toml             按 provider 管理的模型／effort 快照
-        claude/                 Phase 1
-        codex/                  Phase 4
-        agy/                    Phase 4
+        <claude|codex|agy>/
+            __init__.py         匯出 adapter 類別
+            adapter.py          組合 dry 設定與原生命令
+            workspace_access.py 原生工作目錄與逐輪授權
+            output.py           原生結果、session 與診斷
+            plugins/
+                __init__.py
+                web.py          本輪 web 設定與回報
+            diagnostics.py      Agy 共用的原生錯誤解析
+            protocol.py         Agy 的 stdin、事件與 resume 交握
+            dry-settings.json   Claude Code 的套件資源
 plugins/drydock-agents/skills/dry-worker/SKILL.md      三個 host 共用的派工方法
 plugins/drydock-agents/         Claude 與 Codex marketplace 使用的 plugin
 .antigravity-plugin/            agy 專用的 plugin manifest
@@ -121,6 +129,8 @@ uv.lock                         各 Python 版本解析後的依賴版本
 ## 模組分工與相依方向
 
 CLI 與 MCP 各自解析輸入，共用內部的 runner 組裝邏輯，依設定載入 `adapters/` 的註冊表。`core/runner.py` 透過 `core/adapter.py` 的契約呼叫 backend，各家 adapter 實作該契約。
+
+各家的 `adapter.py` 用本輪輸入組合 workspace 規則與 web 設定，再交給 Core 執行。`output.py` 解析原生回覆；Agy 的權限查詢與輸出解析共用診斷，串流與續接交握由 protocol 處理。[Adapter 目錄設計](../changes/20261203_adapter_refactor/SYSTEM_DESIGN.md) · [Agy 診斷](../src/drydock_agents/adapters/agy/diagnostics.py) · [Agy 協定](../src/drydock_agents/adapters/agy/protocol.py)
 
 架構圖中的 **worker** 是原生 harness 執行任務時的 agent。例如選用 Claude Code 時，`adapters/claude/` 準備 dry 設定與啟動或續接參數，`core/execution.py` 啟動 `claude` 子行程，runner 綁定該 worker 的原生 session。目前這些責任已分別落在 adapter 與 core，目錄樹省去獨立的 `workers/`。每個 vertical slice 都串起該次交付需要的層。
 

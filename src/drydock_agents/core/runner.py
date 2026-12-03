@@ -1,15 +1,19 @@
 import asyncio
 import json
 import os
+import shlex
 import signal
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
+from contextlib import AsyncExitStack
 from dataclasses import replace
+from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
 from pydantic import ValidationError
 
 from drydock_agents.core.adapter import Adapter, Output, WorkerResult
+from drydock_agents.core.browser import BrowserRound
 from drydock_agents.core.discovery import Backend, Discovery
 from drydock_agents.core.errors import (
     WorkerError,
@@ -18,9 +22,10 @@ from drydock_agents.core.errors import (
     redact_authorization_headers,
     redact_native_detail,
 )
-from drydock_agents.core.execution import run_process
+from drydock_agents.core.execution import _await_cleanup, run_process
 from drydock_agents.core.profiles import profile_diagnostic, select_profile
 from drydock_agents.core.schemas import (
+    BrowserTestResult,
     ResumeRequest,
     StartRequest,
     Status,
@@ -93,6 +98,7 @@ class Runner:
         request: StartRequest,
         *,
         defaults: BackendDefaults | WorkerError | None = None,
+        on_backend_selected: Callable[[str], Awaitable[None]] | None = None,
     ) -> TaskResult:
         discovery = self.discovery
         adapter, executable = discovery.resolve(request.backend)
@@ -117,8 +123,11 @@ class Runner:
             web=request.web,
             timeout_s=request.timeout_s,
             host=self.host,
+            browser_test=BrowserTestResult() if request.browser else None,
         )
-        worker = asyncio.create_task(self._perform(discovery, adapter, result, request))
+        worker = asyncio.create_task(
+            self._perform(discovery, adapter, result, request, on_backend_selected)
+        )
         self._active.add(worker)
         try:
             await worker
@@ -139,6 +148,7 @@ class Runner:
         adapter: Adapter,
         result: TaskResult,
         request: StartRequest,
+        on_backend_selected: Callable[[str], Awaitable[None]] | None,
     ) -> None:
         resume = request if isinstance(request, ResumeRequest) else None
         now = asyncio.get_running_loop().time
@@ -146,14 +156,32 @@ class Runner:
         deadline = started + result.timeout_s
         captured = None
         collected = False
+        browser_round = None
+        process: asyncio.Task[Output] | None = None
 
         def check_deadline() -> None:
             if now() >= deadline:
                 raise TimeoutError
 
+        async def settle_browser_worker() -> None:
+            worker = process
+            if worker is not None:
+
+                async def reap() -> None:
+                    await asyncio.gather(worker, return_exceptions=True)
+
+                await _await_cleanup(asyncio.create_task(reap()))
+
         try:
-            async with asyncio.timeout_at(deadline):
+            async with asyncio.timeout_at(deadline), AsyncExitStack() as cleanup:
                 result.status = Status.PREPARING
+                if on_backend_selected is not None:
+                    try:
+                        await on_backend_selected(result.backend)
+                    except Exception:
+                        # Progress is best effort. Cancellation still propagates.
+                        pass
+                    check_deadline()
                 access = (
                     resolve_workspace_access(request.workspace_access)
                     if request.workspace_access is not None
@@ -170,11 +198,24 @@ class Runner:
                 )
                 result.workspace = str(workspace)
                 check_deadline()
+                if request.browser:
+                    assert access is not None and result.config_dir is not None
+                    browser_round = BrowserRound(
+                        access,
+                        private_workspace=workspace,
+                        writable_roots=(Path(result.config_dir),),
+                        deadline=deadline,
+                    )
+                    # Unwind the channel while the cancelled harness is reaped.
+                    cleanup.push_async_callback(settle_browser_worker)
+                    await cleanup.enter_async_context(browser_round)
+                    check_deadline()
                 command, permissions = await adapter.prepare_command(
                     result,
                     workspace,
                     session_id=resume.session_id if resume else None,
                     workspace_access=access,
+                    **({"browser": browser_round.binding} if browser_round else {}),
                 )
                 if access is not None:
                     if access.temp_dir is not None:
@@ -192,6 +233,19 @@ class Runner:
                         }
                     }
                 result.permissions = permissions
+                if browser_round is not None:
+                    launcher = shlex.join(
+                        ("/bin/sh", str(browser_round.binding.launcher))
+                    )
+                    request = request.model_copy(
+                        update={
+                            "task": (
+                                f"{request.task}\n\nRun the required browser test with "
+                                f"this exact command and no arguments:\n{launcher}\n"
+                                "Run the same command again after any fixes."
+                            )
+                        }
+                    )
                 prompt = request.message()
                 check_deadline()
                 result.status = Status.RUNNING
@@ -204,7 +258,17 @@ class Runner:
                     else:
                         result.exit_code = output.returncode
 
-                output = await run_process(command, prompt, on_exit=record_exit)
+                if browser_round is None:
+                    output = await run_process(command, prompt, on_exit=record_exit)
+                else:
+                    process = asyncio.create_task(
+                        run_process(command, prompt, on_exit=record_exit)
+                    )
+                    try:
+                        output = await asyncio.shield(process)
+                    except asyncio.CancelledError:
+                        process.cancel()
+                        raise
                 outcome = adapter.parse(output, result)
                 self._collect_native(result, outcome, output, resume)
                 collected = True
@@ -212,7 +276,8 @@ class Runner:
                 if result.error is None:
                     self._validate_response(result, outcome.candidate_response)
                 check_deadline()
-                result.status = Status.FAILED if result.error else Status.COMPLETED
+            check_deadline()
+            result.status = Status.FAILED if result.error else Status.COMPLETED
         except TimeoutError:
             if captured is not None and not collected:
                 try:
@@ -242,6 +307,8 @@ class Runner:
             result.status = Status.FAILED
             result.error = diagnostic("runner_failed")
         finally:
+            if browser_round is not None:
+                self._collect_browser(result, browser_round)
             if result.error is not None:
                 result.structured_response = None
                 if result.response is not None:
@@ -264,6 +331,41 @@ class Runner:
                 if warning.detail is not None:
                     warning.detail = redact_native_detail(warning.detail)
             result.elapsed_s = now() - started
+
+    @staticmethod
+    def _collect_browser(result: TaskResult, browser_round: BrowserRound) -> None:
+        browser_test = result.browser_test = browser_round.result()
+        context = {"backend": result.backend, "field": "browser", "layer": "browser"}
+        if result.status == Status.COMPLETED and browser_test.status != "passed":
+            if not browser_test.attempts:
+                result.error = diagnostic("browser_test_not_run", **context)
+            else:
+                last = browser_test.attempts[-1]
+                detail = f"Log: {last.log_path}" if last.log_path else None
+                if last.status == "failed":
+                    result.error = diagnostic(
+                        "browser_test_failed",
+                        exit_code=last.exit_code,
+                        detail=detail,
+                        **context,
+                    )
+                else:
+                    result.error = diagnostic(
+                        "browser_test_error",
+                        status=last.status,
+                        detail=detail,
+                        **context,
+                    )
+            result.status = Status.FAILED
+        if browser_round.cleanup_error is not None:
+            error = diagnostic(
+                "browser_cleanup_failed", detail=browser_round.cleanup_error, **context
+            )
+            if result.status == Status.COMPLETED:
+                result.status = Status.FAILED
+                result.error = error
+            else:
+                result.warnings.append(error.model_copy(update={"severity": "warning"}))
 
     def _collect_native(
         self,

@@ -32,6 +32,96 @@ def runner(fixture_env):
 
 
 @pytest.mark.asyncio
+async def test_backend_selected_precedes_preparation_on_each_round(runner, monkeypatch):
+    notifications = []
+    prepare = runner_module.select_profile
+
+    def select_profile(result, **options):
+        notifications.append(result.status)
+        return prepare(result, **options)
+
+    async def report(backend):
+        notifications.append(backend)
+        raise RuntimeError("progress sink unavailable")
+
+    monkeypatch.setattr(runner_module, "select_profile", select_profile)
+    monkeypatch.setenv("FIXTURE_SESSION_CONTINUATION", "1")
+    start = await runner.run(
+        StartRequest(backend="claude", task="initial"), on_backend_selected=report
+    )
+    assert start.status == Status.COMPLETED
+    resume = ResumeRequest.model_validate(
+        {
+            "backend": start.backend,
+            "session_id": start.session_id,
+            "workspace": start.workspace,
+            "task": "follow-up",
+        }
+    )
+    result = await runner.run(resume, on_backend_selected=report)
+    assert result.status == Status.COMPLETED
+    assert (result.backend, result.workspace, result.session_id) == (
+        start.backend,
+        start.workspace,
+        start.session_id,
+    )
+    assert notifications == ["claude", Status.PREPARING, "claude", Status.PREPARING]
+
+
+@pytest.mark.asyncio
+async def test_backend_callback_cancel_and_preparation_rejections(runner):
+    runner.settings.max_workers = 1
+    reporting = asyncio.Event()
+    calls = []
+
+    async def report(backend):
+        calls.append(backend)
+        reporting.set()
+        await asyncio.Future()
+
+    request = StartRequest(backend="claude", task="fixture")
+    for backend in ("unknown", "codex"):
+        with pytest.raises(WorkerError) as rejected:
+            await runner.run(
+                StartRequest(backend=backend, task="fixture"),
+                on_backend_selected=report,
+            )
+        assert rejected.value.error.code == "backend_unavailable"
+    with pytest.raises(WorkerError) as defaults:
+        await runner.run(
+            request,
+            defaults=WorkerError(
+                diagnostic(
+                    "configuration_invalid",
+                    reason="invalid saved model",
+                    setting="backends.claude.model",
+                    path="config.toml",
+                )
+            ),
+            on_backend_selected=report,
+        )
+    assert defaults.value.error.code == "configuration_invalid"
+    assert not calls
+
+    pending = asyncio.create_task(runner.run(request, on_backend_selected=report))
+    try:
+        async with asyncio.timeout(5):
+            await reporting.wait()
+        with pytest.raises(WorkerError) as limit:
+            await runner.run(request, on_backend_selected=report)
+        assert limit.value.error.code == "worker_limit"
+    finally:
+        await runner.shutdown()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+    with pytest.raises(WorkerError) as closing:
+        await runner.run(request, on_backend_selected=report)
+    assert closing.value.error.code == "runner_closing"
+    assert calls == ["claude"]
+    assert not runner.settings.workspace_root.exists()
+
+
+@pytest.mark.asyncio
 async def test_reaped_process_keeps_exit_code_when_group_access_is_revoked(monkeypatch):
     process = Mock(spec=asyncio.subprocess.Process, pid=123, returncode=0)
     process.wait = AsyncMock(return_value=0)

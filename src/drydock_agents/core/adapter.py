@@ -2,10 +2,13 @@ from asyncio import StreamReader, StreamWriter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from drydock_agents.core.errors import Diagnostic, WorkerError, diagnostic
 from drydock_agents.core.schemas import TaskResult, WorkspaceAccess
+
+if TYPE_CHECKING:
+    from drydock_agents.core.browser import BrowserBinding
 
 
 @dataclass(frozen=True)
@@ -45,8 +48,6 @@ class Adapter(Protocol):
     @property
     def login_args(self) -> tuple[str, ...]: ...
 
-    async def check_setup(self, task: TaskResult, cwd: Path) -> None: ...
-
     def command(
         self, task: TaskResult, cwd: Path, *, session_id: str | None = None
     ) -> tuple[Command, dict]: ...
@@ -58,7 +59,12 @@ class Adapter(Protocol):
         *,
         session_id: str | None = None,
         workspace_access: WorkspaceAccess | None = None,
+        browser: BrowserBinding | None = None,
     ) -> tuple[Command, dict]:
+        if browser is not None:
+            from drydock_agents.core.browser.policy import unsupported_browser
+
+            raise unsupported_browser(task, "This adapter has no browser policy.")
         reject_workspace_access(task, workspace_access)
         return self.command(task, cwd, session_id=session_id)
 

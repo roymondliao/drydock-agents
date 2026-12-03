@@ -9,18 +9,25 @@ from unittest.mock import patch
 from drydock_agents.adapters.claude import ClaudeAdapter
 from drydock_agents.core import profiles
 from drydock_agents.core.adapter import reject_workspace_access
+from drydock_agents.core.browser.policy import unsupported_browser
 from drydock_agents.core.discovery import Backend
 from drydock_agents.interfaces import cli
 
 
 class FixtureAdapter(ClaudeAdapter):
     async def prepare_command(
-        self, task, cwd, *, session_id=None, workspace_access=None
+        self, task, cwd, *, session_id=None, workspace_access=None, browser=None
     ):
         reject_workspace_access(task, workspace_access)
-        return self.command(task, cwd, session_id=session_id)
+        return self.command(task, cwd, session_id=session_id, browser=browser)
 
-    def command(self, task, cwd, *, session_id=None, workspace_access=None):
+    def command(
+        self, task, cwd, *, session_id=None, workspace_access=None, browser=None
+    ):
+        if browser is not None:
+            raise unsupported_browser(
+                task, "The fixture worker has no native browser policy."
+            )
         command, metadata = super().command(
             task, cwd, session_id=session_id, workspace_access=workspace_access
         )

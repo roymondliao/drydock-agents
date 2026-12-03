@@ -1,0 +1,9 @@
+<!doctype html>
+<title>Drydock host browser fixture</title>
+<button type="button">Log in</button>
+<output id="result"></output>
+<script>
+  document.querySelector("button").onclick = () => {
+    document.querySelector("#result").textContent = "Login broken";
+  };
+</script>

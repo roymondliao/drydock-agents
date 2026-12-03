@@ -39,6 +39,7 @@ from drydock_agents.core.settings import (
     load_enabled_backends,
     update_enabled_backends,
 )
+from drydock_agents.interfaces.worker_display import backend_progress
 
 app = typer.Typer(
     help="Dispatch a dry-mode worker in a private workspace and read its response.",
@@ -91,6 +92,10 @@ def _result(result: TaskResult, as_json: bool) -> None:
             sys.stdout.write("\n")
     else:
         out.print(result.status)
+    if not as_json and (browser_test := result.browser_test) is not None:
+        err.print(
+            f"Browser test: {browser_test.status} ({len(browser_test.attempts)} attempts)"
+        )
     if result.error:
         _print_diagnostic(result.error)
     for warning in result.warnings:
@@ -169,7 +174,7 @@ def init() -> None:
                 action = (
                     typer.prompt(
                         f"Native sign-in for {backend} (login/skip/cancel)",
-                        default="cancel",
+                        default="skip",
                     )
                     .strip()
                     .lower()
@@ -254,6 +259,17 @@ RuntimeDirOption = Annotated[
 TestArgvOption = Annotated[
     str | None, typer.Option(help="JSON array for one test command and its arguments.")
 ]
+BrowserOption = Annotated[
+    bool,
+    typer.Option(
+        "--browser",
+        help="Run the fixed browser test argv in the worktree with the runner's host permissions.",
+    ),
+]
+ProgressOption = Annotated[
+    bool,
+    typer.Option("--progress", help="Write backend progress to stderr with --json."),
+]
 
 
 @app.command()
@@ -283,6 +299,8 @@ def start(
     temp_dir: TempDirOption = None,
     runtime_dir: RuntimeDirOption = None,
     test_argv_json: TestArgvOption = None,
+    browser: BrowserOption = False,
+    progress: ProgressOption = False,
 ) -> None:
     """Read a task from stdin and wait for the first worker response."""
 
@@ -299,6 +317,8 @@ def start(
         temp_dir=temp_dir,
         runtime_dir=runtime_dir,
         test_argv_json=test_argv_json,
+        browser=browser,
+        progress=progress,
     )
 
 
@@ -323,6 +343,8 @@ def resume(
     temp_dir: TempDirOption = None,
     runtime_dir: RuntimeDirOption = None,
     test_argv_json: TestArgvOption = None,
+    browser: BrowserOption = False,
+    progress: ProgressOption = False,
 ) -> None:
     """Send a follow-up from stdin to the original native session and workspace."""
     _run_round(
@@ -340,6 +362,8 @@ def resume(
         temp_dir=temp_dir,
         runtime_dir=runtime_dir,
         test_argv_json=test_argv_json,
+        browser=browser,
+        progress=progress,
     )
 
 
@@ -353,8 +377,18 @@ def _run_round(
     temp_dir: str | None,
     runtime_dir: list[str] | None,
     test_argv_json: str | None,
+    browser: bool,
+    progress: bool,
     **options: object,
 ) -> None:
+    async def report_backend(backend: str) -> None:
+        line = f"{backend_progress(backend)}\n".encode(
+            sys.stderr.encoding or "utf-8",
+            errors=sys.stderr.errors or "backslashreplace",
+        )
+        # Bypass buffering so a closed pipe cannot cause exit 120 at shutdown.
+        os.write(sys.stderr.fileno(), line)
+
     async def dispatch(runner: Runner, request: StartRequest) -> TaskResult:
         loop = asyncio.get_running_loop()
         dispatch_task = asyncio.current_task()
@@ -368,7 +402,10 @@ def _run_round(
 
         loop.add_signal_handler(signal.SIGTERM, on_terminate)
         try:
-            return await runner.run(request)
+            return await runner.run(
+                request,
+                on_backend_selected=report_backend if progress or not as_json else None,
+            )
         except asyncio.CancelledError:
             if terminated:
                 raise typer.Exit(128 + signal.SIGTERM) from None
@@ -417,6 +454,7 @@ def _run_round(
             {
                 **worker.model_dump(),
                 "backend": backend,
+                "browser": browser,
                 **options,
                 "workspace_access": access or None,
             }

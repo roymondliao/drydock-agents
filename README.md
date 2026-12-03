@@ -51,6 +51,22 @@ Choose your agent when prompted, or add `-a codex` to target Codex directly. The
 
 Both paths accept a round's task and optional context and requirements. CLI stdin accepts UTF-8 task text by default. Use `--input-format json` to supply a request object. Successful JSON and MCP results include `structured_response` with the complete answer and any worker-declared artifact paths. The main agent evaluates the answer and checks requested artifacts. For a correction, it can explicitly resume the same native conversation. [Worker I/O acceptance](changes/20261201_worker_io_contract/ACCEPTANCE.md)
 
+### Run a browser test during a worker round
+
+Prepare the checkout's test dependencies and browser on the host. The Drydock CLI or stdio MCP server needs permission to enter the worktree, launch the test command and browser, and reach the test app. The test runs with the runner's host permissions and inherited environment. Request it only when you authorize running the project code, including the worker's changes. The worker itself still uses its native sandbox. [Runtime and policy acceptance](changes/20261203_worker_browser_e2e/ACCEPTANCE.md#task-008)
+
+Run this from the project's actual worktree after installing the dependencies for its `test:e2e` script.
+
+```sh
+printf '%s\n' 'Fix the login button and verify the browser test.' |
+  dry-worker start --backend codex --browser --worktree "$PWD" \
+    --test-argv-json '["pnpm","run","test:e2e"]' --json
+```
+
+For MCP `start`, send `browser: true` and `workspace_access` with the absolute `worktree` and the same `test_argv` array. Continue with the returned `backend`, `session_id`, and `workspace`, and supply browser options for the new round. Read `browser_test.attempts` for test exit codes, logs, and artifacts. The round passes when the worker reply validates and the last test passes. [CLI start and resume](plugins/drydock-agents/skills/dry-worker/reference/cli.md#browser-tests) · [MCP start and resume](plugins/drydock-agents/skills/dry-worker/reference/mcp.md#browser-tests)
+
+The project command chooses Chromium, its launch flags, and the app URL. It can connect to an existing host loopback service. Report paths normally stay where the project writes them. To list attempt-specific artifacts in the result, write them to `DRY_WORKER_BROWSER_ARTIFACTS`. A timed-out or cancelled round reaps its test process group. Project services outside that group keep their own lifecycle. `--web` controls native worker tools separately. [Host execution and results](changes/20261203_worker_browser_e2e/LLD.md#host-執行與產物)
+
 <a name="手動設定-mcp"></a>
 
 ## Manual MCP setup
@@ -67,7 +83,7 @@ Open a new interactive Claude Code session. Use `/mcp` to check the connection, 
 
 Claude Code support for MCP skills depends on the interactive client, model, direct Anthropic connection, account, and organization policy. The beta excludes `claude -p` and custom `ANTHROPIC_BASE_URL` connections. [Claude Code availability](https://code.claude.com/docs/en/mcp#where-mcp-skills-are-supported)
 
-Drydock’s verification covers serving the skill and its reference files over STDIO from an installed wheel. End-to-end skill loading and dispatch in a native interactive Claude Code session are still pending. [Acceptance record](changes/20261130_skills_over_mcp/ACCEPTANCE.md)
+Drydock verified serving the skill and its references from an installed wheel. An independent interactive Claude Code run also verified browser dispatch over stdio MCP. [Skill distribution](changes/20261130_skills_over_mcp/ACCEPTANCE.md) · [Browser dispatch acceptance](changes/20261203_worker_browser_e2e/ACCEPTANCE.md#task-008)
 
 ### Run the server from a Drydock checkout
 
