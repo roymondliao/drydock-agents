@@ -129,11 +129,17 @@ def test_native_file_denial_keeps_requested_path(task, tool):
 
 
 @pytest.mark.parametrize("web", [False, True])
-def test_native_command_requests_tools_without_replacing_policy(task, tmp_path, web):
+@pytest.mark.parametrize("resume", [False, True])
+def test_native_command_requests_tools_without_replacing_policy(
+    task, tmp_path, web, resume
+):
     task.web = web
     task.model = "future-native-model"
     task.effort = "future-native-effort"
-    command, settings = ClaudeAdapter().command(task, tmp_path)
+    session = "7bd743e7-c4a3-425c-9d0d-87cf5f6737a0"
+    command, settings = ClaudeAdapter().command(
+        task, tmp_path, session_id=session if resume else None
+    )
     assert command.cwd == tmp_path
     assert command.env_overrides == {"DRY_WORKER_DEPTH": "1"}
     assert command.argv[:4] == (task.executable, "-p", "--output-format", "json")
@@ -183,6 +189,13 @@ def test_native_command_requests_tools_without_replacing_policy(task, tmp_path, 
         "web": web,
     }
     assert flags[flags.index("--model") + 1] == task.model
+    if resume:
+        assert flags[flags.index("--model") - 2 : flags.index("--model")] == (
+            "--resume",
+            session,
+        )
+    else:
+        assert "--resume" not in flags
     assert flags[flags.index("--effort") + 1] == task.effort
     allowed = flags[flags.index("--allowedTools") + 1 : flags.index("--effort")]
     assert allowed == ("Edit(/**)",) + (

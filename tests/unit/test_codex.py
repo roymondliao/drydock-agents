@@ -171,10 +171,13 @@ def test_codex_native_stderr_diagnostics(task, stderr, code):
         assert "Claude" not in result.error.remedy
 
 
+@pytest.mark.parametrize("web", (False, True))
 def test_codex_command_has_round_settings_and_preserves_native_policy(
-    task, tmp_path: Path
+    task, tmp_path: Path, web
 ):
     adapter = CodexAdapter()
+    task.web = web
+    search = "live" if web else "disabled"
     initial, permissions = adapter.command(task, tmp_path)
     assert initial.argv[:4] == (
         "/fixture/codex",
@@ -182,7 +185,7 @@ def test_codex_command_has_round_settings_and_preserves_native_policy(
         "--skip-git-repo-check",
         "--json",
     )
-    assert 'web_search="disabled"' in initial.argv
+    assert f'web_search="{search}"' in initial.argv
     assert "project_doc_max_bytes=0" in initial.argv
     assert "features.hooks=false" in initial.argv
     assert "skills.include_instructions=false" in initial.argv
@@ -193,8 +196,8 @@ def test_codex_command_has_round_settings_and_preserves_native_policy(
     assert permissions["context_filter"] == "partial"
     assert "global_agents_instructions" in permissions["context_limitations"]
 
-    resumed, _ = adapter.command(
-        task.model_copy(update={"web": True, "model": "new-model", "effort": "high"}),
+    resumed, resumed_permissions = adapter.command(
+        task.model_copy(update={"model": "new-model", "effort": "high"}),
         tmp_path,
         session_id=THREAD,
     )
@@ -208,6 +211,10 @@ def test_codex_command_has_round_settings_and_preserves_native_policy(
     assert initial.session_file_index == -1
     assert resumed.session_file_index == -2
     assert (
-        'web_search="live"' in resumed.argv
+        f'web_search="{search}"' in resumed.argv
         and 'model_reasoning_effort="high"' in resumed.argv
     )
+    assert resumed.cwd == initial.cwd == tmp_path
+    assert resumed.env_overrides == initial.env_overrides
+    assert resumed_permissions == permissions
+    assert permissions["web"] is web and permissions["web_search"] == search
