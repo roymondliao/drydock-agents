@@ -81,8 +81,14 @@ def codex_stream(request, shell, first):
             "content": [{"type": "output_text", "text": "done", "annotations": []}],
         }
         partial = item | {"content": [], "status": "in_progress"}
+    return codex_response(
+        request, item, partial, "resp_probe" if first else "resp_done"
+    )
+
+
+def codex_response(request, item, partial, response_id):
     response = {
-        "id": "resp_probe" if first else "resp_done",
+        "id": response_id,
         "object": "response",
         "model": request["model"],
         "status": "in_progress",
@@ -141,6 +147,10 @@ def agy_stream(shell, first):
         if first
         else {"name": "finish", "args": {"answer": "done", "artifacts": []}}
     )
+    return agy_response(tool)
+
+
+def agy_response(tool):
     response = {
         "candidates": [
             {

@@ -2,11 +2,15 @@ import json
 from pathlib import Path
 
 from drydock_agents.adapters.codex.output import parse_jsonl_result
+from drydock_agents.adapters.codex.plugins.browser import require_browser_version
 from drydock_agents.adapters.codex.plugins.web import web_search_mode
 from drydock_agents.adapters.codex.workspace_access import (
+    SCOPED_VERSION,
     require_scoped_version,
     round_workspace_args,
 )
+from drydock_agents.core.browser.policy import browser_workspace
+from drydock_agents.core.browser.round import BrowserBinding
 from drydock_agents.core.adapter import (
     Adapter,
     Command,
@@ -150,7 +154,11 @@ class CodexAdapter(Adapter):
         *,
         session_id: str | None = None,
         workspace_access: WorkspaceAccess | None = None,
+        browser: BrowserBinding | None = None,
     ) -> tuple[Command, dict]:
+        if browser is not None:
+            require_browser_version(task, SCOPED_VERSION)
+            workspace_access = browser_workspace(task, cwd, workspace_access, browser)
         if workspace_access is not None:
             require_scoped_version(task)
         mcp_override = await _mcp_override(task, cwd)
@@ -160,14 +168,18 @@ class CodexAdapter(Adapter):
             session_id=session_id,
             access=workspace_access,
             config_args=_config_args((*DRY_SETTINGS, *mcp_override)),
+            **({"browser": browser} if browser is not None else {}),
         )
-        return self.command(
+        command, permissions = self.command(
             task,
             cwd,
             session_id=session_id,
             mcp_override=mcp_override,
             workspace_args=workspace_args,
         )
+        if browser is not None:
+            permissions["browser"] = True
+        return command, permissions
 
     def parse(self, output: Output, task: TaskResult) -> WorkerResult:
         return parse_jsonl_result(output, task)

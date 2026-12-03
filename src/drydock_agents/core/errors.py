@@ -113,6 +113,10 @@ _MESSAGES = {
         "The runner has no isolated browser runtime. No worker was started.",
         "Use a runner with browser testing enabled to run this request.",
     ),
+    "browser_policy_unavailable": (
+        "The native {backend} policy cannot isolate this browser round. No worker was started.",
+        "Check the native policy details and use a supported browser configuration.",
+    ),
     "resume_workspace_unavailable": (
         "The runner could not reuse the original private workspace. No worker was started.",
         "Check the original workspace path, the configured workspace root, and ownership and permissions.",

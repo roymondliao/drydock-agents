@@ -3,6 +3,7 @@ from pathlib import Path
 
 from drydock_agents.adapters.agy.diagnostics import failure_detail, native_error
 from drydock_agents.core.adapter import Command, unsupported_workspace_access
+from drydock_agents.core.browser.policy import unsupported_browser
 from drydock_agents.core.errors import (
     WorkerError,
     diagnostic,
@@ -19,7 +20,7 @@ SCOPED_VERSIONS = frozenset(("1.5.21", "1.5.22"))
 
 
 def _global_rules(
-    stdout: bytes, *, include_allow: bool
+    stdout: bytes, *, include_allow: bool, browser: bool = False
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     reply = json.loads(stdout)
     if reply["status"] != "SUCCESS" or reply["command"]["name"] != "permissions":
@@ -32,7 +33,20 @@ def _global_rules(
     global_rules = [group for group in groups if group.get("scope") == "global"]
     if len(global_rules) != 1:
         raise ValueError("Expected one CLI global permission scope")
-    scopes = ("deny", "allow") if include_allow else ("deny",)
+    if browser and any(
+        group.get("scope") != "global"
+        and (
+            group.get("scope") not in {"project", "shared"}
+            or any(group.get(key) for key in ("allow", "deny", "ask"))
+        )
+        for group in groups
+    ):
+        raise ValueError("Cannot verify the effective non-global agy browser rules")
+    scopes = (
+        ("deny", "allow", "ask")
+        if browser
+        else (("deny", "allow") if include_allow else ("deny",))
+    )
     rules = {}
     for scope in scopes:
         entries = global_rules[0].get(scope, [])
@@ -41,11 +55,13 @@ def _global_rules(
         ):
             raise ValueError(f"Invalid CLI global {scope} rules")
         rules[scope] = tuple(entries)
-    return rules["deny"], rules.get("allow", ())
+    # A detached browser round has no approver. Preserve an ask as a refusal
+    # when composing the single per-invocation settings payload.
+    return (*rules["deny"], *rules.get("ask", ())), rules.get("allow", ())
 
 
 async def existing_permissions(
-    task: TaskResult, cwd: Path, *, include_allow: bool = False
+    task: TaskResult, cwd: Path, *, include_allow: bool = False, browser: bool = False
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     # Override only slash parsing for this read-only native query. Do not surface
     # the permission listing or parse unrelated settings or permission scopes.
@@ -66,7 +82,9 @@ async def existing_permissions(
     try:
         output = await run_process(profile_command(query, task))
         if output.returncode == 0:
-            return _global_rules(output.stdout, include_allow=include_allow)
+            return _global_rules(
+                output.stdout, include_allow=include_allow, browser=browser
+            )
         stderr = output.stderr.decode(errors="replace").strip()
         try:
             native = json.loads(output.stdout)
@@ -93,8 +111,11 @@ async def existing_permissions(
         if detail and detail.lower().startswith("failed to start:"):
             error = native_error(detail, task)
             raise WorkerError(error)
-    except KeyError, OSError, TypeError, ValueError:
-        pass
+    except (KeyError, OSError, TypeError, ValueError) as exc:
+        if browser:
+            raise unsupported_browser(
+                task, "Could not verify Agy’s effective permission groups."
+            ) from exc
     raise WorkerError(
         diagnostic("agy_permissions_unavailable", backend="agy", detail=detail or None)
     )

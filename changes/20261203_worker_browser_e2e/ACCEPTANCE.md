@@ -131,3 +131,35 @@ env -u VIRTUAL_ENV uv pip install --offline --python "$scratch/venv/bin/python" 
 Docker 組合 **21 passed**。未啟用 Docker 的契約與 runtime 回歸 **17 passed、3 skipped**（Chromium 與兩項真實 Docker 取消檢查）。Ruff lint／format、ty、shell／Node 語法與 Git diff 檢查通過。初次測試把含連字號的 ID 用於 payload 拒絕案例，因檔名格式先遭略過；改用有效 ID，並實測 launcher 生成的 ID。Docker 映像省略 `Volumes` 欄位時改用兼容的欄位讀法，context 模板也保留 Docker 所需的字面換行 escape，重跑通過。
 
 TASK-003 實測限上述 Docker Desktop 環境。其他 Unix host、實際 kernel 子掛載與一般專案的快照選取仍待驗。Driver 要求本機 Unix endpoint、相容的 Linux 映像及映像內的 `/bin/sh` 與測試依賴；無法連到引擎時會回報清理失敗，容器是否已移除須在引擎恢復後核對。原生 File／Edit 政策、逐輪授權及正式 CLI／MCP 接線等 TASK-001 待驗範圍保留。
+
+## TASK-004
+
+在 macOS 26.6.2 arm64，以 Codex 0.172.0、Claude Code 2.1.335、Agy 1.5.22 和隔離 profile 執行原生 stdin／stdout、loopback 模型及實際 BrowserRound launcher。A、B channel 同時存在，以同一個 native session 依序選 A、選 B、省略，attempt 數為 A/B 1/0 → 1/1 → 1/1。三家都實際寫入允許的工作樹，原生 shell 及檔案工具均無法改寫受保護的 channel 路徑。測試用計數 driver 記錄 launcher 是否送達 broker，Chromium 與 Docker driver 仍以 TASK-003 實測為準。[原生 fixture](../../tests/integration/test_browser_native_policy.py)
+
+- **Codex。** `config/read` 核對生效的 config layers，逐輪使用 `approval_policy="never"` 與具名 filesystem profile。保留原生拒絕規則並實測 `/usr/bin/touch` 仍遭禁止，也驗證 `apply_patch` 可寫工作樹、拒絕受保護區。遇到明示或預設允許、需提示、無法驗證的 layer／規則，或規則目錄與可寫範圍重疊，派工前拒絕。[Codex execpolicy](https://github.com/openai/codex/blob/main/codex-rs/execpolicy/README.md)
+- **Claude。** `--restricted` 限制 Write／Edit，精確 launcher Bash 規則配合強制 sandbox。原生 Write／Edit 無法改寫受保護路徑或既有受保護檔案，既有絕對路徑 deny／ask 仍生效。帶 unsandboxed 參數的 Bash 越界嘗試也無法寫入。帳號 gate 限個人 Pro／Max，偵測到管理設定、未知來源或不可移植規則時拒絕。本機確認 dedicated profile 回報個人 Pro；loopback 的原生 auth 查詢使用測試 API key，測試僅在 gate 使用合成 Pro metadata。未執行登入後的正式模型派工。[Claude sandbox](https://code.claude.com/docs/en/sandboxing) · [Managed settings](https://code.claude.com/docs/en/managed-settings)
+- **Agy。** 使用每輪 settings、`--sandbox`、`--mode=accept-edits` 及 `proceed-in-sandbox`。授權入口只加入 literal channel 讀取及 inbox 寫入，附加 launcher 參數由精確 native deny 攔下，原生明示 `BypassSandbox` 被拒。已驗證 `write_file`／`edit_file`、既有全域讀取 grant、deny 與 detached ask。原生 `command` allow 也能批准 bypass，因此唯一新增的命令規則是 deny。非全域有效規則、既有 `command`／`unsandboxed` allow 或範圍無法確認時拒絕。[Agy CLI permissions](https://antigravity.google/docs/cli-permissions)
+
+```sh
+DRY_WORKER_TEST_BROWSER_NATIVE=codex,claude,agy \
+DRY_WORKER_TEST_NATIVE_CODEX=1 DRY_WORKER_TEST_NATIVE_CLAUDE=1 \
+  .venv/bin/python -m pytest -q -rs --tb=short \
+  tests/integration/test_browser_native_{policy,channels}.py \
+  tests/integration/test_{codex_workspace_access_native,claude_scoped_rule}.py
+
+.venv/bin/python -m pytest -q -rs tests/unit tests/integration/test_browser_contract.py \
+  tests/integration/test_mcp.py::test_scoped_cli_and_mcp_use_same_argv_and_preserve_binding
+
+env -u VIRTUAL_ENV uvx --offline --from ruff==0.15.5 ruff check
+env -u VIRTUAL_ENV uvx --offline --from ruff==0.15.5 ruff format --check
+env -u VIRTUAL_ENV uvx --offline --from ty==0.0.78 ty check
+git diff --check
+```
+
+原生組合 **12 passed**（38.85 秒）。單元／契約及既有 CLI↔MCP scoped 續接 **154 passed**（35.76 秒）。Ruff lint／format、ty 與 Git diff 檢查通過。
+
+另以 `DRY_WORKER_TEST_NATIVE_AGY=1 .venv/bin/python -m pytest -q -rs tests/integration/test_agy_workspace_access_native.py` 檢查舊 workspace 路徑。既有 Agy scope 測試曾於 resume 回報 process-layer `worker_start_failed`，隔離重跑 **1 passed、1 skipped**；父版的同一 scope 測試亦通過。跳過的 live runtime 案例要求 dedicated login 與已安裝的 uv Python 目錄。新 Agy browser fixture 使用原生 stream-json／resume 握手及有界的 subprocess wait，獨立驗證權限，因本機曾在 Agy 關閉 stdio 後至程序結束前拒絕 process-group signal。
+
+選用 PATH 上的上述版本，或以 `DRY_WORKER_TEST_BROWSER_CODEX`、`DRY_WORKER_TEST_BROWSER_CLAUDE`、`DRY_WORKER_TEST_BROWSER_AGY` 指定新 browser fixture 的原生 CLI 路徑。保留作業系統預設 pytest 暫存目錄，因強制 `--basetemp` 到 `/private/tmp` 會改變 Codex implicit workspace baseline 正對照。
+
+待驗範圍包含其他版本或平台、有效企業管理政策、實際 Max 登入派工、原生 browser／web 同時啟用，以及以正式 Runner 接上 Docker driver 後的 CLI／MCP、取消與逾時回收。web／browser 的四種組合已在三家 adapter 的 start／resume 共 24 個 unit case 核對。

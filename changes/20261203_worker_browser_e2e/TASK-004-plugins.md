@@ -1,7 +1,7 @@
 ---
 id: TASK-004
 title: 接入三家原生 browser plugin
-status: pending
+status: completed
 ---
 
 ## 接入三家原生 browser plugin
@@ -16,6 +16,6 @@ status: pending
 
 ## 驗收條件
 
-- [ ] 比較 start、resume 各自的四種組合：基本派工、只有 web、只有 browser、兩者都開。檢查實際 argv、settings 及權限摘要。
-- [ ] Claude 的 browser 模式核准本輪 launcher，普通 test_argv 的精確 Bash 核准也要回歸；Agy 的完整匹配及既有 deny 優先順序要有斷言；Codex 在下一輪省略 browser 後要還原 scope。
-- [ ] 在三家原生 sandbox 呼叫本輪入口、試著替換參數，並在下一輪嘗試使用舊入口。記錄實際結果及 Core 接受的 attempt 數；無法提供有效權限的組合回報具體原因。
+- [x] 三家 start、resume 各自測四種 web／browser 組合，核對 argv、settings 與權限摘要。
+- [x] Claude browser 規則核准固定入口，保留普通 test_argv 的精確 Bash 核准。Agy 保留 deny 優先並完整比對拒絕追加 launcher 參數；精確入口走無 command allow 的 sandbox 路徑。Codex 驗證有效 execpolicy，拒絕 allow、預設 allow 或無法驗證的策略，並在省略 browser 後還原 scope。
+- [x] 三家在原生 profile 的同一 session 執行 A → B → 省略 browser；直接嘗試 shell 與原生檔案工具越界，B 和省略輪都未增加舊 A 的 attempt。[實測與待驗範圍](ACCEPTANCE.md#task-004)
