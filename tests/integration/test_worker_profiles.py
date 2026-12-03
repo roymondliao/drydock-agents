@@ -68,12 +68,6 @@ with open(os.environ["FIXTURE_TRACE"], "a") as trace:
     trace.write(backend + " " + args[0] + "\n")
 expired = bool(os.getenv("FIXTURE_EXPIRED"))
 needs_login = backend in os.getenv("FIXTURE_SETUP_NEEDED", "").split(",") and not auth.exists()
-if args[:2] == ["auth", "status"]:
-    print(json.dumps({"loggedIn": not (expired or needs_login)}))
-    raise SystemExit(int(expired or needs_login))
-if args == ["login", "status"]:
-    print("Not logged in" if needs_login else "Logged in", file=sys.stderr)
-    raise SystemExit(int(needs_login))
 if args[:2] == ["mcp", "list"]:
     print("[]")
     raise SystemExit(0)
@@ -395,6 +389,12 @@ def run_init(fixture_entry, cwd, *steps, before_selection=None, before_response=
                         os.write(master, ENTER)
                         defaults_answered = True
                         search_from = len(output)
+                    recent = output[search_from:].decode(errors="replace")
+                    if "login/skip/cancel)" in recent and not (
+                        next_prompt and next_prompt.startswith("Native sign-in")
+                    ):
+                        os.write(master, ENTER)
+                        search_from = len(output)
                     if sent < len(steps):
                         prompt, keys = steps[sent]
                         recent = output[search_from:].decode(errors="replace")
@@ -566,7 +566,7 @@ def test_init_checkbox_adds_and_disables_without_using_env_for_disk_selection(
     after = path.stat()
     assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
     assert path.read_bytes() == contents
-    trace = (fixture_env / "trace").read_bytes()
+    assert not (fixture_env / "trace").exists()
     code, output = run_init(
         fixture_entry,
         fixture_env,
@@ -575,7 +575,7 @@ def test_init_checkbox_adds_and_disables_without_using_env_for_disk_selection(
     )
     assert code == 0, output
     assert tomllib.loads(path.read_text()) == {"enabled_backends": ["agy"]}
-    assert (fixture_env / "trace").read_bytes() == trace
+    assert not (fixture_env / "trace").exists()
     assert (profile_workers / "claude" / "fixture-defaults.json").exists()
     code, output = run_init(
         fixture_entry, fixture_env, DISABLE, ("Select workers to disable", b" " + ENTER)
@@ -604,7 +604,7 @@ def test_init_cancel_and_later_login_failure_keep_previous_file(
         ("Native sign-in for agy", b"cancel\n"),
     )
     assert code == 1 and path.read_bytes() == initial, output
-    assert "interactive-login" not in (fixture_env / "trace").read_text()
+    assert not (fixture_env / "trace").exists()
 
     monkeypatch.setenv("FIXTURE_LOGIN_FAIL", "agy")
     code, output = run_init(
@@ -649,7 +649,7 @@ def test_concurrent_init_setup_and_disable_merge_latest_selection(
     assert tomllib.loads(path.read_text()) == {"enabled_backends": ["codex", "agy"]}
 
 
-def test_init_agy_login_exits_and_rechecks_before_saving(
+def test_init_agy_delegates_login_without_status_checks(
     fixture_entry, fixture_env, profile_workers, monkeypatch
 ):
     monkeypatch.setenv("FIXTURE_SETUP_NEEDED", "agy")
@@ -664,9 +664,7 @@ def test_init_agy_login_exits_and_rechecks_before_saving(
         "enabled_backends": ["agy"]
     }
     assert (fixture_env / "trace").read_text().splitlines() == [
-        "agy -p",
         "agy interactive-login acp --login",
-        "agy -p",
     ]
 
 
@@ -690,7 +688,7 @@ def test_init_can_skip_login_for_callable_offline_codex(
     )
     assert code == 0 and result["response"] == "offline|offline|codex-default|medium"
     trace = (fixture_env / "trace").read_text()
-    assert "codex login\n" in trace and "interactive-login" not in trace
+    assert "codex login\n" not in trace and "interactive-login" not in trace
 
 
 @pytest.mark.asyncio

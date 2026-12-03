@@ -274,6 +274,8 @@ DRY_WORKER_TEST_BROWSER_NATIVE=codex,claude,agy .venv/bin/python -m pytest -q -r
 
 ## TASK-008
 
+PR 的 Ubuntu CI 使用 Playwright 安裝 headless Chromium 及 Linux 系統依賴，再從當次建置的 wheel 執行 CLI／stdio MCP 測試。此案例使用 fixture worker 與真正的 host 瀏覽器。三家原生 worker 案例以 `DRY_WORKER_TEST_BROWSER_NATIVE` 個別啟用，由下列 macOS 驗收覆蓋。Ubuntu 的 fixture 結果只驗證共用 runner 與派工介面。
+
 實測 macOS arm64、Python 3.14.8、wheel 0.3.0、專案 Playwright 1.65.3 及 host Chromium headless shell 156.0.8078.4。Docker daemon 未啟動。測試從現有 host cache 指定 Chromium，Drydock wheel 只安裝派工端的套件。每筆瀏覽器 attempt 核對 `output.log` 的實際 cwd、argv 與 `LOGIN=Login broken`／`LOGIN=Login ready`，並解開 `artifacts/trace.zip` 確認含可讀的 `.trace` 檔案。
 
 | 入口與 worker | Test argv／實際範圍 | 觀察結果 |
@@ -287,6 +289,8 @@ DRY_WORKER_TEST_BROWSER_NATIVE=codex,claude,agy .venv/bin/python -m pytest -q -r
 [原生 worker／wheel fixture](../../tests/integration/test_browser_host_acceptance.py) · [取消、signal 與 host 程序群組](../../tests/integration/test_browser_runtime.py) · [原生跨輪政策](../../tests/integration/test_browser_native_policy.py)
 
 本輪沒有使用正式遠端模型，也沒有把三家原生 worker 各自與每個入口交叉重跑。企業政策、其他 CLI 版本／平台及自行脫離 session 的服務回收維持未驗；專案負責脫離 session 的 daemon。互動 MCP host 驗收來自 reviewer，repo 裡的 wheel stdio 測試由 wire client 執行。
+
+移除帳號前置檢查後，已另外重跑原生 Claude worker 案例。Claude Code 搭配本機 Messages stub，未注入訂閱方案，完成同輪失敗、修改、重跑及續接，瀏覽器退出碼依序為 `[1, 0]`、`[0]`。
 
 從乾淨 revision 複製發佈來源。執行 pytest 的專案 Python 需事先裝好 Playwright 與可用的 Chromium。若使用 Playwright 預設 cache，省略 `DRY_WORKER_TEST_BROWSER_EXECUTABLE`；本次指定本機既有的 headless shell 路徑。若 PATH 的 worker 版本不同，設定對應的 `DRY_WORKER_TEST_BROWSER_CODEX`／`CLAUDE`／`AGY` 路徑。
 

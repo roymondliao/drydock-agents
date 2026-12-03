@@ -174,7 +174,7 @@ def init() -> None:
                 action = (
                     typer.prompt(
                         f"Native sign-in for {backend} (login/skip/cancel)",
-                        default="cancel",
+                        default="skip",
                     )
                     .strip()
                     .lower()

@@ -15,7 +15,7 @@
 
 未指定 model 時，effort 選單會顯示該 backend 快照中已知等級的聯集，實際支援依原生 model 而定。選到 effort 支援未知的 model 或快照記錄為無可調 effort 的 model，畫面會分別標示原因。換 model 時，只有快照確認相容的既有 effort 才可保留。原生預設、進階設定與快照外 ID 可直接在下列 TOML 編輯。
 
-原生查詢顯示尚未登入時，選 `login` 開啟該 harness 的授權流程，或選 `skip` 保存選擇並延後授權。使用無需登入的 Codex 離線 provider 時也可選 `skip`。選 `cancel`、按 Ctrl+C，或設定失敗時，保留原啟用清單與 Drydock 偏好。已完成的原生登入與準備好的私有目錄會保留。各 backend 專節提供原生設定操作。
+設定所選 worker 時，選 `login` 開啟該 harness 的授權流程，或接受預設的 `skip` 保存選擇並延後授權。使用無需登入的 Codex 離線 provider 時也可選 `skip`。選 `cancel`、按 Ctrl+C，或設定失敗時，保留原啟用清單與 Drydock 偏好。已完成的原生登入與準備好的私有目錄會保留。各 backend 專節提供原生設定操作。
 
 ## CLI 與 MCP 的啟用清單
 
@@ -101,7 +101,7 @@ env -u GEMINI_API_KEY -u GOOGLE_API_KEY -u AGY_ADC_AUTH -u GOOGLE_APPLICATION_CR
   -u ANTIGRAVITY_CONFIG_REL_DIR -u AGY_CLI_CDE_AUTH_ACTION HOME="$profile" agy acp --login
 ```
 
-選擇 `dry-worker init` 的 agy `login` 時也會執行同一原生命令。完成 Google 授權後，agy 會自行結束，`init` 會複查授權並保存啟用清單。[Antigravity ACP 登入](https://antigravity.google/docs/ide/extensions/acp/#flags)
+選擇 `dry-worker init` 的 agy `login` 時也會執行同一原生命令。完成 Google 授權後，agy 會自行結束，`init` 會依原生命令的退出碼決定是否保存啟用清單。[Antigravity ACP 登入](https://antigravity.google/docs/ide/extensions/acp/#flags)
 
 使用同一 HOME 執行互動式 `agy`，再用 `/model`、`/effort`、`/permissions` 設定選項。原生 agent 資料位於專用 HOME 下的 `.gemini/`。Runner 的前置權限查詢與派工都斷開控制終端。需要登入時，背景程序回傳診斷；上述手動登入是獨立操作。agy 的原生全域 deny 和本輪限制會合併，`--web` 繼續依原生 URL 權限。`search_web` 仍有 Phase 4 記錄的原生限制。[Antigravity headless](https://antigravity.google/docs/cli/headless/) · [Phase 4 agy 驗收](../changes/20261126_phase_04_host_backend_dispatch/ACCEPTANCE.md#agy-worker)
 

@@ -11,7 +11,6 @@ import pytest
 from drydock_agents.adapters.agy import adapter as agy
 from drydock_agents.adapters.agy.workspace_access import _global_rules
 from drydock_agents.adapters.claude.adapter import ClaudeAdapter
-from drydock_agents.adapters.claude.plugins.browser import verify_browser_account
 from drydock_agents.adapters.codex import (
     adapter as codex,
     workspace_access as codex_scope,
@@ -131,7 +130,7 @@ async def test_browser_policy_composes_with_web_and_resume(
         assert any(str(binding.inbox) in arg for arg in command.argv) is browser
         assert ('approval_policy="never"' in command.argv) is browser
     elif backend == "claude":
-        command, policy = ClaudeAdapter().command(task, cwd, **options)
+        command, policy = await ClaudeAdapter().prepare_command(task, cwd, **options)
         assert ("--resume" in command.argv) == bool(session_id)
         assert ("WebFetch" in policy["requested_tools"]) is web
         assert command.argv.count("--settings") == 1
@@ -226,16 +225,18 @@ def test_claude_refuses_moved_relative_restrictions(browser_paths):
     assert error.value.error.code == "browser_policy_unavailable"
 
 
-def test_claude_refuses_managed_account():
-    with pytest.raises(WorkerError):
-        verify_browser_account(
-            task_for("claude"),
-            {
-                "authMethod": "claude.ai",
-                "apiProvider": "firstParty",
-                "subscriptionType": "enterprise",
-            },
-        )
+def test_claude_leaves_managed_policy_to_harness(browser_paths):
+    cwd, profile, access, binding = browser_paths
+    (profile / "remote-settings.json").write_text('{"model":"sonnet"}')
+    command, _ = ClaudeAdapter().command(
+        task_for("claude", profile=profile),
+        cwd,
+        workspace_access=access,
+        browser=binding,
+    )
+    settings = json.loads(command.argv[command.argv.index("--settings") + 1])
+    assert settings["sandbox"]["failIfUnavailable"]
+    assert not settings["sandbox"]["allowUnsandboxedCommands"]
 
 
 @pytest.mark.parametrize(

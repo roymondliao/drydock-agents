@@ -14,11 +14,6 @@ if sys.argv[1:] == ["--version"]:
     print("2.1.332 (Fixture)")
     sys.exit()
 
-if sys.argv[1:] == ["auth", "status", "--json"]:
-    logged_in = not os.environ.get("FIXTURE_CLAUDE_NO_AUTH")
-    print(json.dumps({"loggedIn": logged_in}))
-    sys.exit(0 if logged_in else 1)
-
 if sys.argv[1:] == ["grandchild"]:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     print(os.getpid(), flush=True)

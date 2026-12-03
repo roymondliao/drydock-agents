@@ -97,10 +97,6 @@ _MESSAGES = {
         "Native {backend} authentication is unavailable for the dedicated profile at {value}.",
         "Have the user run dry-worker init or check native authentication at {value} using {guide}.",
     ),
-    "worker_profile_authentication_unknown": (
-        "The runner could not verify native {backend} authentication at {value}. No worker was started.",
-        "Use the native status and setup guidance for {value} in {guide}.",
-    ),
     "workspace_unavailable": (
         "The runner could not prepare a private work directory. No worker was started.",
         "Choose a writable, owner-only workspace_root and retry.",

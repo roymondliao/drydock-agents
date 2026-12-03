@@ -60,7 +60,7 @@ TASK-001 的三家 shell 探針均在共用 worktree、temp_dir 及兩個私有 
 | Plugin | 設定組合 |
 | --- | --- |
 | Codex 0.172.0 | 擴充既有 scoped profile，只新增本輪 inbox 的寫入權及 launcher、replies 的讀取設定，保留基準網路與 temp exclusions。由 native `config/read` 確認 approval=never 與有效 config layers，保留可驗證的 literal forbidden execpolicy；有 allow、隱含 allow、無法判讀的規則或有效寫入範圍重疊時拒絕派工。續接使用原生 profile 還原流程。[Codex browser policy](../../src/drydock_agents/adapters/codex/plugins/browser.py) |
-| Claude Code 2.1.335 | 以 `--restricted` 限制原生檔案工具的工作目錄。Bash 要求 sandbox 可用、關閉 unsandboxed retry，並只為 shell 新增 inbox。精確 Bash 規則核准 launcher，普通 workspace 規則移除 browser 的 test_argv。合併可移植的 deny／ask，來源不可確認、裝置或帳號受管理時拒絕。帳號 gate 僅允許個人 Pro／Max，已核對本機 Pro 登入狀態及合成權限案例。[Claude browser policy](../../src/drydock_agents/adapters/claude/plugins/browser.py) |
+| Claude Code 2.1.335 | 以 `--restricted` 限制原生檔案工具的工作目錄。Bash 要求 sandbox 可用、關閉 unsandboxed retry，並只為 shell 新增 inbox。精確 Bash 規則核准 launcher，普通 workspace 規則移除 browser 的 test_argv。合併專用 profile 與專案可移植的 deny／ask；若規則無法解析則回報錯誤。組織政策由 Claude Code 載入並套用。[Claude browser policy](../../src/drydock_agents/adapters/claude/plugins/browser.py) |
 | Agy 1.5.22 | 單份 `--settings` 合併唯讀 channel 與 `write_file(inbox)`、既有 deny 及 detached ask 拒絕，保留 web=false 的 URL deny。使用 `--sandbox`、`accept-edits` 和 `proceed-in-sandbox`。新增完整匹配的 launcher 額外參數 deny；精確 launcher 走正常 sandbox 政策。原生 command allow 可同時核准 unsandboxed，因此 browser 模式拒絕含此類既有 approvals 或無法驗證的有效權限群組。[Agy browser policy](../../src/drydock_agents/adapters/agy/plugins/browser.py) |
 
 以上 browser 政策僅開放於 macOS 的指定版本。Adapter 在 native policy 無法確認時回 `browser_policy_unavailable`。普通模式保留既有 adapter 行為。原生測試在同一 session 保留舊 channel 活躍，再驗證 B 與省略 browser 的回合都無法觸發 A。[TASK-004 原生證據](ACCEPTANCE.md#task-004)

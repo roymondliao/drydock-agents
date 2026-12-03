@@ -222,20 +222,6 @@ def configure_profile(backend, profile, url, monkeypatch):
     for module in modules:
         monkeypatch.setattr(module, "profile_command", loopback)
 
-    if backend == "claude":
-        authenticated_profile = claude_adapter.ClaudeAdapter._authenticated_profile
-
-        async def synthetic_personal_profile(self, task, cwd):
-            status = await authenticated_profile(self, task, cwd)
-            assert status["authMethod"] == "api_key"
-            return status | {"authMethod": "claude.ai", "subscriptionType": "pro"}
-
-        monkeypatch.setattr(
-            claude_adapter.ClaudeAdapter,
-            "_authenticated_profile",
-            synthetic_personal_profile,
-        )
-
 
 async def run_native_fixture(backend: str, command: Command, prompt: str) -> Output:
     if backend != "agy":

@@ -1,6 +1,4 @@
 import json
-import os
-import pwd
 import shlex
 import sys
 from pathlib import Path
@@ -11,42 +9,6 @@ from drydock_agents.core.browser.round import BrowserBinding
 from drydock_agents.core.schemas import TaskResult, WorkspaceAccess
 
 VERIFIED_VERSION = "2.1.335"
-
-
-def verify_browser_account(task: TaskResult, status: dict) -> None:
-    if not (
-        status.get("authMethod") == "claude.ai"
-        and status.get("apiProvider") == "firstParty"
-        and status.get("subscriptionType") in {"pro", "max"}
-    ):
-        raise unsupported_browser(
-            task,
-            "Claude browser policy is verified only for a personal Pro or Max profile.",
-        )
-    system = Path("/Library/Application Support/ClaudeCode")
-    preferences = Path("/Library/Managed Preferences")
-    mdm = "com.anthropic.claudecode.plist"
-    paths = [
-        system / "managed-settings.json",
-        system / "managed-settings.d",
-        system / "managed-mcp.json",
-        preferences / mdm,
-        preferences / pwd.getpwuid(os.getuid()).pw_name / mdm,
-    ]
-    if task.config_dir is not None:
-        paths.append(Path(task.config_dir) / "remote-settings.json")
-    for path in paths:
-        try:
-            path.lstat()
-        except FileNotFoundError:
-            continue
-        except OSError as exc:
-            raise unsupported_browser(
-                task, "Claude managed settings could not be checked."
-            ) from exc
-        raise unsupported_browser(
-            task, "Claude managed settings require native policy verification."
-        )
 
 
 def _restrictions(task: TaskResult, cwd: Path) -> tuple[dict, dict, dict]:
@@ -124,7 +86,8 @@ def browser_settings(
     if sys.platform != "darwin" or task.version != VERIFIED_VERSION:
         raise unsupported_browser(
             task,
-            f"Claude Code {task.version or 'version unknown'} has no verified restricted browser policy.",
+            f"Claude Code {task.version or 'version unknown'} on {sys.platform} has no verified "
+            f"browser policy. Verified combination: macOS and Claude Code {VERIFIED_VERSION}.",
         )
     path = str(binding.launcher)
     if any(not char.isprintable() or char in BASH_RULE_METACHARACTERS for char in path):

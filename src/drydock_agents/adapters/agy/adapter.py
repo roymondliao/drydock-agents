@@ -20,9 +20,6 @@ from drydock_agents.core.schemas import TaskResult, WorkspaceAccess, response_sc
 class AgyAdapter(Adapter):
     login_args = ("acp", "--login")
 
-    async def check_setup(self, task: TaskResult, cwd: Path) -> None:
-        await existing_permissions(task, cwd)
-
     def command(
         self,
         task: TaskResult,
