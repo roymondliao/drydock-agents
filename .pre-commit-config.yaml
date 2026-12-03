@@ -23,7 +23,7 @@ repos:
     - id: name-tests-test
       args: ['--pytest-test-first']
       # These scripts drive subprocesses and protocol checks outside pytest collection.
-      exclude: ^tests/(fixtures/(browser_dispatch|browser_probe|entry|stdio_tap|worker)|integration/(codex_acceptance|codex_worker_acceptance|host_plugin_acceptance|plugin_distribution_acceptance|recovery_acceptance|session_acceptance|tasks_stdio))\.py$
+      exclude: ^tests/(fixtures/(browser_dispatch|browser_probe|browser_site|entry|stdio_tap|worker)|integration/(codex_acceptance|codex_worker_acceptance|host_plugin_acceptance|plugin_distribution_acceptance|recovery_acceptance|session_acceptance|tasks_stdio))\.py$
     - id: check-merge-conflict
     - id: check-added-large-files
       args: ['--maxkb=50000']

@@ -178,9 +178,9 @@ async def test_signal_has_same_status_in_launcher_and_result(project):
     )
     async with turn:
         assert (await launch(turn.binding))[0] == 128 + signal.SIGTERM
-    (attempt,) = turn.result().attempts
-    assert attempt.status == "failed"
-    assert attempt.exit_code == 128 + signal.SIGTERM
+    (attempt,) = json.loads(turn.result().model_dump_json())["attempts"]
+    assert attempt["status"] == "failed"
+    assert attempt["exit_code"] == 128 + signal.SIGTERM
 
 
 @pytest.mark.parametrize(

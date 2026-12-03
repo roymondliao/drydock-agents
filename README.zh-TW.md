@@ -43,16 +43,17 @@ npx skills add roymondliao/drydock-agents --skill dry-worker
 
 ### 在派工中執行瀏覽器測試
 
-準備支援的 dedicated worker profile、本機 Unix socket 的 Docker context，以及已載入、含 Chromium 與專案測試依賴的相容 Linux 映像。在啟動 CLI 或 MCP server 的環境設定 `DRY_WORKER_BROWSER_IMAGE`。目前 macOS 驗證版本為 Codex 0.172.0、Claude Code 2.1.335 與 Agy 1.5.22。Claude 另要求個人 Pro／Max profile 及可核對的政策。[原生政策與驗收](changes/20261203_worker_browser_e2e/ACCEPTANCE.md#task-006)
+先在 host 準備好專案依賴和瀏覽器。啟動 Drydock CLI 或 stdio MCP server 的環境需能進入 worktree、啟動測試與瀏覽器，以及連到測試 app。專案測試繼承 Drydock 程序的 host 權限與環境，授權範圍包含 worker 剛修改的程式碼。worker 本身仍由原生 sandbox 管理。[原生政策與驗收](changes/20261203_worker_browser_e2e/ACCEPTANCE.md#task-008)
+
+在有 `test:e2e` 指令的專案 worktree 執行：
 
 ```sh
-export DRY_WORKER_BROWSER_IMAGE=my-project-e2e:local
 printf '%s\n' '修正登入按鈕並驗證瀏覽器測試。' |
   dry-worker start --backend codex --browser --worktree "$PWD" \
-    --test-argv-json '["/usr/local/bin/project-e2e"]' --json
+    --test-argv-json '["pnpm","run","test:e2e"]' --json
 ```
 
-映像需包含範例的 `project-e2e` 腳本、`pnpm` 與測試依賴。使用乾淨 checkout，將 host 的 `node_modules`、pnpm store 及 venv 留在 checkout 之外。快照排除 Git metadata 與已知憑證路徑，並拒絕符號連結、硬連結、特殊檔案與可辨識的子掛載。MCP 使用 `browser: true` 和 `workspace_access.worktree`／`test_argv`。續接沿用結果中的 backend、session ID 和 workspace，並提供本輪測試選項。從 `browser_test.attempts` 檢查每次的退出碼、日誌和 trace。把 trace 寫到 `DRY_WORKER_BROWSER_ARTIFACTS` 指向的目錄以保留。[CLI 腳本範例](plugins/drydock-agents/skills/dry-worker/reference/cli.md#browser-tests) · [MCP](plugins/drydock-agents/skills/dry-worker/reference/mcp.md#browser-tests) · [隔離與限制](changes/20261203_worker_browser_e2e/LLD.md#隔離執行與產物)
+MCP 使用 `browser: true`、絕對路徑 `workspace_access.worktree` 與同一個 `test_argv` 陣列。續接沿用結果中的 backend、session ID 和 workspace，並提供本輪測試選項。專案可以使用 host loopback 上既有服務。從 `browser_test.attempts` 檢查每次的退出碼、日誌和產物，需讓 Drydock 列出本次產物時將檔案寫到 `DRY_WORKER_BROWSER_ARTIFACTS`。[CLI](plugins/drydock-agents/skills/dry-worker/reference/cli.md#browser-tests) · [MCP](plugins/drydock-agents/skills/dry-worker/reference/mcp.md#browser-tests) · [host 執行與回收](changes/20261203_worker_browser_e2e/LLD.md#host-執行與產物)
 
 ## 手動設定 MCP
 
@@ -68,7 +69,7 @@ claude mcp add --transport stdio --scope local dry-worker -- /absolute/path/to/d
 
 Claude Code 的 MCP skills 需要支援的互動介面、模型、Anthropic 直連及帳號與組織政策。請在符合條件的 session 驗證，`claude -p` 和自訂 `ANTHROPIC_BASE_URL` 不支援這項互動功能。[Claude Code 適用條件](https://code.claude.com/docs/en/mcp#where-mcp-skills-are-supported)
 
-本專案已驗證安裝後的 server 可透過 STDIO 提供 skill 與參考文件。Claude Code 互動 session 的端到端載入與派工仍待實測。[驗收紀錄](changes/20261130_skills_over_mcp/ACCEPTANCE.md)
+已驗證安裝後的 server 可透過 STDIO 提供 skill 與參考文件。另一項獨立驗收從 Claude Code 互動 session 經 stdio MCP 完成瀏覽器派工。[Skill 驗收](changes/20261130_skills_over_mcp/ACCEPTANCE.md) · [瀏覽器派工驗收](changes/20261203_worker_browser_e2e/ACCEPTANCE.md#task-008)
 
 ### 從 Drydock checkout 設定
 

@@ -20,4 +20,4 @@ status: completed
 
 - [x] 以 host HTTP 服務及 bridge 容器做可達對照。隔離容器只連到自己的 app，Chromium 點擊結果為失敗 1、修正後通過 0。快照拒絕 socket、敏感目錄與連結，容器拒絕越界寫入，且沒有 worktree 子掛載。實際 kernel 子掛載來源仍待驗。
 - [x] 三家原生 CLI 用相同 worktree 與 temp_dir 同時啟動 A／B。兩輪收到對方的 inbox 路徑後都被原生 shell sandbox 拒絕寫入，兩側各保留一筆已接受的請求。
-- [x] 交付 fixture、重跑指令、退出碼、trace 摘要與待驗組合。LLD 記錄已驗證的掛載策略及派工前拒絕條件。[驗收紀錄](ACCEPTANCE.md) · [隔離 fixture](../../tests/integration/test_browser_isolation.py) · [原生 fixture](../../tests/integration/test_browser_native_channels.py)
+- [x] 交付 fixture、重跑指令、退出碼、trace 摘要與待驗組合。LLD 記錄已驗證的掛載策略及派工前拒絕條件。[驗收紀錄](ACCEPTANCE.md) · 隔離 fixture見 `git show d79b673:tests/integration/test_browser_isolation.py` · [原生 fixture](../../tests/integration/test_browser_native_channels.py)

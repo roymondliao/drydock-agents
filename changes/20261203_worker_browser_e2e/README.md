@@ -65,7 +65,7 @@ CLI 沿用 `--test-argv-json`，MCP 沿用 `workspace_access.test_argv`。新增
 
 ## 功能需求
 
-1. **共用測試入口。** Worker 從自己的原生 sandbox 呼叫 Drydock 提供的固定入口，在同一輪取得 E2E 結果，修正後可再次呼叫。Drydock 提供固定的入口與原生 CLI 接線，各 adapter 依 harness 套用對應的權限。三家原生 harness 的探針結果見上文；正式安裝套件的入口由 TASK-006 驗收。
+1. **共用測試入口。** Worker 從自己的原生 sandbox 呼叫 Drydock 提供的固定入口，在同一輪取得 E2E 結果，修正後可再次呼叫。Drydock 提供固定的入口與原生 CLI 接線，各 adapter 依 harness 套用對應的權限。[現行 host runner 驗收](ACCEPTANCE.md#task-008)
 2. **逐輪綁定測試範圍。** Drydock 在派工前驗證 worktree、測試 `argv` 和 runner，將測試指令綁定到當輪及該 worktree。Main agent 可依專案提供不同指令，包含其套件管理器、語言或測試入口。Worker 呼叫固定入口時，只能執行當輪綁定的指令。授權隨當輪結束或取消失效。
 3. **Host 執行。** Drydock 在實際 worktree 執行專案命令。專案可連到 host 上既有的開發服務，並依自己的設定輸出報告。CLI、MCP 共用同一個執行實作。
 4. **結果。** Worker 取得每次測試退出碼與日誌摘要。Main agent 的最終結果保留各次 attempt。準備、程序啟動、測試失敗、取消與逾時的判定見 [LLD](LLD.md)。
@@ -81,6 +81,6 @@ CLI 沿用 `--test-argv-json`，MCP 沿用 `workspace_access.test_argv`。新增
 
 ## 驗收條件
 
-- [ ] 在未配置 Docker 的 host 以專案既有指令跑完失敗、修改、重跑通過，結果包含兩次 attempt。
-- [ ] 從安裝後的 CLI 與 Claude Code 啟動的 Drydock stdio MCP server 派工，核對實際 cwd、argv、退出碼與 worker 收到的結果。
-- [ ] 驗證三家原生 worker、逐輪授權與撤銷、並行、取消、逾時和普通派工回歸。逐項標明實測及尚未覆蓋的組合。
+- [x] 在未啟動 Docker 的 host 以專案指令跑完失敗、修改、重跑通過，結果包含兩次 attempt。
+- [x] 從安裝後的 CLI 與 Claude Code 啟動的 Drydock stdio MCP server 派工，核對實際 cwd、argv、退出碼與 worker 收到的結果。
+- [x] 驗證三家原生 worker、逐輪授權與撤銷、並行、取消、逾時和普通派工回歸。[實測及尚未覆蓋的組合](ACCEPTANCE.md#task-008)

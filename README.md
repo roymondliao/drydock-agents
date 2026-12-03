@@ -53,20 +53,19 @@ Both paths accept a round's task and optional context and requirements. CLI stdi
 
 ### Run a browser test during a worker round
 
-Browser rounds let a worker run an E2E test, fix the checkout, and run the same test again before replying. Set up a supported dedicated worker profile and a local Docker context with a Unix socket. Load a compatible Linux image containing your test dependencies and Chromium, then set `DRY_WORKER_BROWSER_IMAGE` in the environment that starts the CLI or MCP server. Drydock uses the loaded image without pulling it. On macOS, the verified harness versions are Codex 0.172.0, Claude Code 2.1.335, and Agy 1.5.22. Claude requires a personal Pro or Max profile and verifiable settings. [Supported policies and test evidence](changes/20261203_worker_browser_e2e/ACCEPTANCE.md#task-006)
+Prepare the checkout's test dependencies and browser on the host. The Drydock CLI or stdio MCP server needs permission to enter the worktree, launch the test command and browser, and reach the test app. The test runs with the runner's host permissions and inherited environment. Request it only when you authorize running the project code, including the worker's changes. The worker itself still uses its native sandbox. [Runtime and policy acceptance](changes/20261203_worker_browser_e2e/ACCEPTANCE.md#task-008)
 
-From a clean checkout with a `test:e2e` script, use a project image whose `project-e2e` wrapper runs that script with the image's dependencies. [Example wrapper and Chromium discovery](plugins/drydock-agents/skills/dry-worker/reference/cli.md#browser-tests)
+Run this from the project's actual worktree after installing the dependencies for its `test:e2e` script.
 
 ```sh
-export DRY_WORKER_BROWSER_IMAGE=my-project-e2e:local
 printf '%s\n' 'Fix the login button and verify the browser test.' |
   dry-worker start --backend codex --browser --worktree "$PWD" \
-    --test-argv-json '["/usr/local/bin/project-e2e"]' --json
+    --test-argv-json '["pnpm","run","test:e2e"]' --json
 ```
 
-For MCP `start`, send `browser: true` and `workspace_access` with the absolute `worktree` and the same `test_argv` array. To continue via either interface, reuse the returned `backend`, `session_id`, and `workspace` and supply browser options for the new round. Read `browser_test.attempts` for the exit codes, logs, and saved traces. The round passes when the worker reply validates and the last test passes. [CLI start and resume](plugins/drydock-agents/skills/dry-worker/reference/cli.md#browser-tests) · [MCP start and resume](plugins/drydock-agents/skills/dry-worker/reference/mcp.md#browser-tests)
+For MCP `start`, send `browser: true` and `workspace_access` with the absolute `worktree` and the same `test_argv` array. Continue with the returned `backend`, `session_id`, and `workspace`, and supply browser options for the new round. Read `browser_test.attempts` for test exit codes, logs, and artifacts. The round passes when the worker reply validates and the last test passes. [CLI start and resume](plugins/drydock-agents/skills/dry-worker/reference/cli.md#browser-tests) · [MCP start and resume](plugins/drydock-agents/skills/dry-worker/reference/mcp.md#browser-tests)
 
-The container runs from a fresh read-only checkout snapshot, with private temporary storage and loopback for the app and browser. Use a clean checkout without host `node_modules`, pnpm stores, or host virtual environments. Drydock excludes Git metadata and known credential paths, and rejects symlinks, hardlinks, special files, and detected nested mounts elsewhere. Host services, host runtimes and the Docker socket are outside the test container. Write traces or reports to the directory in `DRY_WORKER_BROWSER_ARTIFACTS` to preserve them. `--web` controls native worker tools separately from browser rounds. [Isolation and limitations](changes/20261203_worker_browser_e2e/LLD.md#隔離執行與產物)
+The project command chooses Chromium, its launch flags, and the app URL. It can connect to an existing host loopback service. Report paths normally stay where the project writes them. To list attempt-specific artifacts in the result, write them to `DRY_WORKER_BROWSER_ARTIFACTS`. A timed-out or cancelled round reaps its test process group. Project services outside that group keep their own lifecycle. `--web` controls native worker tools separately. [Host execution and results](changes/20261203_worker_browser_e2e/LLD.md#host-執行與產物)
 
 <a name="手動設定-mcp"></a>
 
@@ -84,7 +83,7 @@ Open a new interactive Claude Code session. Use `/mcp` to check the connection, 
 
 Claude Code support for MCP skills depends on the interactive client, model, direct Anthropic connection, account, and organization policy. The beta excludes `claude -p` and custom `ANTHROPIC_BASE_URL` connections. [Claude Code availability](https://code.claude.com/docs/en/mcp#where-mcp-skills-are-supported)
 
-Drydock’s verification covers serving the skill and its reference files over STDIO from an installed wheel. End-to-end skill loading and dispatch in a native interactive Claude Code session are still pending. [Acceptance record](changes/20261130_skills_over_mcp/ACCEPTANCE.md)
+Drydock verified serving the skill and its references from an installed wheel. An independent interactive Claude Code run also verified browser dispatch over stdio MCP. [Skill distribution](changes/20261130_skills_over_mcp/ACCEPTANCE.md) · [Browser dispatch acceptance](changes/20261203_worker_browser_e2e/ACCEPTANCE.md#task-008)
 
 ### Run the server from a Drydock checkout
 

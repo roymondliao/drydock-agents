@@ -87,3 +87,5 @@ python3 scripts/build_plugin_bundle.py /path/to/new/drydock-cli-bundle --cli-onl
 | Antigravity CLI | `agy plugin install /path/to/new/drydock-bundle/plugins/agy`。 |
 
 發版時先用 `uv version --bump patch`（或 `minor`、`major`）更新專案與 lock 版本，再用 `uv run scripts/release.py --sync-version` 將版本同步到三家 plugin manifest。執行 `uv run scripts/release.py` 可驗證並印出預期 tag，GitHub Actions 會在版本變更合併至 main 後建立 tag 與 Release。
+
+瀏覽器派工需要相容的 Drydock wheel，內含 host runner、shell launcher 與共用 CLI／MCP 指引。專案依賴及 Chromium 由專案在 host 上準備。驗證發佈時，從乾淨安裝的 wheel 跑 CLI 與 stdio MCP，核對測試退出碼、日誌與產物。由桌面應用程式啟動 MCP 時，也要核對該應用程式傳入的 PATH 和權限。[Host browser 使用方式](../README.md#run-a-browser-test-during-a-worker-round) · [安裝驗收](../changes/20261203_worker_browser_e2e/ACCEPTANCE.md#task-008)

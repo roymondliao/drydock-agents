@@ -39,33 +39,21 @@ In text mode, `start` and `resume` write one line such as `Backend: Claude Code`
 
 ## Browser tests
 
-Enable `--browser` only for a requested browser test. Pass an existing absolute `--worktree` and a nonempty `--test-argv-json`. Drydock gives the worker a fresh fixed launcher for the round. The test command runs inside Docker with a read-only checkout snapshot, a private `/tmp`, and loopback for the app and browser.
-
-The host needs a working Docker CLI, a selected local Unix-socket context, and `DRY_WORKER_BROWSER_IMAGE` naming an already-loaded Linux image for the engine architecture. The image needs `/bin/sh`, `readlink -f`, the test executable, Chromium and its runtime libraries, and the project's dependencies. Drydock checks that Chromium can run `--version` as the container user before dispatch. It looks in `/usr/bin` for `chromium`, `chromium-browser` or `google-chrome`, and checks the standard Chromium and headless-shell directories under `/ms-playwright`. For another location, set `DRY_WORKER_CHROMIUM_EXECUTABLE` to an absolute path in the image's `ENV`. Configure your test framework to use that browser where necessary.
-
-Install pnpm and the project's pinned dependencies into the image ahead of time. For a single-package app with dependencies in `/opt/project/node_modules`, install this example as an executable `/usr/local/bin/project-e2e` in the image. Use the scratch copy when the app expects project-local dependencies or writes build output.
+Use `--browser` when the user authorizes running the project's browser test with the runner's host permissions. Pass the existing absolute worktree and the project's actual argv. The runner inherits its launch environment, uses the real checkout as cwd, and makes that round's launcher available to the native worker. The project can use its existing dependencies, browser cache, and a host loopback service. Confirm that the calling environment permits the required filesystem, subprocess, and network access.
 
 ```sh
-#!/bin/sh
-set -eu
-project=$(mktemp -d /tmp/project-e2e.XXXXXX)
-cp -R /worktree/. "$project/"
-ln -s /opt/project/node_modules "$project/node_modules"
-cd "$project"
-exec pnpm run test:e2e "$@"
-```
-
-Use a clean checkout without host `node_modules`, pnpm stores, or virtual environments. Drydock copies ordinary files, skips Git metadata and known credential paths, and rejects symlinks, hardlinks, special files, and detected nested mounts. `--runtime-dir` applies to native worker access. It does not mount a host runtime into the test container.
-
-```sh
-export DRY_WORKER_BROWSER_IMAGE=my-project-e2e:local
+cd /projects/service
 printf '%s\n' 'Fix the login test and verify it.' |
   dry-worker start --backend codex --browser --worktree "$PWD" \
-    --test-argv-json '["/usr/local/bin/project-e2e"]' --json
+    --test-argv-json '["pnpm","run","test:e2e"]' --json
 
 printf '%s\n' 'Verify the follow-up change.' |
   dry-worker resume --backend codex --session-id "$session_id" --workspace "$workspace" \
-    --browser --worktree "$PWD" --test-argv-json '["/usr/local/bin/project-e2e"]' --json
+    --browser --worktree "$PWD" --test-argv-json '["pnpm","run","test:e2e"]' --json
 ```
 
-Read `browser_test.attempts` for each test's `exit_code`, `log_path`, and `artifacts`. Write test reports to `DRY_WORKER_BROWSER_ARTIFACTS` inside the container to make them available after cleanup. The top-level exit code belongs to the harness. A valid reply with no test attempt or a failing final attempt still fails the round. Read `browser_runtime_unavailable` for image and Docker setup failures, and `browser_policy_unavailable` for unsupported or unverifiable native policies. Verified macOS versions are Codex 0.172.0, Claude Code 2.1.335, and Agy 1.5.22. The browser round's network policy is unchanged by `--web`.
+The test command and URL come from the project. An executable such as `./.venv/bin/python` is relative to the worktree. Install the project's dependencies and browser before dispatch. `--temp-dir` and `--runtime-dir` apply to native worker access. The test uses the runner's environment.
+
+Read `browser_test.attempts` for each test's `exit_code`, `log_path`, and `artifacts`. The launcher and attempt JSON both use the shell status `128 + signal` for a test killed by a signal. Runner cancellation and timeout can leave the attempt's exit code null. The top-level exit code belongs to the native harness. For attempt-specific collection, have the project write reports to `DRY_WORKER_BROWSER_ARTIFACTS`. Existing project output paths and services outside the attempt's process group keep their own lifecycle.
+
+A valid worker reply with no attempt or an unsuccessful final test fails the round. `browser_runtime_unavailable` identifies a preparation failure such as a missing executable. `browser_policy_unavailable` identifies an unverifiable or unsupported native policy. A browser that fails to launch inside the project test leaves diagnostics in that attempt's log. Verified macOS harness versions are Codex 0.172.0, Claude Code 2.1.335, and Agy 1.5.22. `--web` only changes native worker tools.

@@ -24,7 +24,7 @@ macOS 上從 host 啟動 Claude Code 2.1.335，使用暫存 profile，啟用 she
 - 已本機載入的基礎映像 `mcr.microsoft.com/playwright:v1.58.0-noble` 為 `sha256:710364853ee652f2add3cb962d26efbee3318950b8aac5b63ee7e23fd2b64edc`。把快取的 Playwright 1.58.0 JS 加進映像後，實測固定使用 `sha256:052bbc14aa014498a433de6089aa42774fe6cac4fe299fa5540efdb98365ed5f`（linux/arm64）。Chromium 為 145.0.7632.0。
 - 容器以 UID/GID 1000、零有效 capabilities、`no-new-privileges`、唯讀根檔案系統和私有 tmpfs 執行。專案快照唯讀掛至 `/worktree`，也是實際 cwd，空的產物目錄另掛至 `/artifacts`。兩個 bind 都停用遞迴掛載。Chromium 使用 Playwright 的 `chromiumSandbox: false`；本輪量測的是 OCI 邊界。
 - Host HTTP 對照服務從主機的 `127.0.0.1` 可讀，也從只執行映像內探針、沒有專案掛載的 bridge 正對照容器讀到 `HOST_CONTROL_REACHABLE`。在兩個 `--network=none` attempt，只有 loopback 具有位址且沒有 IPv4 路由表項目。對 host 的 loopback 同 port、從 bridge 驗證可達的數字 IP（本機為 `192.168.65.254`）和 `host.docker.internal` 分別得到 `ECONNREFUSED`、`ENETUNREACH`、`EAI_AGAIN`。Chromium 仍連到容器自己的 app 並點擊登入按鈕。
-- 主動向根檔案系統和 `/worktree` 寫入得到 `EROFS`，`/tmp` 和產物可寫。`/var/run/docker.sock`、專案內的 socket 和 profile 路徑皆不存在，mountinfo 也沒有 `/worktree` 子掛載。快照拒絕測試在 host 建立真實的 UNIX socket、含合成憑證的目錄、指向 host 檔案的符號連結，以及一般檔案的硬連結。四種輸入都在快照建立及 Docker 呼叫前遭拒。[容器與快照測試](../../tests/integration/test_browser_isolation.py) · [Playwright 測試](../../tests/fixtures/browser_e2e/login.cjs)
+- 主動向根檔案系統和 `/worktree` 寫入得到 `EROFS`，`/tmp` 和產物可寫。`/var/run/docker.sock`、專案內的 socket 和 profile 路徑皆不存在，mountinfo 也沒有 `/worktree` 子掛載。快照拒絕測試在 host 建立真實的 UNIX socket、含合成憑證的目錄、指向 host 檔案的符號連結，以及一般檔案的硬連結。四種輸入都在快照建立及 Docker 呼叫前遭拒。容器與快照測試見 `git show d79b673:tests/integration/test_browser_isolation.py` · Playwright 測試見 `git show d79b673:tests/fixtures/browser_e2e/login.cjs`
 
 兩次共用同一個 host worktree 與測試 argv。第一次後由 fixture 修改 HTML，第二次從更新內容建立新快照。兩份 trace 均通過 ZIP 完整性檢查並包含 `.trace` 項目。下列路徑以 pytest 的 `--basetemp` 為起點，雜湊記錄本次實測樣本。
 
@@ -183,7 +183,7 @@ git diff --check
 
 - **CLI／MCP。** 實際 CLI 子程序及 FastMCP STDIO Tasks 以同一個 Runner、BrowserRound、shell launcher 和可控 driver 執行。驗證 CLI start → MCP resume、MCP start → CLI resume，兩組保有 workspace 與 session ID，各輪使用不同入口。兩次 attempt 的退出碼為 41、0，完整保留日誌和 ZIP。CLI JSON 成功只寫 stdout，CLI 文字將測試摘要寫到 stderr。MCP working task 可取消，wire 終態為 `cancelled`，等待本機 channel/staging 清除後第一筆 ZIP 仍可讀。[跨入口測試](../../tests/integration/test_browser_contract.py)
 - **診斷。** 缺少映像、driver 準備失敗及 adapter 拒絕授權時皆未啟動 harness，測試結果為 `not_run`。驗證成功回覆但未執行、末次非零、driver 錯誤，以及 schema／原生 worker 失敗與測試結果並存。清理錯誤會留下獨立診斷。合成 fixture harness 核對實際 Worker JSON 中的 launcher，含空白、空參數與星號的測試 argv 由 Core 原樣送到 driver。
-- **原生 Codex + Docker。** macOS 26.6.2 arm64、Codex 0.172.0、Docker Desktop 4.87.0／Engine 29.7.2、Playwright 1.58.0。loopback 模型從真正的 Worker JSON 讀取入口。原生 launcher 先在 Docker 觸發 Chromium 失敗，原生 `apply_patch` 修正 HTML，重跑通過。原生 resume 保留 session 與 workspace，用新入口再跑一次成功。三個 trace ZIP 均可讀。[Runner 原生流程](../../tests/integration/test_browser_runner.py)
+- **原生 Codex + Docker。** macOS 26.6.2 arm64、Codex 0.172.0、Docker Desktop 4.87.0／Engine 29.7.2、Playwright 1.58.0。loopback 模型從真正的 Worker JSON 讀取入口。原生 launcher 先在 Docker 觸發 Chromium 失敗，原生 `apply_patch` 修正 HTML，重跑通過。原生 resume 保留 session 與 workspace，用新入口再跑一次成功。三個 trace ZIP 均可讀。Runner 原生流程見 `git show d79b673:tests/integration/test_browser_runner.py`
 - **實際容器清理。** 以 fixture harness 長時間執行第二筆測試，分別驗證取消、round timeout 和 shutdown。取消一輪時同一 Runner 的另一輪完成。清理前確認容器存在，清理後從仍存在的 host cwd 以獨立空白 Docker config 和同一 Unix socket 執行 `container inspect`，確認退出 1 並回報 `No such container`。入口及 staging 均移除，第一筆 Chromium trace 保留。初次測試重用已移除的 staging cwd，導致驗收探針本身回 FileNotFoundError；修正獨立查詢後通過。
 
 ```sh
@@ -221,7 +221,7 @@ git diff --check
 | 實際 Docker 缺 Chromium | 有 Node 24.13.0 的衍生映像移除 `/ms-playwright`；請求 `["node","login.cjs"]` | 準備回 `browser_runtime_unavailable`，指出 Chromium 缺失。harness 啟動次數為零，`not_run` 與空陣列。 |
 | fixture Runner 取消／逾時／shutdown | 實際 Docker，`/bin/sh run.sh` 先完成 Chromium，再讓第二筆等待 | 第一筆 exit 0 與可讀 trace；第二筆 `cancelled` 或 `timed_out`、exit null；Docker 回 `No such container`。MCP Tasks 取消也驗證既有 artifact 可用。 |
 
-未驗組合包括三家原生 harness 各自經安裝的 CLI／MCP 派工、真實遠端模型及企業管理策略、其他平台／版本與不同 Chromium 執行檔分佈。測試輪全程以 Docker OCI 隔離及 Chromium fixture 的無內建 sandbox 模式執行。TASK-001 記錄的實際 kernel 子掛載與一般專案類型限制仍適用。Chromium 預檢只確認映像版本指令與動態執行環境，應用與測試框架是否就緒由實際 attempt 驗證。[原生 Runner 與 Docker](../../tests/integration/test_browser_runner.py) · [安裝後入口與診斷](../../tests/integration/test_browser_contract.py) · [安裝後 skill catalog](../../tests/integration/test_mcp_skills.py)
+未驗組合包括三家原生 harness 各自經安裝的 CLI／MCP 派工、真實遠端模型及企業管理策略、其他平台／版本與不同 Chromium 執行檔分佈。測試輪全程以 Docker OCI 隔離及 Chromium fixture 的無內建 sandbox 模式執行。TASK-001 記錄的實際 kernel 子掛載與一般專案類型限制仍適用。Chromium 預檢只確認映像版本指令與動態執行環境，應用與測試框架是否就緒由實際 attempt 驗證。原生 Runner 與 Docker見 `git show d79b673:tests/integration/test_browser_runner.py` · [安裝後入口與診斷](../../tests/integration/test_browser_contract.py) · [安裝後 skill catalog](../../tests/integration/test_mcp_skills.py)
 
 先照 TASK-001 準備已載入的正對照映像。從 repo 根目錄重建離線 wheel 和負對照映像，並用新 venv 執行安裝後的 console script。
 
@@ -271,3 +271,42 @@ DRY_WORKER_TEST_BROWSER_NATIVE=codex,claude,agy .venv/bin/python -m pytest -q -r
 ```
 
 **67 passed**（67.23 秒）。Ruff、ty、Git diff 檢查通過。CLI start／resume help 及 MCP 工具描述均說明 host 執行。三家原生版本為 Codex 0.172.0、Claude Code 2.1.335 和 Agy 1.5.22；以原生 harness、localhost 模型 stub 與簡單 host test command 核對入口權限。這輪的程序生命週期驗收使用可控專案測試程式，真正 Chromium 與安裝入口見 TASK-008。
+
+## TASK-008
+
+實測 macOS arm64、Python 3.14.8、wheel 0.3.0、專案 Playwright 1.65.3 及 host Chromium headless shell 156.0.8078.4。Docker daemon 未啟動。測試從現有 host cache 指定 Chromium，Drydock wheel 只安裝派工端的套件。每筆瀏覽器 attempt 核對 `output.log` 的實際 cwd、argv 與 `LOGIN=Login broken`／`LOGIN=Login ready`，並解開 `artifacts/trace.zip` 確認含可讀的 `.trace` 檔案。
+
+| 入口與 worker | Test argv／實際範圍 | 觀察結果 |
+| --- | --- | --- |
+| 正式 Runner，Codex 0.172.0 | `[<project Python>, "browser_site.py"]`；原生 Codex、Responses localhost stub、真正 Chromium 及專案 loopback 頁面 | 同輪 `[1,0]`，原生 `apply_patch` 修改 HTML，worker 收回兩次日誌；續接 `[0]`，同 session／workspace、新入口，省略 browser 後普通回覆。 |
+| 正式 Runner，Claude Code 2.1.335 | 同一 test argv；原生 Claude、Messages localhost stub 及合成個人 Pro gate metadata，真正 Chromium | 同輪 `[1,0]`，原生 `Edit` 修正按鈕結果；續接 `[0]`，同 session／workspace、新入口，省略 browser 後普通回覆。 |
+| 正式 Runner，Agy 1.5.22 | 同一 test argv；原生 Agy、Gemini localhost stub、真正 Chromium | 同輪 `[1,0]`，原生 `write_file` 修正按鈕結果；續接 `[0]`，同 session／workspace、新入口，省略 browser 後普通回覆。 |
+| 安裝 wheel，CLI start → STDIO MCP resume、STDIO MCP start → CLI resume | Claude fixture harness、真實 host runner 及 Chromium。checkout A `[<project Python>, "browser_site.py", "a"]`；checkout B `["./test-e2e", "spaced arg", "", "*"]`。兩者連到同一個預先啟動的 host loopback 服務的不同路徑。 | 四輪均 `[1,0]`，各續接保留原 session／workspace，shell wrapper 與日誌核對 B 的參數邊界。普通 MCP 派工結果省略 `browser_test`。實測缺少執行權限回 `browser_runtime_unavailable`；fixture 模擬原生政策拒絕回 `browser_policy_unavailable`。兩個入口診斷一致、`not_run`、worker 零啟動。 |
+| Reviewer 獨立驗收，互動 Claude Code 2.1.335 → 安裝 wheel 的 Drydock stdio MCP → 原生 Codex 0.172.0 | macOS 互動 PTY，main 與 worker 模型各由 localhost stub 提供，使用專用 profile、真實本機 Chromium 頁面操作。 | MCP start `[1,0]`、resume `[0]`，task IDs 不同、session／workspace 相同，worker 收到測試輸出和 traces。另以一次性的 `claude -p` 呼叫，該 host 模式未宣告 Tasks，實際得到 `-32021`、worker 零啟動。屬 reviewer 提供的原生 host 證據。 |
+
+[原生 worker／wheel fixture](../../tests/integration/test_browser_host_acceptance.py) · [取消、signal 與 host 程序群組](../../tests/integration/test_browser_runtime.py) · [原生跨輪政策](../../tests/integration/test_browser_native_policy.py)
+
+本輪沒有使用正式遠端模型，也沒有把三家原生 worker 各自與每個入口交叉重跑。企業政策、其他 CLI 版本／平台及自行脫離 session 的服務回收維持未驗；專案負責脫離 session 的 daemon。互動 MCP host 驗收來自 reviewer，repo 裡的 wheel stdio 測試由 wire client 執行。
+
+從乾淨 revision 複製發佈來源。執行 pytest 的專案 Python 需事先裝好 Playwright 與可用的 Chromium。若使用 Playwright 預設 cache，省略 `DRY_WORKER_TEST_BROWSER_EXECUTABLE`；本次指定本機既有的 headless shell 路徑。若 PATH 的 worker 版本不同，設定對應的 `DRY_WORKER_TEST_BROWSER_CODEX`／`CLAUDE`／`AGY` 路徑。
+
+```sh
+scratch="$(mktemp -d /private/tmp/drydock-task008.XXXXXX)"
+mkdir "$scratch/source"
+git checkout-index --all --prefix="$scratch/source/"
+uv build --offline --wheel --out-dir "$scratch/dist" "$scratch/source"
+uv venv --python "$PWD/.venv/bin/python" "$scratch/venv"
+(cd "$scratch/source" && uv export --offline --frozen --no-dev --no-emit-project --no-hashes \
+  --output-file "$scratch/requirements.txt")
+uv pip install --offline --python "$scratch/venv/bin/python" \
+  -r "$scratch/requirements.txt" "$scratch"/dist/*.whl
+
+DRY_WORKER_TEST_HOST_BROWSER=1 \
+DRY_WORKER_TEST_BROWSER_NATIVE=codex,claude,agy \
+DRY_WORKER_TEST_WHEEL_VENV="$scratch/venv" \
+DRY_WORKER_TEST_SKILLS_WHEEL="$scratch/venv/bin/dry-worker" \
+  .venv/bin/python -m pytest -q -rs --tb=short tests/unit \
+  tests/integration/test_browser_*.py tests/integration/test_mcp_skills.py
+```
+
+最終 wheel 的單元／browser／MCP skill 回歸 **183 passed**（151.83 秒）。三家原生 Chromium 加 wheel dispatch 和 wheel skill catalog 的定向重跑 **5 passed**（64.90 秒）。另以實際 SIGTERM 驗證 launcher 與序列化 JSON 均回 143，**1 passed**。先前使用文件修正前的 wheel 跑同一組時，只有已安裝 skill bytes 比對失敗；依最終 index 重新建置、乾淨安裝後通過。Ruff、ty、Git whitespace、plugin distribution 檢查與文件範例的 shell／JSON 語法檢查皆通過。

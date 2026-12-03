@@ -39,7 +39,7 @@ Error `-32021` means the request was refused before launch. If the user permits 
 
 ## Browser tests
 
-When the user requests a browser test and the tool schema advertises `browser`, send the fixed test command as an argv array. The MCP server's environment must set `DRY_WORKER_BROWSER_IMAGE` to an already-loaded Linux image with Chromium and the project's test dependencies. The server needs a local Docker Unix-socket context. Use a clean checkout without host dependency trees or symlinks. [Image setup and wrapper example](cli.md#browser-tests)
+When the user authorizes a browser test and the tool advertises `browser`, send the project's argv array and real worktree. The stdio server inherits the host application's permissions and environment. It needs access to the checkout, dependencies, browser and test URL. Launching the server from a desktop host can give it a different PATH or permission set than an interactive shell. [Host prerequisites and CLI example](cli.md#browser-tests)
 
 Call `start` with:
 
@@ -50,9 +50,11 @@ Call `start` with:
   "browser": true,
   "workspace_access": {
     "worktree": "/projects/service",
-    "test_argv": ["/usr/local/bin/project-e2e"]
+    "test_argv": ["pnpm", "run", "test:e2e"]
   }
 }
 ```
 
 For `resume`, add the exact `session_id` and `workspace` from the prior result, retain its `backend`, and send the new task and current round's browser options. Follow the Tasks handle to its terminal result. Check `structuredContent.status` and `error` for the dispatch outcome, then inspect `browser_test.attempts` for test exit codes, logs and traces. A cancelled task can retain local artifacts from its completed attempts. Browser policy and runtime diagnostics apply equally to CLI and MCP.
+
+A test terminated by a signal uses `128 + signal` in the launcher and in attempt JSON. An attempt interrupted by round cancellation or timeout can have a null exit code.
