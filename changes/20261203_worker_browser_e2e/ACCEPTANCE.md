@@ -100,3 +100,34 @@ git diff --check
 ```
 
 精準組合 **34 passed**，單元與跨入口回歸 **182 passed**（5 分 6 秒）。另外使用 `compile(..., "exec")` 驗證 fixture 內嵌的 Python `-c` 原始碼。Ruff 0.15.5 lint／format、ty 0.0.78 與 Git diff 檢查通過。本輪為契約驗證，原生與容器的待驗範圍沿用 TASK-001 紀錄。
+
+## TASK-003
+
+在 macOS 26.6.2 arm64、Docker Desktop 4.87.0／Engine 29.7.2 使用帳號選定的 `desktop-linux` context。Driver 固定連到該 context 的使用者 UNIX socket，使用 TASK-001 已載入的 linux/arm64 映像 `sha256:052bbc14aa014498a433de6089aa42774fe6cac4fe299fa5540efdb98365ed5f`。另以 fixture 核對 host PATH 的非固定安裝位置、非預設本機 socket、拒絕 SSH／TCP endpoint，以及拒絕 task 可寫的 CLI 或 socket 路徑。環境裡的 Docker endpoint、context、設定、API 版本及 proxy 覆寫不會傳入 driver 子程序。
+
+- **實際 BrowserRound。** 同一支已安裝規格的 shell launcher 產生兩個不同的 16 字元英數 ID。Docker 以固定 argv 與唯讀 `/worktree` 快照執行 Chromium。按鈕先讀到 `Login broken`（1），修改 host HTML 後讀到 `Login ready`（0）。持久目錄的 `attempt-{1,2}/output.log` 及 `attempt-{1,2}/artifacts/trace.zip` 在 round 關閉後仍可讀，兩份 ZIP 都含 Playwright trace。容器寫入的越界產物 symlink 遭排除。
+- **Channel。** 有效 ID 夾帶 argv、ID 不符、超長輸入、FIFO 和 symlink 回 64，沒有接受 attempt。附加 launcher 參數亦回 64。同 ID 在執行中與完成後重送，測試 argv 只執行一次；busy 回 75。日誌完整保留，回覆只取最後 8 KiB。
+- **清理。** 在真實 Docker create 成功但尚未把結果交回 BrowserRound 時取消，入口先撤銷，等 create 定案後容器移除。容器正在執行時取消也移除容器並回收 Docker attach 子程序。前一筆成功日誌仍可讀，已取消的 attempt 沒有退出碼。另用受控 deadline 驗證 `timed_out` 與已寫日誌的保存。測試後查無 `drydock-browser-` 容器。
+- **套件。** 以 uv 離線建置 wheel，在新的 venv 從 wheel 安裝後自 repo 外用 `python -I` 匯入 BrowserRound。透過 `importlib.resources` 讀取 `request.sh`，與 checkout 資源完全一致。以 `/bin/sh` 執行安裝後的資源，附加參數時退出 64。
+
+```sh
+DRY_WORKER_TEST_BROWSER_IMAGE=drydock-browser-probe:playwright-1.58.0 \
+  .venv/bin/python -m pytest -q -rs tests/unit/test_browser_docker.py \
+  tests/integration/test_browser_runtime.py tests/integration/test_browser_isolation.py
+
+.venv/bin/python -m pytest -q -rs tests/unit/test_browser_docker.py \
+  tests/integration/test_browser_runtime.py tests/integration/test_browser_contract.py
+
+docker ps -a --filter 'name=drydock-browser-' --format '{{.Names}} {{.Status}}'
+scratch="$(mktemp -d /private/tmp/drydock-browser-wheel.XXXXXX)"
+env -u VIRTUAL_ENV uv build --offline --wheel --out-dir "$scratch/dist"
+env -u VIRTUAL_ENV uv venv --python "$PWD/.venv/bin/python" "$scratch/venv"
+env -u VIRTUAL_ENV uv export --offline --frozen --no-dev --no-emit-project \
+  --no-hashes --output-file "$scratch/requirements.txt"
+env -u VIRTUAL_ENV uv pip install --offline --python "$scratch/venv/bin/python" \
+  -r "$scratch/requirements.txt" "$scratch"/dist/*.whl
+```
+
+Docker 組合 **21 passed**。未啟用 Docker 的契約與 runtime 回歸 **17 passed、3 skipped**（Chromium 與兩項真實 Docker 取消檢查）。Ruff lint／format、ty、shell／Node 語法與 Git diff 檢查通過。初次測試把含連字號的 ID 用於 payload 拒絕案例，因檔名格式先遭略過；改用有效 ID，並實測 launcher 生成的 ID。Docker 映像省略 `Volumes` 欄位時改用兼容的欄位讀法，context 模板也保留 Docker 所需的字面換行 escape，重跑通過。
+
+TASK-003 實測限上述 Docker Desktop 環境。其他 Unix host、實際 kernel 子掛載與一般專案的快照選取仍待驗。Driver 要求本機 Unix endpoint、相容的 Linux 映像及映像內的 `/bin/sh` 與測試依賴；無法連到引擎時會回報清理失敗，容器是否已移除須在引擎恢復後核對。原生 File／Edit 政策、逐輪授權及正式 CLI／MCP 接線等 TASK-001 待驗範圍保留。

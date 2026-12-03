@@ -1,7 +1,7 @@
 ---
 id: TASK-003
 title: 實作 Core 測試執行與檔案 channel
-status: pending
+status: completed
 ---
 
 ## 實作 Core 測試執行與檔案 channel
@@ -16,6 +16,6 @@ status: pending
 
 ## 驗收條件
 
-- [ ] 用相同指令測兩次登入按鈕，中間修改 HTML。保存兩筆 attempt、退出碼 1 和 0、各自的日誌與可用 trace。
-- [ ] 重送同一 request ID 只啟動一次；執行中收到不同 ID 回 busy。向 launcher 加參數、在請求中換 argv、用符號連結替換請求檔或產物時，驗證沒有執行額外指令或讀取越界檔案。
-- [ ] 在容器建立途中取消，再檢查本輪識別所對應的容器、子程序及可用入口均已回收；核對已完成的日誌仍可讀。
+- [x] 真實 Docker BrowserRound 以同一支 launcher 跑兩次 Chromium 登入測試。收到 1 後修改 HTML，重跑收到 0。兩筆 attempt 各保留日誌與有效 trace。
+- [x] 同一 ID 重送只啟動一次，另一 ID 在忙碌時回 75。launcher 額外參數、夾帶 argv、連結與不合法請求均拒絕；產物符號連結不會被收集。
+- [x] Docker 已建立但尚未回覆，以及容器正在執行時，分別驗證取消。容器、attach 子程序及入口都回收，已完成的日誌仍可讀。[驗收紀錄](ACCEPTANCE.md#task-003) · [Runtime fixture](../../tests/integration/test_browser_runtime.py)

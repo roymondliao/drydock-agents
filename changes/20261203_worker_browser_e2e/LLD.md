@@ -20,7 +20,7 @@
 
 輸入無效時沿用既有 validation error。Runner 的失敗清理會清除 structured_response，因此 browser_test 應從 Core 獨立序列化。[結果收集](../../src/drydock_agents/core/runner.py)
 
-TASK-002 期間，Core 解析已驗證的工作目錄後以 `browser_runtime_unavailable` 結束 browser 派工。CLI JSON 與 MCP 終態結果的 `browser_test` 為 `{"status":"not_run","attempts":[]}`。CLI 退出 1，文字模式將測試摘要寫至 stderr。此準備檢查在 profile、私有 cwd 和原生程序建立之前執行，供後續 BrowserRound 接線替換。
+正式派工在接入 BrowserRound 前仍以 `browser_runtime_unavailable` 結束合法 browser 請求。CLI JSON 與 MCP 終態結果的 `browser_test` 為 `{"status":"not_run","attempts":[]}`。CLI 退出 1，文字模式將測試摘要寫至 stderr。TASK-003 的 BrowserRound 可獨立執行；TASK-005 會替換此準備檢查。
 
 ### test_argv 契約
 
@@ -41,6 +41,8 @@ TASK-002 期間，Core 解析已驗證的工作目錄後以 `browser_runtime_una
 | TASK-005 → 006 | CLI JSON 與 MCP task result 可讀取同一份 Core 結果。MCP handle 代表排隊成功，驗收以終態結果核對執行。 |
 
 launcher 為每次新呼叫產生 request ID。相同 ID 在執行中重送時等待原 attempt，已完成則重送原結果；不同 ID 在忙碌時收到 busy，無新增 attempt。attempt number 由 Core 按接受順序分配。回合級 timeout 或取消優先於測試結束狀態，依既有入口傳遞；已有的測試紀錄在清理時定案。
+
+TASK-003 提供 `BrowserRound(access, private_workspace=..., writable_roots=..., deadline=...)`。在 async context 內以 `binding` 取得路徑，退出後以 `result()` 取得已定案的 attempts。Core 將 argv 保存為 tuple；launcher 只發送版本與 ID。inbox 檔名為 16 至 64 個 ASCII 英數字元加 `.json`。回覆第一行為退出碼，其餘是有上限的日誌尾端。launcher 參數或請求格式錯誤回 64，busy 回 75，逾時回 124，runner 錯誤或入口撤銷回 125。若取消回覆發布後 channel 已移除，等待中的 launcher 看到的是入口撤銷。
 
 在 `Runner._perform` 完成路徑解析、profile 和版本選擇後，建立 async context manager `BrowserRound`（建議放在 `core/browser/`）。進入時檢查本機隔離引擎、映像、worktree 與 backend 支援，產生本輪 launcher 路徑、channel 與執行紀錄。在既有 `Adapter.prepare_command` 增加選填的 browser binding；普通派工沿用原呼叫方式，以維持現有 adapter／測試替身相容性。Core 在傳給 worker 的任務指示附上 launcher 的確切調用方式，保留 WorkerRequest.message() 的 JSON 結構及輸出 schema。Agy 續接依原有 init ID 交握送入指示。[Adapter 契約](../../src/drydock_agents/core/adapter.py) · [Agy 交握](../../src/drydock_agents/adapters/agy/protocol.py)
 
@@ -73,12 +75,12 @@ TASK-001 的三家 shell 探針均在共用 worktree、temp_dir 及兩個私有 
 
 ## 隔離執行與產物
 
-建議由 host 的 `DRY_WORKER_BROWSER_IMAGE` 指定已載入的映像，準備時以本機引擎解析為不可變 image ID。本輪共用同一 ID。確認 Docker endpoint 是本機、掛載可用、指定可執行檔與瀏覽器 runtime 可用。使用者變更 worktree 內容後，下一次 attempt 可見最新內容。以獨立容器執行固定 argv，透過 entrypoint 明確設定 argv[0]，其餘參數逐項傳入。映像與掛載配置由 Core 控制。
+由 host 的 `DRY_WORKER_BROWSER_IMAGE` 指定已載入的映像，準備時由本機引擎解析為不可變 image ID。本輪共用同一 ID。Docker 由 host PATH 解析，從該帳號的 Docker 設定取得選定 context，拒絕遠端 endpoint 或落在可寫範圍內的 CLI、設定與 socket。後續操作固定使用已解析的 Unix socket 與空白 Docker 設定，且 `--pull=never`。隔離容器的準備探針確認掛載及命令可執行，映像內的專案 runtime 由提供映像的 host 備妥。使用者變更 worktree 內容後，下一次 attempt 可見最新內容。固定 argv 以 entrypoint 和逐項參數送入容器。映像與掛載配置由 Core 控制。
 
 每次以 `--network=none`、非 root UID、唯讀根檔案系統及私有暫存啟動；app 與瀏覽器跑在同一 network namespace。TASK-001 驗證的掛載策略是每次重建專案快照，將快照唯讀掛到 `/worktree`，以此為 cwd。兩個受控 bind 分別提供專案快照與空的 attempt 產物目錄，使用 `bind-recursive=disabled`；暫存使用私有 tmpfs。容器移除 Linux capabilities 並啟用 `no-new-privileges`。測試可在暫存或產物目錄寫入，下一次快照反映 worker 對原 worktree 的修改。
 
-Core 複製經驗證的專案資料，拒絕 socket、特殊檔案、未驗證的連結以及無法確認來源的掛載。TASK-001 使用僅含兩份一般檔案的 fixture 快照，已驗證拒絕 socket、硬連結、指向 host 檔案的 symlink 及帶敏感資料的目錄；實際 kernel 子掛載與一般專案的快照選取由後續驗證。僅允許將 Core 建立的快照和產物目錄掛入容器。專案不得取得 host socket、profile、容器引擎控制通道或登入環境。
+Core 固定開啟來源 worktree，以目錄描述符複製一般檔案；排除 Git metadata 與常見的本機憑證路徑，拒絕 socket、特殊檔案、符號連結、硬連結與可識別的子掛載。Linux 以 mount ID 比對，其他 Unix 以裝置識別檢查。TASK-001 的固定輸入拒絕證據仍適用於該 fixture；實際 kernel 子掛載與更多專案類型仍待驗。僅允許將 Core 建立的快照和產物目錄掛入容器。專案不得取得 host socket、profile、容器引擎控制通道或登入環境。
 
 準備階段應拒絕遠端或不可用的引擎、未載入或不相容的映像、無法使用上述掛載與隔離條件、以及映像／快照中缺少可執行的測試入口或瀏覽器 runtime 的組合。主機原生 venv 或 macOS 套件可能與容器 ABI 不同，需使用映像內相容 runtime。普通任務及 init 不依賴容器服務。[容器政策與實測](ACCEPTANCE.md#docker-與-chromium)
 
-容器以本輪與 attempt 唯一識別。Core 追蹤建立中的容器並在取消時按此識別停止及移除，涵蓋建立成功而回覆尚未送達的競態。測試日誌串流到逐輪持久目錄，限制回傳摘要大小；專案透過 runner 提供的產物目錄寫入 trace／報告，Core 只收集範圍內的一般檔案並提供本機路徑。控制資料與持久結果分開。隔離測試必須檢查 host loopback、非 loopback、越界寫入、殘留子程序與兩輪並行。[驗收工作](TASK-006-acceptance.md)
+容器以本輪與 attempt 唯一識別。取消時先撤銷入口，等待已發出的 create 定案，再按容器名稱清理；執行中的 attach 子程序也會回收。控制、暫存、持久結果分開放在 owner-only 的 `~/.drydock-agents/browser/` 下，並先核對呼叫端與原生暫存的有效寫入根目錄。測試日誌串流到持久目錄，回傳摘要保留至多 8 KiB 日誌尾端。專案可透過 `DRY_WORKER_BROWSER_ARTIFACTS` 寫入 trace／報告；容器移除後只複製範圍內的一般檔案，並提供本機路徑。[驗收工作](TASK-006-acceptance.md)

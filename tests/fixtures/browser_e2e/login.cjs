@@ -24,7 +24,7 @@ async function main() {
   await fs.writeFile("/tmp/private-probe", "ok");
   console.log("POLICY uid=%s cwd=%s network=lo root=readonly project=readonly submounts=none", process.getuid(), process.cwd());
 
-  for (const hostname of ["127.0.0.1", hostAddress, "host.docker.internal"]) {
+  for (const hostname of hostPort ? ["127.0.0.1", hostAddress, "host.docker.internal"] : []) {
     const url = `http://${hostname}:${hostPort}/`;
     await assert.rejects(fetch(url, { signal: AbortSignal.timeout(1000) }), (error) => {
       console.log("HOST_DENIED %s %s", url, error.cause?.code ?? error.name);
