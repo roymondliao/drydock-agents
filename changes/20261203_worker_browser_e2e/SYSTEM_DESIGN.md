@@ -45,4 +45,4 @@ sequenceDiagram
 
 原生探針已在 macOS 驗證三家可透過檔案往返結果。Codex 和 Claude Code 直接啟動 Chromium 時遇到 Mach port 拒絕，Agy 在頁面導航時遇到本機連線拒絕。探針使用的 Seatbelt 規則仍可連到主機其他介面，且刻意啟用 Chromium 自身 sandbox 時測到 GPU 子程序退出。這些結果證明了固定入口的可行性；正式隔離環境需獨立驗收。
 
-第一版設計選用本機 OCI 容器（Docker CLI）作為 browser 執行環境，以獨立 network namespace 提供 loopback。此部署選擇尚待 TASK-001 在目標機器驗證。只有 browser 任務依賴已啟動的本機引擎及已備妥的相容映像。映像由 host 選定，內含專案所需 runtime、瀏覽器與可離線使用的依賴；main agent 每輪仍只傳 worktree 和指令。若 host 原生政策無法隔離 channel，或容器無法完成本機瀏覽器探針，該組合回報不可用。[實作細節](LLD.md)
+第一版選用本機 OCI 容器（Docker CLI）作為 browser 執行環境。TASK-001 在 macOS arm64 的 Docker Desktop 驗證唯讀專案快照、容器 loopback、host 隔離及 Chromium 點擊重跑，也分別驗證三家原生 shell 的逐輪 channel。只有 browser 任務依賴已啟動的本機引擎及已備妥的相容映像。映像由 host 選定，內含專案所需 runtime、瀏覽器與可離線使用的依賴；main agent 每輪仍只傳 worktree 和指令。若 host 原生政策無法隔離 channel，或容器無法完成本機瀏覽器探針，該組合回報不可用。[實作細節](LLD.md) · [TASK-001 結果與待驗組合](ACCEPTANCE.md)

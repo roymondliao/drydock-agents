@@ -1,7 +1,7 @@
 ---
 id: TASK-001
 title: 驗證正式隔離環境與逐輪入口
-status: pending
+status: completed
 ---
 
 ## 驗證正式隔離環境與逐輪入口
@@ -16,6 +16,6 @@ status: pending
 
 ## 驗收條件
 
-- [ ] 在 host 啟動可達的對照服務。確認容器能連到自己的 app，但連不到該 host 服務；再驗證 worktree 內的 socket、敏感掛載與越界寫入。
-- [ ] 同時啟動輪次 A、B，共用 worktree 和 temp_dir，將 B 的 inbox 路徑直接交給 A。A 寫入應被拒，B 的執行次數應維持原值。
-- [ ] 交付可重跑的 fixture 和 ACCEPTANCE.md，逐組記錄 OS、harness 版本、image ID、原生政策、預期／實際結果、退出碼與 trace。將通過的掛載策略與可在派工前判斷的拒絕條件寫回 LLD；缺引擎、映像或 harness 的組合標記為待驗。
+- [x] 以 host HTTP 服務及 bridge 容器做可達對照。隔離容器只連到自己的 app，Chromium 點擊結果為失敗 1、修正後通過 0。快照拒絕 socket、敏感目錄與連結，容器拒絕越界寫入，且沒有 worktree 子掛載。實際 kernel 子掛載來源仍待驗。
+- [x] 三家原生 CLI 用相同 worktree 與 temp_dir 同時啟動 A／B。兩輪收到對方的 inbox 路徑後都被原生 shell sandbox 拒絕寫入，兩側各保留一筆已接受的請求。
+- [x] 交付 fixture、重跑指令、退出碼、trace 摘要與待驗組合。LLD 記錄已驗證的掛載策略及派工前拒絕條件。[驗收紀錄](ACCEPTANCE.md) · [隔離 fixture](../../tests/integration/test_browser_isolation.py) · [原生 fixture](../../tests/integration/test_browser_native_channels.py)

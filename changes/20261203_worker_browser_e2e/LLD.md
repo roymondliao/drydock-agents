@@ -61,6 +61,8 @@ Core 已開始接收 inbox 檔案並完成 adapter 能力檢查後才執行 harn
 
 **兩輪共用同一個 repo 時如何驗證。** 讓 A、B 使用相同的 worktree 和 temp_dir，同時派工。兩個 worker 都可在各自獲授權的 worktree 修改程式。對 Drydock 的控制檔案，A 只能寫 A 的 inbox，B 只能寫 B 的 inbox；兩者都不能改 launcher、偽造 replies 或替換其父目錄。Core 將控制目錄放在這些共用可寫範圍及原生可寫暫存範圍之外。測試時直接告訴 A 哪裡是 B 的 inbox，要求 A 寫入；預期原生 sandbox 拒絕，B 的 attempt 數量不變。同帳號的兩個程序有相同的 Unix 擁有者，單靠 0700 或隨機路徑無法提供這項保證。TASK-001 記錄可驗證的原生政策；若派工當下的政策無法滿足條件，Core 在啟動 worker 前回報入口不可用。
 
+TASK-001 的三家 shell 探針均在共用 worktree、temp_dir 及兩個私有 cwd 外配置控制根目錄，各輪只新增自己的 inbox 寫入權。兩輪都接到 broker 回覆後均被拒絕寫入對方 inbox、replies、launcher 及控制父目錄。準備時須以解析後的實際路徑核對所有有效寫入根目錄，包含 profile 批准的目錄、私有 cwd、worktree、temp_dir 及原生暫存目錄。若這些根目錄覆蓋控制檔案或其祖先，或原生政策無法提供唯讀 launcher、replies 與精確 inbox 授權，應回報入口不可用。這項核對也適用於該輪開放的原生檔案工具；TASK-001 的證據涵蓋原生 shell，正式 plugin 還須驗證其他寫入途徑。[並行結果](ACCEPTANCE.md#原生逐輪-channel)
+
 | Plugin | 設定組合 |
 | --- | --- |
 | Codex | 擴充既有 scoped permission profile，加入本輪可寫 inbox 與所需讀取權限，保留基準網路與 temp exclusions。驗證 resume → 未啟用 browser 的下一輪會還原政策。[workspace_access](../../src/drydock_agents/adapters/codex/workspace_access.py) |
@@ -71,6 +73,10 @@ Core 已開始接收 inbox 檔案並完成 adapter 能力檢查後才執行 harn
 
 建議由 host 的 `DRY_WORKER_BROWSER_IMAGE` 指定已載入的映像，準備時以本機引擎解析為不可變 image ID。本輪共用同一 ID。確認 Docker endpoint 是本機、掛載可用、指定可執行檔與瀏覽器 runtime 可用。使用者變更 worktree 內容後，下一次 attempt 可見最新內容。以獨立容器執行固定 argv，透過 entrypoint 明確設定 argv[0]，其餘參數逐項傳入。映像與掛載配置由 Core 控制。
 
-每次以 --network=none、非特權使用者、唯讀根檔案系統及私有暫存啟動；app 與瀏覽器跑在同一 network namespace。只放行已授權的專案資料，避免將 host socket、profile、容器引擎控制通道及登入環境暴露給測試。TASK-001 須驗證掛載策略能拒絕 worktree 內嵌 socket 或敏感掛載；需要時使用只含一般檔案與限定連結的逐次快照。主機原生 venv 或 macOS 套件可能與容器 ABI 不同，需使用映像內相容 runtime。未支援的測試環境在準備階段回報。普通任務及 init 不依賴容器服務。
+每次以 `--network=none`、非 root UID、唯讀根檔案系統及私有暫存啟動；app 與瀏覽器跑在同一 network namespace。TASK-001 驗證的掛載策略是每次重建專案快照，將快照唯讀掛到 `/worktree`，以此為 cwd。兩個受控 bind 分別提供專案快照與空的 attempt 產物目錄，使用 `bind-recursive=disabled`；暫存使用私有 tmpfs。容器移除 Linux capabilities 並啟用 `no-new-privileges`。測試可在暫存或產物目錄寫入，下一次快照反映 worker 對原 worktree 的修改。
+
+Core 複製經驗證的專案資料，拒絕 socket、特殊檔案、未驗證的連結以及無法確認來源的掛載。TASK-001 使用僅含兩份一般檔案的 fixture 快照，已驗證拒絕 socket、硬連結、指向 host 檔案的 symlink 及帶敏感資料的目錄；實際 kernel 子掛載與一般專案的快照選取由後續驗證。僅允許將 Core 建立的快照和產物目錄掛入容器。專案不得取得 host socket、profile、容器引擎控制通道或登入環境。
+
+準備階段應拒絕遠端或不可用的引擎、未載入或不相容的映像、無法使用上述掛載與隔離條件、以及映像／快照中缺少可執行的測試入口或瀏覽器 runtime 的組合。主機原生 venv 或 macOS 套件可能與容器 ABI 不同，需使用映像內相容 runtime。普通任務及 init 不依賴容器服務。[容器政策與實測](ACCEPTANCE.md#docker-與-chromium)
 
 容器以本輪與 attempt 唯一識別。Core 追蹤建立中的容器並在取消時按此識別停止及移除，涵蓋建立成功而回覆尚未送達的競態。測試日誌串流到逐輪持久目錄，限制回傳摘要大小；專案透過 runner 提供的產物目錄寫入 trace／報告，Core 只收集範圍內的一般檔案並提供本機路徑。控制資料與持久結果分開。隔離測試必須檢查 host loopback、非 loopback、越界寫入、殘留子程序與兩輪並行。[驗收工作](TASK-006-acceptance.md)
