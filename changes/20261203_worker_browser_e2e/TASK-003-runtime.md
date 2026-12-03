@@ -8,6 +8,8 @@ status: completed
 
 前置任務：001、002。[設計細節](LLD.md)
 
+> 本頁保留原版本的交付與驗收紀錄。Host runner 遷移依 [TASK-007](TASK-007-host-runtime.md) 與 [TASK-008](TASK-008-host-acceptance.md) 執行。
+
 ## 工作內容
 
 採用 TASK-001 已驗證的隔離方案及 TASK-002 的結果型別。實作 BrowserRound、提供路徑的 BrowserBinding、隨 wheel 安裝的 request.sh，以及收取 inbox 請求、啟動容器和交付 replies 的程式。

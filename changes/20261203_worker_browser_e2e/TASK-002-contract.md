@@ -8,6 +8,8 @@ status: completed
 
 前置任務：—。[設計細節](LLD.md)
 
+> 本頁保留原版本的交付與驗收紀錄。Host runner 遷移依 [TASK-007](TASK-007-host-runtime.md) 與 [TASK-008](TASK-008-host-acceptance.md) 執行。
+
 ## 工作內容
 
 把 README 的同一筆登入測試派工分別送進 CLI 和 MCP，以 fixture 驗證兩個入口生成同一個 Core 請求。模型與序列化由本 task 交付；真實測試執行由 TASK-005 接入。

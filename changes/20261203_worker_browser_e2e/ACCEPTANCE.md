@@ -1,5 +1,19 @@
 # Browser E2E 驗收
 
+## Host runner 可行性（2026-12-03）
+
+macOS 上從 host 啟動 Claude Code 2.1.335，使用暫存 profile，啟用 shell sandbox 並停用 unsandboxed retry。透過 stdio 註冊一個只有固定測試命令的臨時 MCP tool。本機模型 stub 觸發 tool call，實際 Claude Code、MCP server、Playwright 與 Chromium 執行以下操作。
+
+| 觀察點 | 實測 |
+| --- | --- |
+| MCP server 啟動專案測試 | Chromium headless shell 啟動，測試 HTTP server 監聽 127.0.0.1 的動態 port。 |
+| 頁面斷言 | Chromium 導覽至測試頁，點擊 Run，讀到 ready；測試退出碼 0。 |
+| 回傳 | Claude Code 收到含退出碼 0 和 PLAYWRIGHT_OK 的 tool_result。 |
+
+探針沿用專案 fixture 的 chromiumSandbox=false。此設定僅描述本次探針。正式產品沿用專案的瀏覽器設定。此次驗證到 MCP server 的執行權限，完整 Drydock start／resume 與 worker 讀回結果待 TASK-008。macOS 上直接走 Agy worker sandbox 的補測即使允許 read_url(localhost) 與 read_url(127.0.0.1)，仍在 page.goto 收到 ERR_ACCESS_DENIED。
+
+以下 TASK-001 至 006 為原 Docker 版本的歷史驗收，其通過狀態只適用於當時的實作。
+
 ## TASK-001
 
 實測環境為 macOS 26.6.2（25G83）arm64、Docker Desktop 4.87.0（236836），Docker CLI／Engine 29.7.2、Engine 平台 linux/arm64。使用 Python 3.14.8。容器探針和三家的原生 channel 探針各自執行，正式 Drydock 派工接線留待後續任務。

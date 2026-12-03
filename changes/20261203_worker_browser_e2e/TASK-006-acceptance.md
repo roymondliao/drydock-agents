@@ -8,6 +8,8 @@ status: completed
 
 前置任務：005。[設計細節](LLD.md)
 
+> 本頁保留原版本的交付與驗收紀錄。Host runner 遷移依 [TASK-007](TASK-007-host-runtime.md) 與 [TASK-008](TASK-008-host-acceptance.md) 執行。
+
 ## 工作內容
 
 在乾淨環境安裝 wheel，使用安裝後的 CLI 和 MCP server。準備兩個使用不同測試 argv 的 repo；依 README 的方式派工，從工具結果及 Core 紀錄核對哪個 worktree 和命令真正執行。

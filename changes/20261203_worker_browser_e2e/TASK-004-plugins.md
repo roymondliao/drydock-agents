@@ -8,6 +8,8 @@ status: completed
 
 前置任務：001、002、003。[設計細節](LLD.md)
 
+> 本頁保留原版本的交付與驗收紀錄。Host runner 遷移依 [TASK-007](TASK-007-host-runtime.md) 與 [TASK-008](TASK-008-host-acceptance.md) 執行。
+
 ## 工作內容
 
 從 TASK-003 的 binding 取得 launcher、inbox 和 replies 路徑。分別在 codex、claude、agy 的 plugins/browser.py 產生權限增量，各家的 adapter 維持一次組裝原生 Command。

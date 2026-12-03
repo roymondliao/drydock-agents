@@ -8,11 +8,13 @@ status: completed
 
 前置任務：—。[設計細節](LLD.md)
 
+> 本頁保留原版本的交付與驗收紀錄。Host runner 遷移依 [TASK-007](TASK-007-host-runtime.md) 與 [TASK-008](TASK-008-host-acceptance.md) 執行。
+
 ## 工作內容
 
 準備一個頁面，讓登入按鈕第一次顯示錯誤文字。用已載入的 Docker 映像執行專案測試，再修正頁面並重跑。記錄 worktree 是如何掛載或複製、容器內的工作目錄，以及 Chromium 能否完成點擊。
 
-[System Design](SYSTEM_DESIGN.md#可行性與部署決策) · [LLD](LLD.md#隔離執行與產物) · [既有程式入口](../../src/drydock_agents/core/workspace.py)
+[System Design](SYSTEM_DESIGN.md#可行性與部署決策) · [LLD](ACCEPTANCE.md#docker-與-chromium) · [既有程式入口](../../src/drydock_agents/core/workspace.py)
 
 ## 驗收條件
 

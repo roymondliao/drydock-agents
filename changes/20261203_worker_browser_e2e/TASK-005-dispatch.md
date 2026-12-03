@@ -8,6 +8,8 @@ status: completed
 
 前置任務：003、004。[設計細節](LLD.md)
 
+> 本頁保留原版本的交付與驗收紀錄。Host runner 遷移依 [TASK-007](TASK-007-host-runtime.md) 與 [TASK-008](TASK-008-host-acceptance.md) 執行。
+
 ## 工作內容
 
 把 BrowserRound 接到 Runner._perform。準備成功後，透過原有任務 JSON 告知 worker 確切的 /bin/sh 調用方式。結束時由 Core 彙整結果，交由 CLI 與 MCP 輸出。
