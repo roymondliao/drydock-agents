@@ -1,6 +1,6 @@
 # Feature request：讓 sandbox 內的 worker 執行本機瀏覽器 E2E
 
-目標為 host runner。現有版本使用 Docker；遷移工作由 TASK-007、008 追蹤。
+CLI 與 MCP 現已使用 host runner 執行專案的測試指令。三家原生 worker 已在 macOS 完成實測。[驗收矩陣](ACCEPTANCE.md#task-008)
 
 ## 目前需求
 

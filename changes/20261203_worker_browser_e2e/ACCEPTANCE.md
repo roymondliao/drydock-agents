@@ -10,7 +10,7 @@ macOS 上從 host 啟動 Claude Code 2.1.335，使用暫存 profile，啟用 she
 | 頁面斷言 | Chromium 導覽至測試頁，點擊 Run，讀到 ready；測試退出碼 0。 |
 | 回傳 | Claude Code 收到含退出碼 0 和 PLAYWRIGHT_OK 的 tool_result。 |
 
-探針沿用專案 fixture 的 chromiumSandbox=false。此設定僅描述本次探針。正式產品沿用專案的瀏覽器設定。此次驗證到 MCP server 的執行權限，完整 Drydock start／resume 與 worker 讀回結果待 TASK-008。macOS 上直接走 Agy worker sandbox 的補測即使允許 read_url(localhost) 與 read_url(127.0.0.1)，仍在 page.goto 收到 ERR_ACCESS_DENIED。
+探針沿用專案 fixture 的 chromiumSandbox=false。此設定僅描述本次探針。正式產品沿用專案的瀏覽器設定。此次探針驗證了 MCP server 的執行權限。後續使用安裝版 Drydock 完成的 start、resume 與 worker 結果回傳見 [TASK-008](#task-008)。macOS 上直接走 Agy worker sandbox 的補測即使允許 read_url(localhost) 與 read_url(127.0.0.1)，仍在 page.goto 收到 ERR_ACCESS_DENIED。
 
 以下 TASK-001 至 006 為原 Docker 版本的歷史驗收，其通過狀態只適用於當時的實作。
 已移除的歷史測試與資源可使用 `git show d79b673:<repo 相對路徑>` 查閱。

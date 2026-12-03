@@ -42,4 +42,4 @@ Drydock CLI 或 stdio MCP server 持有當輪授權。它啟動 sandbox 內的 w
 
 採用 CLI 與 MCP 共用的 host runner。Drydock 使用已配置好的專案環境，不需管理 Docker、Chromium 安裝或測試框架。若專案自己的測試 script 使用容器，由該 script 管理。測試程序有執行端帳號的權限；固定入口限制 worker 能要求哪條命令，無法限制該命令載入的程式碼能做哪些事。
 
-macOS 上的 Claude Code stdio MCP 探針已完成 Chromium 點擊與斷言。這確認了該啟動方式的權限；安裝後的 Drydock、三家 worker 與完整結果傳遞由 TASK-008 驗收。[驗收紀錄](ACCEPTANCE.md)
+macOS 上的互動式 Claude Code 已透過安裝後的 Drydock stdio MCP 派工及續接。Codex worker 修正頁面後重跑，收到 Chromium 點擊與斷言的結果。三家原生 worker 的個別驗收及測試環境見 [TASK-008](ACCEPTANCE.md#task-008)。
