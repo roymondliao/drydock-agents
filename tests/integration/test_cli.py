@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from rich.text import Text
 
 PROMPT = "  社區迎新活動有哪些做法？\r\n\n保留空白與換行　🌏\n "
 RESPONSE = f"第一段 🌱\n\n{PROMPT}\n第二段　再見。\n"
@@ -84,8 +85,9 @@ def test_cli_start_delivers_directly_without_records(worker_cli, fixture_env):
 def test_progress_help_exposes_only_opt_in_flag(worker_cli, operation):
     help_result = worker_cli(operation, "--help")
     assert help_result.returncode == 0
-    assert b"--progress" in help_result.stdout
-    assert b"--no-progress" not in help_result.stdout
+    help_text = Text.from_ansi(help_result.stdout.decode()).plain
+    assert "--progress" in help_text
+    assert "--no-progress" not in help_text
 
 
 @pytest.mark.parametrize(

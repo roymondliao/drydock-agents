@@ -14,6 +14,7 @@ from threading import Thread
 from zipfile import ZipFile
 
 import pytest
+from rich.text import Text
 from tasks_stdio import mcp_stdio
 from test_browser_contract import browser_dispatch as browser_dispatch
 from test_browser_native_policy import ANSWER, NativeModel, configure_profile, shell
@@ -200,6 +201,7 @@ async def test_installed_host_browser_cli_and_mcp(
         help_text = subprocess.check_output(
             [entry, operation, "--help"], cwd=fixture_env, text=True, timeout=10
         )
+        help_text = Text.from_ansi(help_text).plain
         assert "--browser" in help_text and "runner's host" in help_text
     subprocess.run(
         [
