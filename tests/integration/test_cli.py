@@ -71,6 +71,7 @@ def test_cli_start_delivers_directly_without_records(worker_cli, fixture_env):
     assert workspace.parent == fixture_env / "workspaces"
     assert list(workspace.parent.rglob("*")) == [workspace, workspace / "received.txt"]
     assert "diagnostics" not in started
+    assert "browser_test" not in started
     assert started["config_dir"] == str(fixture_env / "account/.drydock-agents/claude")
     assert stat.S_IMODE(workspace.stat().st_mode) == 0o700
     assert started["permissions"]["policy"] == "native"

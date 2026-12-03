@@ -92,6 +92,10 @@ def _result(result: TaskResult, as_json: bool) -> None:
             sys.stdout.write("\n")
     else:
         out.print(result.status)
+    if not as_json and (browser_test := result.browser_test) is not None:
+        err.print(
+            f"Browser test: {browser_test.status} ({len(browser_test.attempts)} attempts)"
+        )
     if result.error:
         _print_diagnostic(result.error)
     for warning in result.warnings:
@@ -255,6 +259,10 @@ RuntimeDirOption = Annotated[
 TestArgvOption = Annotated[
     str | None, typer.Option(help="JSON array for one test command and its arguments.")
 ]
+BrowserOption = Annotated[
+    bool,
+    typer.Option("--browser", help="Request isolated browser testing for this round."),
+]
 ProgressOption = Annotated[
     bool,
     typer.Option("--progress", help="Write backend progress to stderr with --json."),
@@ -288,6 +296,7 @@ def start(
     temp_dir: TempDirOption = None,
     runtime_dir: RuntimeDirOption = None,
     test_argv_json: TestArgvOption = None,
+    browser: BrowserOption = False,
     progress: ProgressOption = False,
 ) -> None:
     """Read a task from stdin and wait for the first worker response."""
@@ -305,6 +314,7 @@ def start(
         temp_dir=temp_dir,
         runtime_dir=runtime_dir,
         test_argv_json=test_argv_json,
+        browser=browser,
         progress=progress,
     )
 
@@ -330,6 +340,7 @@ def resume(
     temp_dir: TempDirOption = None,
     runtime_dir: RuntimeDirOption = None,
     test_argv_json: TestArgvOption = None,
+    browser: BrowserOption = False,
     progress: ProgressOption = False,
 ) -> None:
     """Send a follow-up from stdin to the original native session and workspace."""
@@ -348,6 +359,7 @@ def resume(
         temp_dir=temp_dir,
         runtime_dir=runtime_dir,
         test_argv_json=test_argv_json,
+        browser=browser,
         progress=progress,
     )
 
@@ -362,6 +374,7 @@ def _run_round(
     temp_dir: str | None,
     runtime_dir: list[str] | None,
     test_argv_json: str | None,
+    browser: bool,
     progress: bool,
     **options: object,
 ) -> None:
@@ -438,6 +451,7 @@ def _run_round(
             {
                 **worker.model_dump(),
                 "backend": backend,
+                "browser": browser,
                 **options,
                 "workspace_access": access or None,
             }

@@ -1,7 +1,7 @@
 ---
 id: TASK-002
 title: 加入逐輪請求與結果契約
-status: pending
+status: completed
 ---
 
 ## 加入逐輪請求與結果契約
@@ -16,6 +16,6 @@ status: pending
 
 ## 驗收條件
 
-- [ ] 測試含空白的單一參數、空字串參數和字面星號，逐項比較輸入與 Core 收到的 argv。
-- [ ] 分別省略 worktree、傳空陣列、整條命令字串、非字串元素、只有空白的執行檔名稱或 NUL。核對兩個入口指向同一錯誤欄位；MCP 的 browser 欄位也要拒絕字串型別的布林值。
-- [ ] 用既有測試比對普通派工、普通 test_argv 的文字與 JSON。對合法 browser 請求驗證未接入 runner 時回不可用；以結果 fixture 驗證已進入本輪但未觸發測試時為 not_run 和空 attempts。
+- [x] CLI 和 MCP 的 start／resume 逐項傳入含空白、空字串與字面星號的 argv，Core 收到的完整請求一致。
+- [x] 缺 worktree 或 test_argv、null、空陣列、整條命令字串、非字串元素、空白執行檔名稱和 NUL 均回相同的錯誤欄位。MCP 拒絕字串型別的 browser。
+- [x] 普通派工及 scoped test_argv 保留文字、JSON 和原生請求行為。合法 browser 請求在 runtime 接入前回 `browser_runtime_unavailable`，序列化 `not_run` 與空 attempts。測試結果 fixture 另核對 attempt 退出碼與外層退出碼可獨立表示。[驗收紀錄](ACCEPTANCE.md#task-002) · [CLI／MCP fixture](../../tests/integration/test_browser_contract.py) · [Core 結果 fixture](../../tests/unit/test_worker_contract.py)

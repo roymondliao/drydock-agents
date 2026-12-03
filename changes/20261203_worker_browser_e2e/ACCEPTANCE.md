@@ -83,3 +83,20 @@ git diff --check
 - 一般專案快照選取、實際 kernel 子掛載（含同 filesystem 的 bind）、不同 OCI 引擎及 Docker Desktop 以外的 host／架構。這次驗的是固定輸入的快照拒絕與容器實際 mount table。
 - 原生 File／Edit 等獨立於 shell 的寫入途徑、有效管理政策、不同版本、非 macOS harness，以及 Chromium 自身 sandbox 啟用時的組合。
 - 原生 worker 連到正式 Docker broker、CLI／MCP start/resume、同一 session 撤銷舊入口與取消／逾時回收。TASK-001 已分別取得 shell channel 與 OCI 證據；整合驗收在後續任務。
+
+## TASK-002
+
+以 CLI 子程序與 MCP STDIO Tasks fixture 記錄送達同一個 Core Runner 入口的請求。start 和 resume 都保留含空白的參數、空字串與字面星號。兩個入口的無效欄位與診斷一致。已驗證合法 browser 請求以 `browser_runtime_unavailable` 結束，結果保留 `not_run` 與空 attempts；CLI 退出 1，MCP 以 task 終態交付失敗結果。沒有建立私有 cwd 或啟動 worker。[跨入口測試](../../tests/integration/test_browser_contract.py)
+
+普通派工與既有的 scoped 測試 argv 保留文字和 JSON 行為。省略 browser 或 MCP 傳 `false` 時，結果省略 `browser_test`，原生訊息也只含原有的任務內容。序列化測試驗證測試退出碼與 harness 退出碼互相獨立，且中斷 attempt 可保有 null 退出碼和可用產物。[一般 scoped 回歸](../../tests/integration/test_mcp.py) · [結果型別測試](../../tests/unit/test_worker_contract.py)
+
+```sh
+.venv/bin/python -m pytest -q tests/unit/test_worker_contract.py \
+  tests/integration/test_cli.py::test_cli_start_delivers_directly_without_records \
+  tests/integration/test_browser_contract.py
+
+.venv/bin/python -m pytest -q -rs tests/unit \
+  tests/integration/test_{browser_contract,cli,mcp,resume,worker_io}.py
+```
+
+精準組合 **34 passed**，單元與跨入口回歸 **182 passed**（5 分 6 秒）。另外使用 `compile(..., "exec")` 驗證 fixture 內嵌的 Python `-c` 原始碼。Ruff 0.15.5 lint／format、ty 0.0.78 與 Git diff 檢查通過。本輪為契約驗證，原生與容器的待驗範圍沿用 TASK-001 紀錄。

@@ -12,12 +12,22 @@ FIXTURES = Path(__file__).parent / "fixtures"
 CLI = [
     sys.executable,
     "-c",
-    """
+    r"""
 import os
 from pathlib import Path
 from drydock_agents.core import profiles
+from drydock_agents.core.runner import Runner
 from drydock_agents.interfaces.cli import main
 profiles.account_home = lambda: Path(os.environ["FIXTURE_ACCOUNT_HOME"])
+if request_log := os.environ.get("FIXTURE_CORE_REQUEST_LOG"):
+    run_round = Runner.run
+
+    async def capture_round(self, request, **kwargs):
+        with open(request_log, "a", encoding="utf-8") as log:
+            log.write(request.model_dump_json() + "\n")
+        return await run_round(self, request, **kwargs)
+
+    Runner.run = capture_round
 main()
 """,
 ]

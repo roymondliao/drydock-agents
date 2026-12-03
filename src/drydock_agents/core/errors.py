@@ -109,6 +109,10 @@ _MESSAGES = {
         "The {backend} adapter cannot apply the requested workspace access. No worker was started.",
         "Use a backend that supports the requested access.",
     ),
+    "browser_runtime_unavailable": (
+        "The runner has no isolated browser runtime. No worker was started.",
+        "Use a runner with browser testing enabled to run this request.",
+    ),
     "resume_workspace_unavailable": (
         "The runner could not reuse the original private workspace. No worker was started.",
         "Check the original workspace path, the configured workspace root, and ownership and permissions.",

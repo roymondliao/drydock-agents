@@ -21,6 +21,7 @@ from drydock_agents.core.errors import (
 from drydock_agents.core.execution import run_process
 from drydock_agents.core.profiles import profile_diagnostic, select_profile
 from drydock_agents.core.schemas import (
+    BrowserTestResult,
     ResumeRequest,
     StartRequest,
     Status,
@@ -118,6 +119,7 @@ class Runner:
             web=request.web,
             timeout_s=request.timeout_s,
             host=self.host,
+            browser_test=BrowserTestResult() if request.browser else None,
         )
         worker = asyncio.create_task(
             self._perform(discovery, adapter, result, request, on_backend_selected)
@@ -170,6 +172,16 @@ class Runner:
                     if request.workspace_access is not None
                     else None
                 )
+                if request.browser:
+                    raise WorkerError(
+                        diagnostic(
+                            "browser_runtime_unavailable",
+                            field="browser",
+                            value=True,
+                            backend=result.backend,
+                            layer="browser",
+                        )
+                    )
                 select_profile(
                     result, create=self.host == "mcp" and discovery.enabled is not None
                 )

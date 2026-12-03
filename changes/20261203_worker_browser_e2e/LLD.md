@@ -2,8 +2,8 @@
 
 ## 輸入與輸出
 
-- `StartRequest.browser: bool = False` 由 ResumeRequest 繼承。啟用時要求 `workspace_access.worktree` 和非空 `workspace_access.test_argv`，沿用 strict schema、絕對目錄與 NUL 檢查。用 argv 陣列保留空白與參數邊界。每輪在 Core 內保存不可變副本。CLI 的 start、resume 和 `_run_round` 傳入 `--browser`；MCP 從 `model_json_schema()` 公開同一欄位。[schema](../../src/drydock_agents/core/schemas.py) · [CLI](../../src/drydock_agents/interfaces/cli.py) · [MCP](../../src/drydock_agents/interfaces/mcp_server.py)
-- Core 在 browser 任務的 TaskResult 加入 `browser_test`。每次接受請求就依序建立一筆 attempt。每筆記錄編號、狀態、測試退出碼、日誌位置與可用產物。測試尚未啟動或中斷而無退出碼時，該筆 `exit_code` 為 null。外層 TaskResult.exit_code 記錄的是 harness 的退出碼。
+- `StartRequest.browser: bool = False` 由 ResumeRequest 繼承。啟用時要求 `workspace_access.worktree` 和非空 `workspace_access.test_argv`，沿用 strict schema、絕對目錄與 NUL 檢查。用 argv 陣列保留空白與參數邊界，建立 BrowserRound 時保存不可變副本。CLI 的 start、resume 和 `_run_round` 傳入 `--browser`；MCP 從 `model_json_schema()` 公開同一欄位。[schema](../../src/drydock_agents/core/schemas.py) · [CLI](../../src/drydock_agents/interfaces/cli.py) · [MCP](../../src/drydock_agents/interfaces/mcp_server.py)
+- Core 在 browser 任務的 TaskResult 加入 `browser_test`。每次接受測試請求就依序建立一筆 attempt，包含 `number`、`status`、`exit_code`、`log_path` 與 `artifacts`。測試尚未啟動或中斷而無退出碼時，該筆 `exit_code` 為 null。外層 TaskResult.exit_code 記錄的是 harness 的退出碼。
 - CLI 文字模式把測試摘要寫至 stderr。CLI JSON 和 MCP 使用同一份 Core 結果；只有普通派工省略新增的 browser_test 欄位。MCP 接受派工時可以先回 task handle，main agent 從該 task 的終態讀結果。
 
 以下列出已通過輸入驗證的 browser 任務如何判定結果。「worker 成功」包含原生程序成功及回覆通過 schema 驗證。
@@ -19,6 +19,8 @@
 | Round 逾時或被取消 | 將當時仍在執行的 attempt 定案為 `timed_out` 或 `cancelled` | 走既有 timeout／Tasks 取消流程。取消後依協定可取得的終態與本機已保存日誌驗收。 |
 
 輸入無效時沿用既有 validation error。Runner 的失敗清理會清除 structured_response，因此 browser_test 應從 Core 獨立序列化。[結果收集](../../src/drydock_agents/core/runner.py)
+
+TASK-002 期間，Core 解析已驗證的工作目錄後以 `browser_runtime_unavailable` 結束 browser 派工。CLI JSON 與 MCP 終態結果的 `browser_test` 為 `{"status":"not_run","attempts":[]}`。CLI 退出 1，文字模式將測試摘要寫至 stderr。此準備檢查在 profile、私有 cwd 和原生程序建立之前執行，供後續 BrowserRound 接線替換。
 
 ### test_argv 契約
 

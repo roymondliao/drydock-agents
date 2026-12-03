@@ -311,15 +311,21 @@ async def test_scoped_cli_and_mcp_use_same_argv_and_preserve_binding(
 
         async def task(operation, worktree, **bind):
             handle = await mcp.call_task(
-                operation, task=PROMPT, workspace_access=access(worktree), **bind
+                operation,
+                task=PROMPT,
+                browser=False,
+                workspace_access=access(worktree),
+                **bind,
             )
             result = (await mcp.terminal(handle))["result"]["structuredContent"]
             assert result["status"] == "completed", result
+            assert "browser_test" not in result
             return result
 
         second = await task("resume", b, **binding(first))
         third = await task("start", a, backend="claude")
     fourth = cli("resume", b, binding=binding(third))
+    assert "browser_test" not in first and "browser_test" not in fourth
     assert binding(first) == binding(second)
     assert binding(third) == binding(fourth)
     assert first["workspace"] != third["workspace"]
