@@ -5,7 +5,6 @@ from drydock_agents.adapters.codex.output import parse_jsonl_result
 from drydock_agents.adapters.codex.plugins.browser import require_browser_version
 from drydock_agents.adapters.codex.plugins.web import web_search_mode
 from drydock_agents.adapters.codex.workspace_access import (
-    SCOPED_VERSION,
     require_scoped_version,
     round_workspace_args,
 )
@@ -139,7 +138,7 @@ class CodexAdapter(Adapter):
         browser: BrowserBinding | None = None,
     ) -> tuple[Command, dict]:
         if browser is not None:
-            require_browser_version(task, SCOPED_VERSION)
+            require_browser_version(task)
             workspace_access = browser_workspace(task, cwd, workspace_access, browser)
         if workspace_access is not None:
             require_scoped_version(task)

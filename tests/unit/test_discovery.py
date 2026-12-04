@@ -73,3 +73,26 @@ def test_model_snapshot_distinguishes_missing_and_explicitly_empty_efforts():
     ]["models"]
     assert models.get("unknown-model") is None
     assert models.get("fixed-model") == []
+
+
+@pytest.mark.asyncio
+async def test_discovery_reports_feature_compatibility_after_upgrade(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr("drydock_agents.core.harness_support.sys.platform", "darwin")
+    install(tmp_path, "codex", "echo 'codex-cli 0.174.0'")
+    install(tmp_path, "agy", "echo 'agy 1.5.24'")
+    install(tmp_path, "claude", "echo '2.1.336 (Claude Code)'")
+    discovery = Discovery(BACKENDS)
+    for info in await discovery.list_backends():
+        assert info.available
+        assert info.feature_support == {"workspace_access": True, "browser": True}
+    install(tmp_path, "codex", "echo 'codex-cli 0.175.0'")
+    codex = await discovery.find("codex")
+    assert codex.available  # General dispatch is not version-gated.
+    assert codex.feature_support == {"workspace_access": False, "browser": False}
+    install(tmp_path, "codex", "echo 'unrecognized output'")
+    assert not any((await discovery.find("codex")).feature_support.values())
+    (tmp_path / "claude").unlink()
+    assert not any((await discovery.find("claude")).feature_support.values())

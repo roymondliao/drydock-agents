@@ -8,9 +8,8 @@ from drydock_agents.core.browser.policy import (
     unsupported_browser,
 )
 from drydock_agents.core.browser.round import BrowserBinding
+from drydock_agents.core.harness_support import supported_versions, supports
 from drydock_agents.core.schemas import TaskResult
-
-VERIFIED_VERSION = "1.5.22"
 
 
 def browser_rules(
@@ -18,10 +17,12 @@ def browser_rules(
     binding: BrowserBinding,
     existing_allow: tuple[str, ...],
 ) -> tuple[tuple[str, ...], tuple[str, ...], dict]:
-    if sys.platform != "darwin" or task.version != VERIFIED_VERSION:
+    if not supports("agy", "browser", task.version, platform=sys.platform):
         raise unsupported_browser(
             task,
-            f"Agy {task.version or 'version unknown'} has no verified browser policy.",
+            f"Agy {task.version or 'version unknown'} on {sys.platform} "
+            f"is outside the browser support policy. "
+            f"Supported versions on macOS: {supported_versions('agy', 'browser')}.",
         )
     for rule in existing_allow:
         category, _, target = rule.strip().partition("(")

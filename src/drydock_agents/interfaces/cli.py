@@ -213,7 +213,7 @@ def init() -> None:
 def backends(
     as_json: bool = typer.Option(False, "--json", help="Write machine-readable JSON."),
 ) -> None:
-    """Report installed harnesses, known versions, and dispatch availability."""
+    """Report harness versions, dispatch availability, and feature compatibility."""
 
     def operation() -> int:
         runner = _runner("cli")
@@ -221,7 +221,15 @@ def backends(
         if as_json:
             _json([result.model_dump(mode="json") for result in results])
         else:
-            table = Table("Backend", "Executable", "Version", "Enabled", "Status")
+            table = Table(
+                "Backend",
+                "Executable",
+                "Version",
+                "Enabled",
+                "Status",
+                "Workspace access",
+                "Browser",
+            )
             for result in results:
                 status = (
                     "available"
@@ -235,6 +243,8 @@ def backends(
                     version,
                     "yes" if result.enabled else "no",
                     status,
+                    "yes" if result.feature_support.get("workspace_access") else "no",
+                    "yes" if result.feature_support.get("browser") else "no",
                 )
             out.print(table)
         return 0

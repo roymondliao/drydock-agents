@@ -21,6 +21,7 @@ from drydock_agents.core.errors import WorkerError
 from drydock_agents.core.schemas import Status, TaskResult, WorkspaceAccess
 
 VERSIONS = {"codex": "0.172.0", "claude": "2.1.335", "agy": "1.5.22"}
+LOCAL_VERSIONS = {"codex": "0.174.0", "claude": "2.1.336", "agy": "1.5.24"}
 
 
 @pytest.fixture
@@ -74,14 +75,17 @@ def task_for(backend, *, web=False, profile=None):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("backend", VERSIONS)
+@pytest.mark.parametrize("local_versions", [False, True])
 @pytest.mark.parametrize("session_id", [None, "prior-session"])
 @pytest.mark.parametrize("web", [False, True])
 @pytest.mark.parametrize("browser", [False, True])
 async def test_browser_policy_composes_with_web_and_resume(
-    browser_paths, monkeypatch, backend, session_id, web, browser
+    browser_paths, monkeypatch, backend, session_id, web, browser, local_versions
 ):
     cwd, profile, access, binding = browser_paths
     task = task_for(backend, web=web, profile=profile)
+    if local_versions:
+        task.version = LOCAL_VERSIONS[backend]
     options = {"session_id": session_id, "workspace_access": access}
     if browser:
         options["browser"] = binding
@@ -276,3 +280,22 @@ def test_agy_browser_verifies_effective_non_global_groups():
     groups[0]["allow"] = ["command(*)"]
     with pytest.raises(ValueError, match="non-global"):
         _global_rules(json.dumps(data).encode(), include_allow=True, browser=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "backend,version", [("codex", "0.175.0"), ("claude", "2.2.0"), ("agy", "1.6.0")]
+)
+async def test_browser_adapters_reject_unlisted_minor(browser_paths, backend, version):
+    cwd, profile, access, binding = browser_paths
+    task = task_for(backend, profile=profile)
+    task.version = version
+    options = {"workspace_access": access, "browser": binding}
+    with pytest.raises(WorkerError) as error:
+        if backend == "codex":
+            await codex.CodexAdapter().prepare_command(task, cwd, **options)
+        elif backend == "claude":
+            ClaudeAdapter().command(task, cwd, **options)
+        else:
+            agy.AgyAdapter().command(task, cwd, **options)
+    assert error.value.error.code == "browser_policy_unavailable"

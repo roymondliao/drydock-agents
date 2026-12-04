@@ -1,0 +1,24 @@
+# Compatibility policy, matched by major.minor; all patch releases are accepted.
+# Adding a minor enables the feature; it does not record native verification.
+# General dispatch has no version gate. Feature-specific native policy checks remain.
+
+[backend.agy.browser]
+minors = ["1.5"]
+platforms = ["darwin"]
+
+[backend.agy.workspace_access]
+minors = ["1.5"]
+
+[backend.claude.browser]
+minors = ["2.1"]
+platforms = ["darwin"]
+
+[backend.claude.workspace_access]
+unrestricted = true
+
+[backend.codex.browser]
+minors = ["0.172", "0.174"]
+platforms = ["darwin"]
+
+[backend.codex.workspace_access]
+minors = ["0.172", "0.174"]

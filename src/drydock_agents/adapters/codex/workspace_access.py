@@ -13,18 +13,19 @@ from drydock_agents.core.adapter import Command, unsupported_workspace_access
 from drydock_agents.core.browser.policy import unsupported_browser
 from drydock_agents.core.browser.round import BrowserBinding
 from drydock_agents.core.execution import run_process
+from drydock_agents.core.harness_support import supported_versions, supports
 from drydock_agents.core.profiles import profile_command
 from drydock_agents.core.schemas import TaskResult, WorkspaceAccess
 
-SCOPED_VERSION = "0.172.0"
 QUERY_ERRORS = (AttributeError, KeyError, OSError, TypeError, ValueError, TimeoutError)
 
 
 def require_scoped_version(task: TaskResult) -> None:
-    if task.version != SCOPED_VERSION:
+    if not supports("codex", "workspace_access", task.version):
         raise unsupported_workspace_access(
             task,
-            f"Codex {task.version or 'version unknown'} has no verified scope restoration.",
+            f"Codex {task.version or 'version unknown'} is outside the workspace access support policy. "
+            f"Supported versions: {supported_versions('codex', 'workspace_access')}.",
         )
 
 
@@ -202,7 +203,9 @@ async def round_workspace_args(
     config_args: tuple[str, ...],
     browser: BrowserBinding | None = None,
 ) -> tuple[str, ...]:
-    if task.version != SCOPED_VERSION or (access is None and session_id is None):
+    if not supports("codex", "workspace_access", task.version) or (
+        access is None and session_id is None
+    ):
         return ()
 
     name = f"drydock-workspace-{sha256(os.fsencode(cwd)).hexdigest()[:24]}"

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from drydock_agents.core.adapter import Adapter, Command
 from drydock_agents.core.execution import run_process
+from drydock_agents.core.harness_support import FEATURES, supports
 from drydock_agents.core.profiles import profile_command
 from drydock_agents.core.errors import (
     WorkerError,
@@ -94,6 +95,10 @@ class Discovery:
         info = self._locate(backend)
         if info.executable is not None:
             info.version = await self.version(info.executable)
+        info.feature_support = {
+            feature: info.installed and supports(backend, feature, info.version)
+            for feature in FEATURES
+        }
         return info
 
     async def version(
