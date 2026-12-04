@@ -35,21 +35,25 @@ Options apply only to the round that carries them, both on `start` and on `resum
 | Need | CLI | MCP |
 | --- | --- | --- |
 | Model or effort the user asked for | `--model`, `--effort` | `model`, `effort` |
-| Web tools, if native policy allows them | `--web` | `web` |
 | Longer round (900 s default, 300 s steps) | `--timeout-s` | `timeout_s` |
 | Work in an authorized checkout | `--worktree` | `workspace_access.worktree` |
 | Writable scratch space as `TMPDIR` | `--temp-dir` | `workspace_access.temp_dir` |
 | Read and execute an external runtime | `--runtime-dir` (repeat) | `workspace_access.runtime_dirs` |
 | Permit one exact command | `--test-argv-json` | `workspace_access.test_argv` |
-| Run the project's browser test | `--browser` | `browser` |
 
 All paths must be existing absolute directories. When using a worktree, also name its path in `task`. The worker's private workspace stays its session binding.
 
 - **Runtimes:** if a virtual-environment interpreter links outside the checkout, resolve the link and grant only the runtime directory it needs.
 - **Tests:** put the exact command and working directory in `task`. Pass the argv when the backend needs permission for that command.
-- **Browser tests:** use only when the user authorizes them. Drydock runs the project's test argv in the real worktree with the runner's host permissions, which also runs code the worker just changed. Details: [CLI](reference/cli.md#browser-tests) · [MCP](reference/mcp.md#browser-tests).
 
 If the runner returns `workspace_access_unsupported` or `tool_permission_denied`, use the error's `field` and `detail` to find the affected path or command. Keep any new grant within the authorized scope.
+
+### Optional features
+
+Two features open extra capability for one round. Both are off by default. Enable each only when its condition below holds, and enable it again on each `resume` that needs it. They are independent: web access does not affect the browser test, and the browser test does not give the worker web tools.
+
+- **Web access:** gives the worker web tools such as page fetch and search, within the native harness policy. Use it when the user asks for web access, or the task needs current external information and the user allows it. How to enable: [CLI](reference/cli.md#web-access) · [MCP](reference/mcp.md#web-access).
+- **Browser test:** Drydock runs the project's own test command in the real worktree with the runner's host permissions. The worker triggers it, fixes code, and runs it again, so this also runs code the worker just changed. Use it only when the user authorizes running the project's browser or end-to-end test as part of the task. How to enable: [CLI](reference/cli.md#browser-tests) · [MCP](reference/mcp.md#browser-tests).
 
 ## 5. Dispatch and wait
 
@@ -69,6 +73,6 @@ For a request such as "ask the same worker which design is easier to test", use 
 
 - the follow-up question;
 - new facts or changed requirements from this conversation that affect the round;
-- this round's options from step 4. Omitted worktree options fall back to the backend's baseline permissions.
+- this round's options and optional features from step 4. Omitted worktree options fall back to the backend's baseline permissions.
 
 When correcting an answer, name the specific gap and what would resolve it.

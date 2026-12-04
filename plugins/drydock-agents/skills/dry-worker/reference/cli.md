@@ -48,9 +48,22 @@ Monitor stdout, stderr, and the process exit code.
 - **Failure:** read `error.code`, `error.field`, `error.detail`, and `error.remedy` when present, and any raw or partial text in `response`. `incomplete` covers cases such as an invalid response format or a timeout. `execution_failed` marks an execution failure. `workspace_access_unsupported` names a combination the native harness cannot provide.
 - **Interrupted observation:** inspect whatever outcome is available before considering a new dispatch.
 
+## Web access
+
+When to use it: [Optional features](../SKILL.md#optional-features). Add `--web` to `start` or `resume` for the round that needs it:
+
+```sh
+printf '%s' 'Summarize the changes in the latest release notes of the project.' |
+  dry-worker start --backend "$backend" --web --json
+```
+
+`--web` changes only the worker's tools. The native harness policy still decides which requests are allowed. The result's `web` and `permissions.web` fields report the setting for the round. Check the worker's tool results to see whether a fetch or search actually ran.
+
 ## Browser tests
 
-Use `--browser` only when the user authorizes running the project's browser test with the runner's host permissions. Pass the existing absolute worktree and the project's real test argv:
+When to use it: [Optional features](../SKILL.md#optional-features). Before dispatch, check that `feature_support.browser` is true for the backend in `dry-worker backends --json`.
+
+Add `--browser` together with the existing absolute `--worktree` and the project's real test argv in `--test-argv-json`. A request with `--browser` but without either one is rejected before launch. The runner appends the launcher command to the task, so the task only needs to say what to fix or verify:
 
 ```sh
 cd /projects/service
@@ -67,7 +80,7 @@ The runner uses the real checkout as the working directory and gives the native 
 
 - **Prerequisites:** install the project's dependencies and browser first. Confirm that the calling environment allows the filesystem, subprocess, and network access the test needs.
 - **Paths:** the test command and URL come from the project. An executable such as `./.venv/bin/python` is relative to the worktree.
-- **Scope:** `--temp-dir` and `--runtime-dir` apply to the native worker, not to the test. `--web` changes only the worker's tools.
+- **Scope:** `--temp-dir` and `--runtime-dir` apply to the native worker, not to the test. The test's network access comes from the runner's environment, not from `--web`.
 - **Artifacts:** to have Drydock list a test's reports, have the project write them to `DRY_WORKER_BROWSER_ARTIFACTS`. Existing project output paths and services outside the attempt's process group keep their own lifecycle.
 
 ### Browser test results
@@ -76,7 +89,8 @@ Read `browser_test.attempts` for each attempt's `exit_code`, `log_path`, and `ar
 
 - A test killed by a signal reports `128 + signal`, in both the launcher and the attempt JSON.
 - An attempt interrupted by round cancellation or timeout can have a null exit code.
-- The round fails when the worker reply is valid but has no attempt, or when the final test fails.
+- The round fails when the worker reply is valid but has no attempt (`browser_test_not_run`), when the final test fails (`browser_test_failed`), or when it does not finish normally (`browser_test_error`).
+- `browser_cleanup_failed` means the runner could not finish cleaning up the test's process group.
 - `browser_runtime_unavailable` means preparation failed, for example a missing executable.
 - `browser_policy_unavailable` means the native policy could not be verified or is unsupported for the installed harness version. Check `feature_support.browser` in `dry-worker backends --json`.
 - A browser that fails to launch inside the project test leaves its diagnostics in that attempt's log.

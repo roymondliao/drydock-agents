@@ -40,9 +40,25 @@ When Tasks support is unknown, try the call once. A returned handle means the ro
 - **Error `-32021`:** the request was refused before launch. If the user allows CLI fallback, send the same request through the [background CLI](cli.md). Otherwise, report the refusal.
 - **Lost connection after acceptance:** report the unknown outcome and let the user decide whether to send another round.
 
+## Web access
+
+When to use it: [Optional features](../SKILL.md#optional-features). Send `web: true` in the `start` or `resume` arguments for the round that needs it:
+
+```json
+{
+  "backend": "claude",
+  "task": "Summarize the changes in the latest release notes of the project.",
+  "web": true
+}
+```
+
+`web` changes only the worker's tools. The native harness policy still decides which requests are allowed. The terminal result's `web` and `permissions.web` fields report the setting for the round. Check the worker's tool results to see whether a fetch or search actually ran.
+
 ## Browser tests
 
-Use this only when the user authorizes a browser test and the tool schema advertises `browser`. Send `browser: true` with the real worktree and the project's test argv:
+When to use it: [Optional features](../SKILL.md#optional-features). Before dispatch, check that the tool schema advertises `browser` and that `list_backends` reports `feature_support.browser` as true for the backend.
+
+Send `browser: true` together with `workspace_access.worktree` and the project's real `workspace_access.test_argv`. A request with `browser` but without either one is rejected before launch. The runner appends the launcher command to the task, so the task only needs to say what to fix or verify:
 
 ```json
 {
