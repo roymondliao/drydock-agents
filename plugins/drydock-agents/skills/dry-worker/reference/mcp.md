@@ -1,25 +1,25 @@
 # Dispatch through MCP
 
+The option table in [SKILL.md](../SKILL.md#4-set-this-rounds-options) maps each need to its MCP field. This page covers the call sequence.
+
 ## Select workers for a new conversation
 
-Inspect the tools the server publishes. If it offers `get_worker_selection` and `configure_workers`, call the read-only `get_worker_selection`. Use `list_backends` for versions and availability diagnostics. Older servers publish just `list_backends`, `start`, and `resume`; use their `list_backends` directly.
+Call the read-only `get_worker_selection`. Use `list_backends` for harness versions, availability diagnostics, and `feature_support` such as `browser` and `workspace_access`.
 
-- For a disk selection or process environment override, use the effective list. An explicit empty list disables all workers.
-- For `selection_source=unset`, call the foreground `configure_workers` once. The host presents the form and carries the user's answer back on the original call. Let the user make the choice. Wait for `status=configured` and use its effective `enabled_backends`.
-- On decline or cancellation, stop this round, including CLI fallback. For other unsuccessful outcomes, report the diagnostic and remedy. If the host cannot present or complete the form, direct the user to run `dry-worker init` in their terminal.
+- **Disk selection or process environment override:** use the effective list. An explicit empty list disables all workers.
+- **`selection_source=unset`:** call the foreground `configure_workers` once. The host shows a form and returns the user's choice on the same call. Let the user choose. Wait for `status=configured` and use its effective `enabled_backends`.
+- **Decline or cancellation:** stop this round, including any CLI fallback.
+- **Other unsuccessful outcomes:** report the diagnostic and remedy. If the host cannot show or complete the form, ask the user to run `dry-worker init` in their terminal.
 
 ## Start or resume
 
-For a new round, call `start` with `backend` and `task`. For a follow-up, call `resume` with the previous result's `backend`, `session_id`, and `workspace`, plus just the new question as `task`. Resume skips first-use configuration.
-
-When the tool schema advertises `context` and `requirements`, use those optional fields for relevant background and an ordered array of requirements for this round. With older tool schemas, include that information in `task`.
-
-When the schema advertises `workspace_access`, use it for authorized access to existing absolute directories during this round. For example, a `start` request can carry:
+For a new round, call `start` with `backend`, `task`, and any `context`, `requirements`, and round options:
 
 ```json
 {
   "backend": "agy",
   "task": "Run .venv/bin/python -m pytest from /projects/service and report the test exit code.",
+  "requirements": ["Report the exact command and its exit code"],
   "workspace_access": {
     "worktree": "/projects/service",
     "temp_dir": "/scratch/service-tests",
@@ -29,19 +29,20 @@ When the schema advertises `workspace_access`, use it for authorized access to e
 }
 ```
 
-On resume, retain the original private workspace binding and submit the access required for the new round. Read the native tool evidence to confirm permissions and tests.
+For a follow-up, call `resume` with the previous result's `backend`, `session_id`, and `workspace`, the new question as `task`, and this round's options. The private workspace binding stays the same.
 
-When Tasks capability is unknown, try the requested operation once. A returned handle means the round was accepted. Follow that handle using the host's Tasks support through completion, failure, or cancellation. Read the worker's answer, declared artifact paths, and native binding from the terminal result. `structured_response` contains `answer` and `artifacts` on success. The legacy `response` field carries the answer or any available raw or partial text on failure. Review `error.category`, `error.code`, `error.field`, `error.detail`, and `error.remedy` when present.
+## Follow the task
 
-Once the worker enters preparation, `tasks/get` includes a `statusMessage` such as `Backend: Codex` in each `working` response. In Claude Code, open `/tasks` and select the running task to see the backend in its status line. The final result includes the backend identifier and the native binding for resume. [Claude Code MCP task status](https://code.claude.com/docs/en/mcp#report-status-results-and-questions)
+When Tasks support is unknown, try the call once. A returned handle means the round was accepted. Follow it through the host's Tasks support until completion, failure, or cancellation.
 
-Error `-32021` means the request was refused before launch. If the user permits CLI fallback, carry the same request to the [background CLI](cli.md). For MCP-only work, report the refusal. If the connection is lost after acceptance, report the unknown outcome and let the user decide whether to send another round.
+- **Progress:** once the worker enters preparation, each `working` response from `tasks/get` carries a `statusMessage` such as `Backend: Codex`. In Claude Code, open `/tasks` and select the running task to see it. [Claude Code MCP task status](https://code.claude.com/docs/en/mcp#report-status-results-and-questions)
+- **Terminal result:** check `structuredContent.status` and `error` for the outcome. On success, `structured_response` holds `answer` and `artifacts`. The result also carries the `backend` and the native binding for `resume`. On failure, read `error.category`, `error.code`, `error.field`, `error.detail`, and `error.remedy` when present, plus any raw or partial text in `response`.
+- **Error `-32021`:** the request was refused before launch. If the user allows CLI fallback, send the same request through the [background CLI](cli.md). Otherwise, report the refusal.
+- **Lost connection after acceptance:** report the unknown outcome and let the user decide whether to send another round.
 
 ## Browser tests
 
-When the user authorizes a browser test and the tool advertises `browser`, send the project's argv array and real worktree. The stdio server inherits the host application's permissions and environment. It needs access to the checkout, dependencies, browser and test URL. Launching the server from a desktop host can give it a different PATH or permission set than an interactive shell. [Host prerequisites and CLI example](cli.md#browser-tests)
-
-Call `start` with:
+Use this only when the user authorizes a browser test and the tool schema advertises `browser`. Send `browser: true` with the real worktree and the project's test argv:
 
 ```json
 {
@@ -55,6 +56,13 @@ Call `start` with:
 }
 ```
 
-For `resume`, add the exact `session_id` and `workspace` from the prior result, retain its `backend`, and send the new task and current round's browser options. Follow the Tasks handle to its terminal result. Check `structuredContent.status` and `error` for the dispatch outcome, then inspect `browser_test.attempts` for test exit codes, logs and traces. A cancelled task can retain local artifacts from its completed attempts. Browser policy and runtime diagnostics apply equally to CLI and MCP.
+The stdio server inherits the host application's permissions and environment. It needs access to the checkout, dependencies, browser, and test URL. A server launched from a desktop host can have a different PATH or permission set than an interactive shell. [Host prerequisites](cli.md#browser-tests)
 
-A test terminated by a signal uses `128 + signal` in the launcher and in attempt JSON. An attempt interrupted by round cancellation or timeout can have a null exit code.
+On `resume`, send the same browser options again for the new round. Read `browser_test.attempts` for each attempt's exit code, log, and traces. A cancelled task can keep local artifacts from its completed attempts. Exit codes and failure diagnostics are the same as on the CLI: [Browser test results](cli.md#browser-test-results).
+
+## Older servers
+
+- A server without `get_worker_selection` and `configure_workers` publishes only `list_backends`, `start`, and `resume`. Use its `list_backends` directly.
+- A tool schema without `context` and `requirements` takes that information inside `task`.
+- A tool schema without `workspace_access` or `browser` does not support those options.
+- `response` alone carries the answer when `structured_response` is absent.

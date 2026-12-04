@@ -1,28 +1,27 @@
 # Dispatch through the background CLI
 
-Use the host's shell to run `dry-worker backends --json`. Check that the requested backend is enabled and available. If its dedicated profile needs authentication, pass the diagnostic and setup instructions to the user. The user runs interactive `dry-worker init` in their terminal.
+The option table in [SKILL.md](../SKILL.md#4-set-this-rounds-options) maps each need to its CLI flag. This page covers the commands and output.
 
-Run the chosen command in the host's background execution facility. Supply the task as UTF-8 stdin and close stdin when the message is complete. For a shell that already holds the text in a variable, use:
+## Check the backend
+
+Run `dry-worker backends --json`. Check that the chosen backend is `enabled` and `available`, and read `feature_support` before using `--worktree` or `--browser`. If its profile needs authentication or setup, give the user the `reason` and `remedy`. The user runs the interactive `dry-worker init` in their own terminal.
+
+## Start a round
+
+Run the command in the host's background execution facility. Write the task to stdin as UTF-8 and close stdin when the message is complete:
 
 ```sh
 printf '%s' "$task" | dry-worker start --backend "$backend" --json
 ```
 
-Use `--input-format json` on a runner that advertises it to pass a UTF-8 JSON object with a required `task`, optional `context`, and optional ordered `requirements` array of strings. `--json` selects output format independently. Plain stdin can contain any task text, including JSON examples.
+To pass `context` and `requirements`, add `--input-format json` and send a JSON object with a required `task`, an optional `context`, and an optional ordered `requirements` array of strings. `--json` controls only the output format. With the default text input, stdin can hold any text, including JSON examples.
 
 ```sh
 printf '%s' '{"task":"Compare the two designs","context":"Both services run for one week","requirements":["List two compatibility risks"]}' |
   dry-worker start --backend "$backend" --input-format json --json
 ```
 
-To continue, use the native binding fields from the previous result and supply only the follow-up text:
-
-```sh
-printf '%s' "$followup" | dry-worker resume --backend "$backend" \
-  --session-id "$session_id" --workspace "$workspace" --json
-```
-
-Both `start` and `resume` accept absolute directory options. Use `--worktree` for the checkout, `--temp-dir` for writable scratch space and one `--runtime-dir` per authorized external runtime. Use `--test-argv-json` for a JSON array containing an executable and its arguments.
+Add the round options from the table. Create the directories before dispatch:
 
 ```sh
 printf '%s' 'Run .venv/bin/python -m pytest from /projects/service and report the test exit code.' |
@@ -31,15 +30,27 @@ printf '%s' 'Run .venv/bin/python -m pytest from /projects/service and report th
     --test-argv-json '[".venv/bin/python","-m","pytest"]'
 ```
 
-Prepare the directories before dispatch. On resume, keep `--workspace` from the previous result and pass the current round's options separately. Read `workspace_access_unsupported` details for unavailable native combinations.
+## Resume
 
-Monitor stdout, stderr, and the process exit code. Success includes `structured_response` with `answer` and an `artifacts` array of worker-declared paths. The legacy `response` field and the default text output still carry the complete answer. On failure, read `error.code`, `error.field`, `error.detail`, and `error.remedy` when present, along with any raw or partial response. `incomplete` covers cases such as invalid response format or timeout. `execution_failed` identifies an execution failure. Inspect the available outcome before considering a new dispatch after interrupted observation.
+Pass the native binding from the previous result and only the follow-up text. Add this round's options separately; `--workspace` is the binding, not an access grant.
 
-In text mode, `start` and `resume` write one line such as `Backend: Claude Code` to stderr as soon as the selected worker enters preparation. With `--json`, add `--progress` to see that line on stderr. Stdout still contains a single final JSON object, and diagnostics still go to stderr.
+```sh
+printf '%s' "$followup" | dry-worker resume --backend "$backend" \
+  --session-id "$session_id" --workspace "$workspace" --json
+```
+
+## Read the result
+
+Monitor stdout, stderr, and the process exit code.
+
+- **Progress:** in text mode, `start` and `resume` write one line such as `Backend: Claude Code` to stderr when the worker enters preparation. With `--json`, add `--progress` to get that line. Stdout still holds one final JSON object, and diagnostics still go to stderr.
+- **Success:** `structured_response` holds `answer` and an `artifacts` array of worker-declared paths. Text output carries the complete answer.
+- **Failure:** read `error.code`, `error.field`, `error.detail`, and `error.remedy` when present, and any raw or partial text in `response`. `incomplete` covers cases such as an invalid response format or a timeout. `execution_failed` marks an execution failure. `workspace_access_unsupported` names a combination the native harness cannot provide.
+- **Interrupted observation:** inspect whatever outcome is available before considering a new dispatch.
 
 ## Browser tests
 
-Use `--browser` when the user authorizes running the project's browser test with the runner's host permissions. Pass the existing absolute worktree and the project's actual argv. The runner inherits its launch environment, uses the real checkout as cwd, and makes that round's launcher available to the native worker. The project can use its existing dependencies, browser cache, and a host loopback service. Confirm that the calling environment permits the required filesystem, subprocess, and network access.
+Use `--browser` only when the user authorizes running the project's browser test with the runner's host permissions. Pass the existing absolute worktree and the project's real test argv:
 
 ```sh
 cd /projects/service
@@ -52,8 +63,25 @@ printf '%s\n' 'Verify the follow-up change.' |
     --browser --worktree "$PWD" --test-argv-json '["pnpm","run","test:e2e"]' --json
 ```
 
-The test command and URL come from the project. An executable such as `./.venv/bin/python` is relative to the worktree. Install the project's dependencies and browser before dispatch. `--temp-dir` and `--runtime-dir` apply to native worker access. The test uses the runner's environment.
+The runner uses the real checkout as the working directory and gives the native worker that round's launcher. The test inherits the runner's launch environment, so it can use the project's dependencies, browser cache, and a host loopback service.
 
-Read `browser_test.attempts` for each test's `exit_code`, `log_path`, and `artifacts`. The launcher and attempt JSON both use the shell status `128 + signal` for a test killed by a signal. Runner cancellation and timeout can leave the attempt's exit code null. The top-level exit code belongs to the native harness. For attempt-specific collection, have the project write reports to `DRY_WORKER_BROWSER_ARTIFACTS`. Existing project output paths and services outside the attempt's process group keep their own lifecycle.
+- **Prerequisites:** install the project's dependencies and browser first. Confirm that the calling environment allows the filesystem, subprocess, and network access the test needs.
+- **Paths:** the test command and URL come from the project. An executable such as `./.venv/bin/python` is relative to the worktree.
+- **Scope:** `--temp-dir` and `--runtime-dir` apply to the native worker, not to the test. `--web` changes only the worker's tools.
+- **Artifacts:** to have Drydock list a test's reports, have the project write them to `DRY_WORKER_BROWSER_ARTIFACTS`. Existing project output paths and services outside the attempt's process group keep their own lifecycle.
 
-A valid worker reply with no attempt or an unsuccessful final test fails the round. `browser_runtime_unavailable` identifies a preparation failure such as a missing executable. `browser_policy_unavailable` identifies an unverifiable or unsupported native policy. A browser that fails to launch inside the project test leaves diagnostics in that attempt's log. Verified macOS harness versions are Codex 0.172.0, Claude Code 2.1.335, and Agy 1.5.22. `--web` only changes native worker tools.
+### Browser test results
+
+Read `browser_test.attempts` for each attempt's `exit_code`, `log_path`, and `artifacts`. The top-level `exit_code` belongs to the native harness.
+
+- A test killed by a signal reports `128 + signal`, in both the launcher and the attempt JSON.
+- An attempt interrupted by round cancellation or timeout can have a null exit code.
+- The round fails when the worker reply is valid but has no attempt, or when the final test fails.
+- `browser_runtime_unavailable` means preparation failed, for example a missing executable.
+- `browser_policy_unavailable` means the native policy could not be verified or is unsupported for the installed harness version. Check `feature_support.browser` in `dry-worker backends --json`.
+- A browser that fails to launch inside the project test leaves its diagnostics in that attempt's log.
+
+## Older runners
+
+- A runner without `--input-format` takes `context` and `requirements` inside the task text.
+- `response` alone carries the answer when `structured_response` is absent.

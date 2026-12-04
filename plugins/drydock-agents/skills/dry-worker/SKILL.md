@@ -1,45 +1,74 @@
 ---
 name: dry-worker
-description: Delegates tasks to workers running through local native agent harnesses (Claude Code, Codex, or agy). Each worker approximates dry mode by limiting custom context and tools where its harness supports it. Use when the user asks to delegate through Drydock, send a task to a dry-mode worker, or ask the same worker a follow-up.
+description: Delegates a task to a dry-mode worker, a fresh Claude Code, Codex, or agy (Antigravity) session started through Drydock with minimal custom context and tools, and resumes that worker for follow-ups. Use when the user asks to delegate through Drydock or dry-worker, send work to Codex, Claude Code, or agy as a separate worker, get an independent second opinion, or ask the same worker a follow-up question. Inside a worker, do not use this skill; complete the assigned task directly.
 ---
 
 # Delegate a task with Drydock
 
-Run this workflow from the main agent. For a follow-up to an existing worker, go directly to **Resume a conversation**. Inside a worker, complete the assigned task directly.
+Run this workflow from the main agent. For a follow-up to an existing worker, go to [Resume a worker](#resume-a-worker).
 
-## Choose the dispatch path
+## 1. Choose the dispatch path
 
-- **MCP configured:** Read the [MCP reference](reference/mcp.md) for discovery, first-use worker selection, and background Tasks. When Tasks support is unknown, try the requested MCP operation once. Follow any returned handle. Only a pre-launch refusal with `-32021` permits switching to the background CLI, and only when fallback is authorized.
-- **CLI dispatch:** Read the [CLI reference](reference/cli.md) for background execution, UTF-8 stdin, result collection, and exit diagnostics.
+- **MCP:** use it when the `dry-worker` MCP tools are available. Read the [MCP reference](reference/mcp.md) before the first call.
+- **Background CLI:** use it when the MCP tools are not available, or as an authorized fallback. Read the [CLI reference](reference/cli.md) before the first call.
 
-## Start a conversation
+When MCP Tasks support is unknown, try the MCP call once. Only error `-32021`, a refusal before launch, permits switching to the CLI, and only when the user allows the fallback.
 
-Write `task` so a worker opening a fresh session can tell what the user wants back. A standalone question is enough when it contains everything needed. Resolve references such as “the second proposal” by including the relevant excerpt or pointing to a file the worker can read from its workspace. Use `context` for facts and decisions the work depends on, and `requirements` for the user's constraints and acceptance criteria. Leave unrelated conversation history out. If a missing fact would materially change the deliverable, clarify it with the user before dispatch.
+## 2. Choose the backend
 
-Choose one available, enabled backend that matches the task. Honor a specified backend; if unavailable, report why and stop. An empty enabled list disables all workers. Pass model and effort only when explicitly requested for this round. The runner uses each saved Drydock preference when its option is omitted and falls back to the native profile default. Enable web only when requested and allowed by native policy.
+Pick one backend that is enabled, available, and suited to the task. Honor a backend the user names. If it is unavailable, report the reason and stop. An empty enabled list means the user has disabled all workers. Each reference shows how to read the list and how to run first-use selection.
 
-## Grant worktree access for this round
+## 3. Write the request
 
-Pass the authorized checkout as an existing absolute directory using `--worktree` on the CLI or `workspace_access.worktree` in MCP. Include the checkout path in the task so the worker knows where to work while its private workspace remains the session binding.
+The worker starts a fresh session and sees nothing from this conversation.
 
-Add a writable scratch directory when the task needs a specific `TMPDIR`. If a virtual-environment interpreter points outside the checkout, resolve the symlink and request the specific runtime directory needed for read and execution. For tests, put the exact command and working directory in the task. Supply the executable and argument array when the backend needs permission for a specific command. [CLI options](reference/cli.md) · [MCP fields](reference/mcp.md)
+- **`task`:** what the user wants back. A standalone question is enough when it is self-contained. Resolve references such as "the second proposal" by quoting the excerpt or naming a file the worker can read.
+- **`context`:** facts and decisions the work depends on.
+- **`requirements`:** the user's constraints and acceptance criteria, in order.
 
-If the runner returns `workspace_access_unsupported` or `tool_permission_denied`, use the diagnostic field and native detail to identify the affected path or command. Keep any follow-up grant within the authorized scope.
+Leave out unrelated history. If a missing fact would materially change the deliverable, ask the user before dispatch.
 
-For a browser test authorized by the user, opt in for the current round and pass the project test argv. Drydock gives the native worker a fixed launcher and executes the test in the actual worktree with the runner's host permissions. This also authorizes running code the worker just changed. Verify each attempt using the test exit code, log, and artifacts. [CLI browser tests](reference/cli.md#browser-tests) · [MCP browser tests](reference/mcp.md#browser-tests)
+## 4. Set this round's options
 
-## Resume a conversation
+Options apply only to the round that carries them, both on `start` and on `resume`. When an option is omitted, the runner uses the saved Drydock preference, then the native profile default. Pass each option only when the user asks for it or the task needs it.
 
-For a request such as “ask the same worker which design is easier to test”, skip first-use setup. Use `resume` with the original result's `backend`, `session_id`, and `workspace`. The worker retains its own conversation. Send the follow-up and any new facts or changed requirements from the main conversation that affect this round. When correcting an answer, identify the specific gap and what would resolve it.
+| Need | CLI | MCP |
+| --- | --- | --- |
+| Model or effort the user asked for | `--model`, `--effort` | `model`, `effort` |
+| Web tools, if native policy allows them | `--web` | `web` |
+| Longer round (900 s default, 300 s steps) | `--timeout-s` | `timeout_s` |
+| Work in an authorized checkout | `--worktree` | `workspace_access.worktree` |
+| Writable scratch space as `TMPDIR` | `--temp-dir` | `workspace_access.temp_dir` |
+| Read and execute an external runtime | `--runtime-dir` (repeat) | `workspace_access.runtime_dirs` |
+| Permit one exact command | `--test-argv-json` | `workspace_access.test_argv` |
+| Run the project's browser test | `--browser` | `browser` |
 
-For a follow-up, pass model and effort only when explicitly requested for that follow-up.
+All paths must be existing absolute directories. When using a worktree, also name its path in `task`. The worker's private workspace stays its session binding.
 
-Supply the current worktree options on each follow-up that needs them. Omitting them uses the backend's baseline permissions.
+- **Runtimes:** if a virtual-environment interpreter links outside the checkout, resolve the link and grant only the runtime directory it needs.
+- **Tests:** put the exact command and working directory in `task`. Pass the argv when the backend needs permission for that command.
+- **Browser tests:** use only when the user authorizes them. Drydock runs the project's test argv in the real worktree with the runner's host permissions, which also runs code the worker just changed. Details: [CLI](reference/cli.md#browser-tests) · [MCP](reference/mcp.md#browser-tests).
 
-## Evaluate the result
+If the runner returns `workspace_access_unsupported` or `tool_permission_denied`, use the error's `field` and `detail` to find the affected path or command. Keep any new grant within the authorized scope.
 
-Use `structured_response.answer` for the complete answer. Review it against the user's request and check any requested artifact in the returned workspace before linking it. A successful result certifies the answer's format. Older runners supply the answer as `response`.
+## 5. Dispatch and wait
 
-For worktree tasks, verify the requested artifacts in the checkout. Check native tool results for effective access. `permissions.workspace_access` reports the requested paths, and the result's `exit_code` describes the harness round. Record the actual test command, working directory and test exit code from tool output or a verifiable test artifact. Mark tests unverified if the worker reply is the only evidence.
+Run the round through the chosen reference. The MCP path returns a Tasks handle. The CLI path runs as a background process. Continue other work while it runs, and collect the terminal result.
 
-On failure, keep any partial response and report the diagnostic, including its field or native detail where present. When a known result needs a correction, send an explicit `resume` with the same binding and the new instruction. If the outcome becomes unknown, report it and let the user decide whether to send another round.
+## 6. Evaluate the result
+
+- **Answer:** `structured_response.answer` holds the complete answer, and `structured_response.artifacts` lists the paths the worker declared. Success certifies the format, not the content. Review the answer against the user's request.
+- **Artifacts:** check each requested artifact in the returned workspace, or in the checkout for worktree tasks, before linking it.
+- **Access and tests:** native tool results show the access that took effect. `permissions.workspace_access` echoes the request, and `exit_code` describes the harness round. Record the actual test command, working directory, and test exit code from tool output or a test artifact. If the worker's reply is the only evidence, mark the tests unverified.
+- **Failure:** keep any partial response. Report `error.code` with its `field`, `detail`, and `remedy` when present.
+- **Unknown outcome:** if observation was interrupted, report that the outcome is unknown and let the user decide whether to send another round.
+
+## Resume a worker
+
+For a request such as "ask the same worker which design is easier to test", use the same dispatch path and skip backend selection and first-use setup. Call `resume` with the original result's `backend`, `session_id`, and `workspace`. The worker keeps its own conversation, so send only:
+
+- the follow-up question;
+- new facts or changed requirements from this conversation that affect the round;
+- this round's options from step 4. Omitted worktree options fall back to the backend's baseline permissions.
+
+When correcting an answer, name the specific gap and what would resolve it.
