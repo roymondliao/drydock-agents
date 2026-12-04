@@ -22,7 +22,9 @@ from drydock_agents.adapters.claude import adapter as claude_adapter
 from drydock_agents.core import profiles
 from drydock_agents.core.adapter import Command, Output
 from drydock_agents.core.browser import BrowserRound
+from drydock_agents.core.discovery import Discovery
 from drydock_agents.core.errors import WorkerError
+from drydock_agents.core.harness_support import supports
 from drydock_agents.core.execution import command_environment, run_process
 from drydock_agents.core.schemas import Status, TaskResult, WorkspaceAccess
 from test_browser_native_channels import agy_response, codex_response
@@ -282,17 +284,18 @@ def tool_evidence(state: NativeModel, output: Output) -> str:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "backend, version", (("codex", "0.172.0"), ("claude", "2.1.335"), ("agy", "1.5.22"))
-)
-async def test_native_profile_browser_resume(backend, version, monkeypatch, tmp_path):
+@pytest.mark.parametrize("backend", BACKENDS)
+async def test_native_profile_browser_resume(backend, monkeypatch, tmp_path):
     if backend not in os.environ.get("DRY_WORKER_TEST_BROWSER_NATIVE", "").split(","):
         pytest.skip(f"opt in with DRY_WORKER_TEST_BROWSER_NATIVE={backend}")
     executable = os.environ.get(
         f"DRY_WORKER_TEST_BROWSER_{backend.upper()}"
     ) or shutil.which(backend)
     assert executable
-    assert version in subprocess.check_output([executable, "--version"], text=True)
+    version = await Discovery(BACKENDS).version(executable)
+    assert version is not None
+    assert supports(backend, "browser", version), (backend, version, sys.platform)
+    print(f"NATIVE {backend} {version}")
     native = BACKENDS[backend].adapter
     assert native is not None
     with TemporaryDirectory(prefix=".browser-plugin-", dir=Path.cwd()) as root:

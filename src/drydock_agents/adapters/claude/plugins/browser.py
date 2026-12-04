@@ -6,9 +6,8 @@ from pathlib import Path
 from drydock_agents.adapters.claude.workspace_access import BASH_RULE_METACHARACTERS
 from drydock_agents.core.browser.policy import unsupported_browser
 from drydock_agents.core.browser.round import BrowserBinding
+from drydock_agents.core.harness_support import supported_versions, supports
 from drydock_agents.core.schemas import TaskResult, WorkspaceAccess
-
-VERIFIED_VERSION = "2.1.335"
 
 
 def _restrictions(task: TaskResult, cwd: Path) -> tuple[dict, dict, dict]:
@@ -83,11 +82,12 @@ def browser_settings(
     access: WorkspaceAccess,
     settings: dict,
 ) -> tuple[tuple[str, ...], str, str]:
-    if sys.platform != "darwin" or task.version != VERIFIED_VERSION:
+    if not supports("claude", "browser", task.version, platform=sys.platform):
         raise unsupported_browser(
             task,
-            f"Claude Code {task.version or 'version unknown'} on {sys.platform} has no verified "
-            f"browser policy. Verified combination: macOS and Claude Code {VERIFIED_VERSION}.",
+            f"Claude Code {task.version or 'version unknown'} on {sys.platform} "
+            f"is outside the browser support policy. "
+            f"Supported versions on macOS: {supported_versions('claude', 'browser')}.",
         )
     path = str(binding.launcher)
     if any(not char.isprintable() or char in BASH_RULE_METACHARACTERS for char in path):

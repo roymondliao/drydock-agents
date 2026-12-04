@@ -21,22 +21,28 @@ def _signal_group(group: int, sig: int) -> bool:
 
 
 async def _reap_group(process: asyncio.subprocess.Process) -> int:
-    def signal_group(sig: int) -> bool:
+    async def signal_group(sig: int) -> bool:
         try:
             return _signal_group(process.pid, sig)
-        except PermissionError:
-            # The host can revoke group access after reaping its leader.
-            if process.returncode is None:
-                raise
+        except PermissionError as exc:
+            # macOS can revoke sandbox group access before asyncio observes
+            # the leader's exit. Wait briefly for that observation; a group
+            # that remains alive must still report the permission failure.
+            try:
+                async with asyncio.timeout(TERMINATION_GRACE):
+                    while process.returncode is None:
+                        await asyncio.sleep(0.01)
+            except TimeoutError:
+                raise exc
             return False
 
-    if signal_group(signal.SIGTERM):
+    if await signal_group(signal.SIGTERM):
         loop = asyncio.get_running_loop()
         deadline = loop.time() + TERMINATION_GRACE
-        while signal_group(0):
+        while await signal_group(0):
             remaining = deadline - loop.time()
             if remaining <= 0:
-                signal_group(signal.SIGKILL)
+                await signal_group(signal.SIGKILL)
                 break
             await asyncio.sleep(min(0.05, remaining))
     return await process.wait()

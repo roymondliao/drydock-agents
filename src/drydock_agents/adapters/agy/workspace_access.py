@@ -11,12 +11,12 @@ from drydock_agents.core.errors import (
     native_error_text,
 )
 from drydock_agents.core.execution import run_process
+from drydock_agents.core.harness_support import supported_versions, supports
 from drydock_agents.core.profiles import profile_command, profile_diagnostic
 from drydock_agents.core.schemas import TaskResult, WorkspaceAccess
 
 
 WORKER_ENV = {"DRY_WORKER_DEPTH": "1"}
-SCOPED_VERSIONS = frozenset(("1.5.21", "1.5.22"))
 
 
 def _global_rules(
@@ -124,11 +124,11 @@ async def existing_permissions(
 def scope_rules(task: TaskResult, access: WorkspaceAccess | None) -> tuple[str, ...]:
     if access is None:
         return ()
-    if task.version not in SCOPED_VERSIONS:
+    if not supports("agy", "workspace_access", task.version):
         raise unsupported_workspace_access(
             task,
-            f"agy {task.version or 'version unknown'} has no verified per-round settings support. "
-            f"Verified versions: {', '.join(sorted(SCOPED_VERSIONS))}.",
+            f"agy {task.version or 'version unknown'} is outside the workspace access support policy. "
+            f"Supported versions: {supported_versions('agy', 'workspace_access')}.",
             field="workspace_access.runtime_dirs"
             if access.runtime_dirs
             else "workspace_access",

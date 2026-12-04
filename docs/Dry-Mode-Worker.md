@@ -224,6 +224,14 @@ Runner 查詢時逐項偵測 Codex（`codex`）、Claude Code（`claude`）和 A
 
 兩個入口共用 runner 的偵測結果。MCP 提供 `list_backends()`，CLI 提供 `dry-worker backends`。主動查詢時重新偵測，讓長時間執行的 MCP server 能看見既有 `PATH` 裡新安裝或移除的 CLI。`start` 在啟動 worker 前重新確認指定 backend；不可用時回傳 `backend_unavailable`、原因與目前可選的 backend，由呼叫端決定下一步。目前已註冊 Claude、Codex 與 agy 的 adapter。
 
+Harness 的功能版本支援集中在 [`adapters/support.toml`](../src/drydock_agents/adapters/support.toml)，由 discovery 與 adapter 共用判定。`minors` 以 `major.minor` 白名單比對，接受該 minor 的所有 patch；例如 `1.5` 包含 `1.5.21`、`1.5.24`，不包含 `1.6.0`。Codex 的 `0.172` 與 `0.174` 分別列入，未列出的 `0.173` 不會自動放行。`platforms` 限定作業系統，`unrestricted = true` 表示該功能不限制版本。這份設定隨套件發行，與模型選單的 `models.toml` 分開維護。
+
+目前 `workspace_access` 支援 Codex `0.172.x`、`0.174.x` 和 agy `1.5.x`，Claude 不限版本。Browser 支援 macOS 上的 Codex `0.172.x`、`0.174.x`、Claude Code `2.1.x` 和 agy `1.5.x`。一般派工維持不設版本門檻；版本未知或不在白名單時，只拒絕需要該版本條件的功能。
+
+升級 harness 後執行 `dry-worker backends --json`，或呼叫 MCP `list_backends()`，讀取 `feature_support.workspace_access` 與 `feature_support.browser`。CLI 表格也會顯示這兩欄。它們表示 CLI 已安裝且版本／平台符合政策，不代表 backend 已啟用、帳號可用或原生權限驗證完成。原生規則與權限檢查仍在派工時執行。
+
+新增支援 minor 時，更新 `support.toml` 的對應功能，執行 `pytest tests/unit/test_harness_support.py tests/unit/test_browser_adapter_policy.py tests/unit/test_discovery.py`，再依[手動驗收](Developer-Manual-Testing.md)驗證實際 harness；修改政策本身不等於完成原生驗收。MCP server 升級套件或修改政策後需重新啟動以載入新的檔案。
+
 各次派工都在授權的 workspace 內執行。工程驗證另外使用的 worktree、候選 SHA 與檢查結果，見[工程任務範例](#工程任務範例)。
 
 **Session 與續接**

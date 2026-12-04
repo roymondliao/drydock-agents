@@ -9,6 +9,7 @@ from drydock_agents.core.browser.policy import (
     unsupported_browser,
 )
 from drydock_agents.core.browser.round import BrowserBinding
+from drydock_agents.core.harness_support import supported_versions, supports
 from drydock_agents.core.schemas import TaskResult
 
 
@@ -19,11 +20,13 @@ def browser_paths(
     return binding.inbox, (binding.launcher, binding.replies)
 
 
-def require_browser_version(task: TaskResult, version: str) -> None:
-    if sys.platform != "darwin" or task.version != version:
+def require_browser_version(task: TaskResult) -> None:
+    if not supports("codex", "browser", task.version, platform=sys.platform):
         raise unsupported_browser(
             task,
-            f"Codex {task.version or 'version unknown'} has no verified browser profile restoration.",
+            f"Codex {task.version or 'version unknown'} on {sys.platform} "
+            f"is outside the browser support policy. "
+            f"Supported versions on macOS: {supported_versions('codex', 'browser')}.",
         )
 
 

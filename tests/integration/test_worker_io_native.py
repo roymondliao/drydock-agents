@@ -143,9 +143,11 @@ async def test_native_worker_io_start_and_resume(
                         workspace=first["workspace"],
                     )
                     second = (await mcp.terminal(handle))["result"]["structuredContent"]
+                if second["status"] != "completed":
+                    print(json.dumps(second, ensure_ascii=False, indent=2))
                 assert (
                     first["session_id"] and second["session_id"] == first["session_id"]
-                )
+                ), second
                 assert second["workspace"] == first["workspace"]
                 for result, expected in zip((first, second), answers, strict=True):
                     assert result["status"] == "completed", result["error"]

@@ -185,6 +185,8 @@ class BackendInfo(BaseModel):
     available: bool = False
     reason: str | None = None
     remedy: str | None = None
+    # Installation plus version/platform compatibility; native checks run at dispatch.
+    feature_support: dict[str, bool] = Field(default_factory=dict)
 
 
 BrowserAttemptStatus = Literal["passed", "failed", "error", "timed_out", "cancelled"]

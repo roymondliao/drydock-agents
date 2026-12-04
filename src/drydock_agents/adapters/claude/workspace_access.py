@@ -1,6 +1,7 @@
 import shlex
 
 from drydock_agents.core.adapter import unsupported_workspace_access
+from drydock_agents.core.harness_support import supported_versions, supports
 from drydock_agents.core.schemas import TaskResult, WorkspaceAccess
 
 FILE_RULE_METACHARACTERS = frozenset(r"*?[]!\(),")
@@ -24,6 +25,12 @@ def workspace_rules(
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     if access is None:
         return (), ()
+    if not supports("claude", "workspace_access", task.version):
+        raise unsupported_workspace_access(
+            task,
+            f"Claude Code {task.version or 'version unknown'} is outside the workspace access support policy. "
+            f"Supported versions: {supported_versions('claude', 'workspace_access')}.",
+        )
 
     worktree = _exact_rule_input(
         task, access.worktree, "worktree", FILE_RULE_METACHARACTERS
