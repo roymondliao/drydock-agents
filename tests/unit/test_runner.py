@@ -132,6 +132,29 @@ async def test_reaped_process_keeps_exit_code_when_group_access_is_revoked(monke
 
 
 @pytest.mark.asyncio
+async def test_group_access_revoked_before_exit_notification(monkeypatch):
+    process = Mock(spec=asyncio.subprocess.Process, pid=123, returncode=None)
+    process.wait = AsyncMock(return_value=0)
+    monkeypatch.setattr(execution, "_signal_group", Mock(side_effect=PermissionError()))
+    asyncio.get_running_loop().call_soon(setattr, process, "returncode", 0)
+    assert await execution._reap_group(process) == 0
+    process.wait.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_live_group_permission_failure_is_preserved(monkeypatch):
+    process = Mock(spec=asyncio.subprocess.Process, pid=123, returncode=None)
+    process.wait = AsyncMock()
+    denied = PermissionError("cannot signal a live group")
+    monkeypatch.setattr(execution, "_signal_group", Mock(side_effect=denied))
+    monkeypatch.setattr(execution, "TERMINATION_GRACE", 0.01)
+    with pytest.raises(PermissionError) as error:
+        await execution._reap_group(process)
+    assert error.value is denied
+    process.wait.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_invalid_workspace_directories_reject_before_preparation(
     runner, tmp_path
 ):

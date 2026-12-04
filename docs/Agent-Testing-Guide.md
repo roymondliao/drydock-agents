@@ -37,3 +37,20 @@ DRY_WORKER_TEST_NATIVE_CLAUDE=0 DRY_WORKER_TEST_NATIVE_CODEX=0 \
 | 例如 CLI → MCP resume | commit、host 版本、worker 版本、fixture／loopback／已登入原生 | 首輪與追問，略去敏感內容 | 比對代號、全文、binding 與退出碼 | 通過／失敗／受阻／未測，附本次 artifact 或測試名稱 |
 
 另列測試通過、失敗與跳過數。失敗或受阻時指出是哪一層（安裝、探索、權限、派工、取回或交付內容），以及已取得的具體診斷。若修正過實作，附修前重現與修後重跑結果。
+
+## 完整原生回歸（不接受跳過）
+
+要驗收所有案例，不能只跑上面的 fixture 回歸。先準備已安裝的三家 CLI、已登入的專用 agy profile、可複製的 uv Python runtime、可啟動的 Chromium，以及由本次 wheel 安裝的獨立 venv。測試環境需允許 loopback 監聽與原生 sandbox。原生 runtime 案例會使用已設定帳號的模型額度，其餘原生案例使用測試 profile 與本機模型替身。
+
+設定下列環境變數後執行完整 suite，保存 JUnit XML，確認 `failures`、`errors`、`skipped` 都為零。路徑需依本機安裝調整；wheel 安裝應與本次待驗證的原始碼一致。
+
+```sh
+DRY_WORKER_TEST_NATIVE_CLAUDE=1 DRY_WORKER_TEST_NATIVE_CODEX=1 \
+DRY_WORKER_TEST_NATIVE_AGY=1 DRY_WORKER_TEST_NATIVE_IO=1 \
+DRY_WORKER_TEST_BROWSER_NATIVE=codex,claude,agy DRY_WORKER_TEST_HOST_BROWSER=1 \
+DRY_WORKER_TEST_AGY_RUNTIME='<uv Python 安裝目錄>' \
+DRY_WORKER_TEST_BROWSER_EXECUTABLE='<Chromium 執行檔>' \
+DRY_WORKER_TEST_WHEEL_VENV='<獨立 wheel venv>' \
+DRY_WORKER_TEST_SKILLS_WHEEL='<獨立 wheel venv>/bin/dry-worker' \
+  uv run --no-sync pytest -q --junitxml=/tmp/drydock-full.xml
+```
