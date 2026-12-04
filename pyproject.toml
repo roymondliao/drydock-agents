@@ -14,7 +14,7 @@ dev = [
 
 [project]
 name = "drydock-agents"
-version = "0.4.1"
+version = "0.4.2"
 description = "Dispatch local dry-mode workers in private workspaces from the CLI or MCP"
 readme = "README.md"
 authors = [
