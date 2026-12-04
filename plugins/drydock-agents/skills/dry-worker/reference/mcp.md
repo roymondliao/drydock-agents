@@ -1,6 +1,6 @@
 # Dispatch through MCP
 
-The option table in [SKILL.md](../SKILL.md#4-set-this-rounds-options) maps each need to its MCP field. This page covers the call sequence.
+This manual covers the `dry-worker` MCP tools, their arguments, and their results. For the workflow and when to use each option, see [SKILL.md](../SKILL.md).
 
 ## Select workers for a new conversation
 
@@ -10,6 +10,23 @@ Call the read-only `get_worker_selection`. Use `list_backends` for harness versi
 - **`selection_source=unset`:** call the foreground `configure_workers` once. The host shows a form and returns the user's choice on the same call. Let the user choose. Wait for `status=configured` and use its effective `enabled_backends`.
 - **Decline or cancellation:** stop this round, including any CLI fallback.
 - **Other unsuccessful outcomes:** report the diagnostic and remedy. If the host cannot show or complete the form, ask the user to run `dry-worker init` in their terminal.
+
+## Round options
+
+`start` and `resume` accept the same round options:
+
+| Option | Argument |
+| --- | --- |
+| Model, effort | `model`, `effort` |
+| Timeout | `timeout_s`: 900 by default, in 300-second steps |
+| Checkout | `workspace_access.worktree` |
+| Scratch directory | `workspace_access.temp_dir` |
+| Runtime directory | `workspace_access.runtime_dirs`: an array |
+| Exact command | `workspace_access.test_argv`: the executable followed by its arguments |
+| Web access | `web`. See [Web access](#web-access) |
+| Browser test | `browser`. See [Browser tests](#browser-tests) |
+
+Every directory must be an existing absolute path. Create scratch directories before dispatch. To grant an interpreter that a virtual environment links to, resolve the link and pass only the directory it points into.
 
 ## Start or resume
 
@@ -29,16 +46,25 @@ For a new round, call `start` with `backend`, `task`, and any `context`, `requir
 }
 ```
 
-For a follow-up, call `resume` with the previous result's `backend`, `session_id`, and `workspace`, the new question as `task`, and this round's options. The private workspace binding stays the same.
+For a follow-up, call `resume` with the previous result's `backend`, `session_id`, and `workspace`, the new question as `task`, and this round's options. `workspace` is the session binding, not an access grant.
 
 ## Follow the task
 
 When Tasks support is unknown, try the call once. A returned handle means the round was accepted. Follow it through the host's Tasks support until completion, failure, or cancellation.
 
 - **Progress:** once the worker enters preparation, each `working` response from `tasks/get` carries a `statusMessage` such as `Backend: Codex`. In Claude Code, open `/tasks` and select the running task to see it. [Claude Code MCP task status](https://code.claude.com/docs/en/mcp#report-status-results-and-questions)
-- **Terminal result:** check `structuredContent.status` and `error` for the outcome. On success, `structured_response` holds `answer` and `artifacts`. The result also carries the `backend` and the native binding for `resume`. On failure, read `error.category`, `error.code`, `error.field`, `error.detail`, and `error.remedy` when present, plus any raw or partial text in `response`.
-- **Error `-32021`:** the request was refused before launch. If the user allows CLI fallback, send the same request through the [background CLI](cli.md). Otherwise, report the refusal.
+- **Error `-32021`:** the request was refused before launch. This is the only error that permits CLI fallback. If the user allows it, send the same request through the [background CLI](cli.md). Otherwise, report the refusal.
 - **Lost connection after acceptance:** report the unknown outcome and let the user decide whether to send another round.
+
+## Read the result
+
+Check `structuredContent.status` and `error` in the terminal result for the outcome.
+
+- **Answer:** `structured_response.answer` holds the complete answer, and `structured_response.artifacts` lists the paths the worker declared.
+- **Binding:** `backend`, `session_id`, and `workspace` are the values to pass to `resume`. Artifacts are in `workspace`, or in the checkout for worktree tasks.
+- **Access:** `permissions.workspace_access` echoes the requested paths. The access that actually took effect shows in the worker's native tool results.
+- **Exit code:** the top-level `exit_code` describes the native harness round, not any test the worker ran. Take test exit codes from the worker's tool output or a test artifact.
+- **Errors:** read `error.category`, `error.code`, `error.field`, `error.detail`, and `error.remedy` when present, plus any raw or partial text in `response`. Codes mean the same as on the CLI: [Errors](cli.md#errors).
 
 ## Web access
 

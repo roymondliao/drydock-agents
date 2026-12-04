@@ -1,10 +1,27 @@
 # Dispatch through the background CLI
 
-The option table in [SKILL.md](../SKILL.md#4-set-this-rounds-options) maps each need to its CLI flag. This page covers the commands and output.
+This manual covers the `dry-worker` commands, their options, and their output. For the workflow and when to use each option, see [SKILL.md](../SKILL.md).
 
 ## Check the backend
 
-Run `dry-worker backends --json`. Check that the chosen backend is `enabled` and `available`, and read `feature_support` before using `--worktree` or `--browser`. If its profile needs authentication or setup, give the user the `reason` and `remedy`. The user runs the interactive `dry-worker init` in their own terminal.
+Run `dry-worker backends --json`. Check that the chosen backend is `enabled` and `available`. Read `feature_support` before using workspace access or browser tests. If the profile needs authentication or setup, give the user the `reason` and `remedy`. First-use selection and setup run through the interactive `dry-worker init`, which the user runs in their own terminal.
+
+## Round options
+
+`start` and `resume` accept the same round options:
+
+| Option | Flag |
+| --- | --- |
+| Model, effort | `--model <name>`, `--effort <level>` |
+| Timeout | `--timeout-s <seconds>`: 900 by default, in 300-second steps |
+| Checkout | `--worktree <dir>` |
+| Scratch directory | `--temp-dir <dir>` |
+| Runtime directory | `--runtime-dir <dir>`, repeated once per directory |
+| Exact command | `--test-argv-json '<JSON array>'`: the executable followed by its arguments |
+| Web access | `--web`. See [Web access](#web-access) |
+| Browser test | `--browser`. See [Browser tests](#browser-tests) |
+
+Every directory must be an existing absolute path. Create scratch directories before dispatch. To grant an interpreter that a virtual environment links to, resolve the link and pass only the directory it points into.
 
 ## Start a round
 
@@ -14,14 +31,14 @@ Run the command in the host's background execution facility. Write the task to s
 printf '%s' "$task" | dry-worker start --backend "$backend" --json
 ```
 
-To pass `context` and `requirements`, add `--input-format json` and send a JSON object with a required `task`, an optional `context`, and an optional ordered `requirements` array of strings. `--json` controls only the output format. With the default text input, stdin can hold any text, including JSON examples.
+To pass context and requirements, add `--input-format json` and send a JSON object with a required `task`, an optional `context`, and an optional ordered `requirements` array of strings. `--json` controls only the output format. With the default text input, stdin can hold any text, including JSON examples.
 
 ```sh
 printf '%s' '{"task":"Compare the two designs","context":"Both services run for one week","requirements":["List two compatibility risks"]}' |
   dry-worker start --backend "$backend" --input-format json --json
 ```
 
-Add the round options from the table. Create the directories before dispatch:
+A round with workspace access:
 
 ```sh
 printf '%s' 'Run .venv/bin/python -m pytest from /projects/service and report the test exit code.' |
@@ -32,7 +49,7 @@ printf '%s' 'Run .venv/bin/python -m pytest from /projects/service and report th
 
 ## Resume
 
-Pass the native binding from the previous result and only the follow-up text. Add this round's options separately; `--workspace` is the binding, not an access grant.
+Pass the native binding from the previous result and only the follow-up text. Add this round's options separately; `--workspace` is the session binding, not an access grant.
 
 ```sh
 printf '%s' "$followup" | dry-worker resume --backend "$backend" \
@@ -44,9 +61,19 @@ printf '%s' "$followup" | dry-worker resume --backend "$backend" \
 Monitor stdout, stderr, and the process exit code.
 
 - **Progress:** in text mode, `start` and `resume` write one line such as `Backend: Claude Code` to stderr when the worker enters preparation. With `--json`, add `--progress` to get that line. Stdout still holds one final JSON object, and diagnostics still go to stderr.
-- **Success:** `structured_response` holds `answer` and an `artifacts` array of worker-declared paths. Text output carries the complete answer.
-- **Failure:** read `error.code`, `error.field`, `error.detail`, and `error.remedy` when present, and any raw or partial text in `response`. `incomplete` covers cases such as an invalid response format or a timeout. `execution_failed` marks an execution failure. `workspace_access_unsupported` names a combination the native harness cannot provide.
+- **Answer:** `structured_response.answer` holds the complete answer, and `structured_response.artifacts` lists the paths the worker declared. Text output carries the complete answer.
+- **Binding:** `backend`, `session_id`, and `workspace` are the values to pass to `resume`. Artifacts are in `workspace`, or in the checkout for worktree tasks.
+- **Access:** `permissions.workspace_access` echoes the requested paths. The access that actually took effect shows in the worker's native tool results.
+- **Exit code:** the top-level `exit_code` describes the native harness round, not any test the worker ran. Take test exit codes from the worker's tool output or a test artifact.
 - **Interrupted observation:** inspect whatever outcome is available before considering a new dispatch.
+
+### Errors
+
+Read `error.category`, `error.code`, `error.field`, `error.detail`, and `error.remedy` when present, and any raw or partial text in `response`.
+
+- Category `incomplete` covers cases such as an invalid response format or a timeout. Category `execution_failed` marks an execution failure.
+- `workspace_access_unsupported` names an access combination the native harness cannot provide.
+- `tool_permission_denied` names a path or command the native harness refused. Use `field` and `detail` to find which one.
 
 ## Web access
 
@@ -97,5 +124,5 @@ Read `browser_test.attempts` for each attempt's `exit_code`, `log_path`, and `ar
 
 ## Older runners
 
-- A runner without `--input-format` takes `context` and `requirements` inside the task text.
+- A runner without `--input-format` takes context and requirements inside the task text.
 - `response` alone carries the answer when `structured_response` is absent.
