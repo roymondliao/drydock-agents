@@ -37,7 +37,7 @@ repos:
     - id: ruff-format
       exclude: *design_skills
 - repo: https://github.com/astral-sh/ty-pre-commit
-  rev: v0.0.78
+  rev: v1.2.0
   hooks:
     - id: ty
       always_run: false
