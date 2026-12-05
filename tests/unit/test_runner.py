@@ -255,7 +255,7 @@ async def test_workspace_access_is_isolated_per_round(runner, tmp_path, monkeypa
     monkeypatch.setattr(
         adapter,
         "parse",
-        lambda *_: WorkerResult(
+        lambda *_, **__: WorkerResult(
             session_id=initial.session_id,
             candidate_response={"answer": "ok", "artifacts": []},
         ),
@@ -377,7 +377,7 @@ async def test_runner_validates_final_candidate_only_after_native_outcome(
         on_exit(output)
         return output
 
-    def parse(output, task):
+    def parse(output, task, *, resume=False):
         return WorkerResult(
             candidate_response=candidate,
             response="raw partial" if candidate is None else None,
@@ -526,9 +526,9 @@ async def test_timeout_covers_work_preparation_and_result_parsing(runner, monkey
     assert adapter is not None
     parse = adapter.parse
 
-    def slow_parse(*args):
+    def slow_parse(*args, **kwargs):
         time.sleep(2.1)
-        return parse(*args)
+        return parse(*args, **kwargs)
 
     monkeypatch.setattr(adapter, "parse", slow_parse)
     request = request.model_copy(update={"timeout_s": 2})

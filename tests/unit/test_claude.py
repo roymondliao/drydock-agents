@@ -233,6 +233,16 @@ def test_preserves_native_start_errors(task, message, code):
     assert outcome.error.detail == message
 
 
+@pytest.mark.parametrize("resume", (False, True))
+def test_missing_session_is_reported_only_when_resuming(task, resume):
+    message = "No conversation found with session ID: fixture-session"
+    native = Output(b"", message.encode(), 1)
+    outcome = ClaudeAdapter().parse(native, task, resume=resume)
+    assert outcome.error is not None
+    assert outcome.error.code == ("session_unavailable" if resume else "worker_failed")
+    assert outcome.error.detail == message
+
+
 def test_plain_stdout_wrapped_401_preserves_diagnosis(task):
     message = (
         "Failed to authenticate. API Error: 401 Error response api_key=fixture-only"

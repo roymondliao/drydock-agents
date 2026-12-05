@@ -68,7 +68,9 @@ class Adapter(Protocol):
         reject_workspace_access(task, workspace_access)
         return self.command(task, cwd, session_id=session_id)
 
-    def parse(self, output: Output, task: TaskResult) -> WorkerResult: ...
+    def parse(
+        self, output: Output, task: TaskResult, *, resume: bool = False
+    ) -> WorkerResult: ...
 
 
 def reject_workspace_access(

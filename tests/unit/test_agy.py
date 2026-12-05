@@ -142,7 +142,12 @@ def test_agy_keeps_only_the_overridden_cli_deny_rules():
     assert worker.session_file is not None
     assert json.loads(worker.session_file[1]) == {
         "permissions": {
-            "deny": ["command(printf)", "read_url(*)", "mcp(*)"],
+            "deny": [
+                "command(printf)",
+                "read_url(*)",
+                "mcp(*)",
+                "write_file(/repo A/.git)",
+            ],
             "allow": [
                 "command(pwd)",
                 "write_file(/repo A)",
@@ -157,34 +162,140 @@ def test_agy_keeps_only_the_overridden_cli_deny_rules():
     assert "/runtime A" not in worker.argv
 
 
-@pytest.mark.parametrize("web", (False, True))
-def test_agy_keeps_full_native_result_and_typed_tool_permission_warning(web):
-    step = {
+def _tool_step(index, tool, state, parameters, *, output=None, error=None):
+    info = {"name": tool, "parameters": parameters}
+    if output is not None:
+        info["output"] = output
+    if error is not None:
+        info["error"] = {"type": "TOOL_ERROR", "message": error}
+    return {
         "event": "step_update",
         "step_update": {
-            "state": "ERROR",
-            "tool_info": {
-                "name": "run_command",
-                "error": {
-                    "type": "PERMISSION_DENIED",
-                    "message": "Workspace policy rejected it",
-                },
-            },
+            "conversation_id": SESSION,
+            "step_index": index,
+            "state": state,
+            "step_type": "tool",
+            "tool_name": tool,
+            "tool_info": info,
         },
     }
+
+
+# Formats below are copied from agy 1.5.25 stream-json output.
+OUTSIDE = "/test/outside/note.txt"
+ASK_DENIAL = (
+    f'permission check failed for read_file "{OUTSIDE}": '
+    f"user denied permission for read_file({OUTSIDE})\n"
+    "Do not attempt to circumvent this denial by rephrasing the command."
+)
+HEADLESS_STDERR = (
+    'jetski: no output produced — a tool required the "read_file" permission '
+    "that headless mode cannot prompt for, so it was auto-denied. Add an "
+    "allow-rule under permissions.allow in settings.json (e.g. read_file(<target>))."
+).encode()
+GIT_EXCLUDE = "/test/checkout/.git/info/exclude"
+RULE_DENIAL = (
+    f'permission check failed for write_file "{GIT_EXCLUDE}": Permission denied '
+    f"for write_file({GIT_EXCLUDE}). Matches user-configured deny rule."
+)
+SANDBOX_OUTPUT = (
+    "Command exited with code 1.\n\n"
+    "There were sandbox errors that may or may not be related to the failure. "
+    "If you think the failure is because of running in the sandbox, you can run "
+    "the command again with `BypassSandbox` set to true to request explicit user "
+    "permission.\n\nCommand output:\n"
+    "xcode-select: error: unable to read data link at '/var/db/xcode_select_link', "
+    "expected symbolic link (Operation not permitted)\r\n"
+    "xcode-select: error: No developer tools were found and no install could be "
+    "requested (possibly because there is no active GUI session).\r\n"
+    "See `man xcode-select` for more details.\r\n"
+)
+
+
+@pytest.mark.parametrize("web", (False, True))
+def test_agy_reports_explicit_denial_and_keeps_the_final_answer(web):
+    step = _tool_step(4, "edit_file", "ERROR", {"Path": GIT_EXCLUDE}, error=RULE_DENIAL)
     result = AgyAdapter().parse(_output(_init(), step, _result()), _task(web=web))
     assert result.error is None
     assert result.response == RESPONSE and result.session_id == SESSION
     assert result.model is None and result.usage == {"input_tokens": 100}
     warning, *web_warnings = result.warnings
     assert warning.code == "tool_permission_denied"
-    assert warning.detail and "Workspace policy rejected it" in warning.detail
+    assert "write_file" in warning.message
+    assert warning.detail == f"write_file {GIT_EXCLUDE}: {RULE_DENIAL}"
     if web:
         assert not web_warnings
     else:
         (search_warning,) = web_warnings
         assert search_warning.code == "worker_warning"
         assert "search_web" in search_warning.message
+
+
+def test_agy_reports_a_round_ended_by_a_headless_permission_ask():
+    events = (
+        _init(),
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_type": "agent_response",
+                "state": "DONE",
+                "text_delta": "Reading the note first.",
+            },
+        },
+        _tool_step(2, "run_command", "DONE", {"CommandLine": "pytest"}, output="ok"),
+        _tool_step(3, "read_file", "ACTIVE", {"Path": OUTSIDE}),
+        _tool_step(3, "read_file", "ERROR", {"Path": OUTSIDE}, error=ASK_DENIAL),
+        _result(
+            response="",
+            num_turns=1,
+            denied_actions=[{"action": "read_file", "display_name": "ReadFile"}],
+        ),
+    )
+    result = AgyAdapter().parse(_output(*events, stderr=HEADLESS_STDERR), _task())
+    assert result.error is not None
+    assert result.error.code == "worker_permission_denied"
+    assert "read_file" in result.error.message
+    detail = result.error.detail or ""
+    assert (
+        f'read_file {OUTSIDE}: permission check failed for read_file "{OUTSIDE}"'
+        in detail
+    )
+    assert "jetski: no output produced" in detail
+    assert "Steps before the round ended: run_command DONE, read_file ERROR" in detail
+    assert "circumvent" not in detail
+    assert result.response == "Reading the note first."
+    assert result.session_id == SESSION
+    (warning, _search) = result.warnings
+    assert warning.code == "tool_permission_denied"
+    assert warning.detail and OUTSIDE in warning.detail
+
+
+def test_agy_separates_sandbox_failures_from_permission_denials():
+    command = "git -C /test/checkout status"
+    step = _tool_step(
+        2, "run_command", "DONE", {"CommandLine": command}, output=SANDBOX_OUTPUT
+    )
+    result = AgyAdapter().parse(_output(_init(), step, _result()), _task(web=True))
+    assert result.error is None
+    (warning,) = result.warnings
+    assert warning.code == "sandbox_error"
+    assert warning.detail == (
+        f"run_command {command}\n"
+        "xcode-select: error: unable to read data link at "
+        "'/var/db/xcode_select_link', expected symbolic link (Operation not permitted)"
+    )
+
+
+def test_agy_ignores_permission_words_in_ordinary_tool_output():
+    step = _tool_step(
+        2,
+        "run_command",
+        "DONE",
+        {"CommandLine": "grep -r denied docs"},
+        output="docs/a.md: Permission denied by the user-configured deny rule",
+    )
+    result = AgyAdapter().parse(_output(_init(), step, _result()), _task(web=True))
+    assert result.error is None and result.warnings == ()
 
 
 def test_agy_keeps_partial_text_and_known_id_on_crash():

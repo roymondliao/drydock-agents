@@ -16,9 +16,15 @@ def _called(command, operation):
     return bool(re.search(rf"\bdry-worker[\"']?\s+{operation}\b", command))
 
 
+def _operation(command):
+    return next((name for name in ("start", "resume") if _called(command, name)), None)
+
+
 def verify_trace(host, raw, marker, backend=None):
     commands = []
+    # Each output keeps the dry-worker operation of the command that produced it.
     tool_outputs = []
+    claude_commands = {}
     skill_read = False
     for line in raw.splitlines():
         try:
@@ -31,10 +37,12 @@ def verify_trace(host, raw, marker, backend=None):
             for part in content if isinstance(content, list) else ():
                 if part.get("type") == "tool_use" and part.get("name") == "Bash":
                     commands.append(part["input"]["command"])
+                    claude_commands[part.get("id")] = part["input"]["command"]
                 if part.get("type") == "tool_result" and not part.get("is_error"):
                     output = part.get("content", "")
                     if isinstance(output, str):
-                        tool_outputs.append(output)
+                        command = claude_commands.get(part.get("tool_use_id"), "")
+                        tool_outputs.append((_operation(command), output))
                         skill_read |= output.startswith(
                             "Launching skill: drydock-agents:dry-worker"
                         )
@@ -47,7 +55,7 @@ def verify_trace(host, raw, marker, backend=None):
                 commands.append(item["command"])
                 if item.get("exit_code") == 0:
                     output = item.get("aggregated_output", "")
-                    tool_outputs.append(output)
+                    tool_outputs.append((_operation(item["command"]), output))
                     skill_read |= (
                         "SKILL.md" in item["command"]
                         and "# Dispatch a dry worker" in output
@@ -65,13 +73,14 @@ def verify_trace(host, raw, marker, backend=None):
                     path.endswith("/skills/dry-worker/SKILL.md") and "bytes" in output
                 )
             if tool.get("name") == "run_command":
-                commands.append(parameters.get("CommandLine", ""))
+                command = parameters.get("CommandLine", "")
+                commands.append(command)
                 if "Command exited with code 0." in output:
-                    tool_outputs.append(output)
+                    tool_outputs.append((_operation(command), output))
 
     backends = False
     rounds = {}
-    for output in tool_outputs:
+    for operation, output in tool_outputs:
         for line in output.splitlines():
             line = re.sub(r"^\s*\d+\t", "", line).strip()
             if not line.startswith(("{", "[")):
@@ -92,17 +101,17 @@ def verify_trace(host, raw, marker, backend=None):
                 isinstance(value, dict)
                 and value.get("status") == "completed"
                 and value.get("exit_code") == 0
-                and value.get("round", -1) in (1, None)
+                and operation is not None
                 and marker in (value.get("response") or "")
             ):
-                rounds.setdefault(value["round"], set()).add(
+                rounds.setdefault(operation, set()).add(
                     tuple(
                         value.get(key) for key in ("backend", "session_id", "workspace")
                     )
                 )
-    starts = rounds.get(1, set())
+    starts = rounds.get("start", set())
     binding = next(iter(starts)) if len(starts) == 1 else None
-    same_binding = bool(binding and all(binding) and starts == rounds.get(None))
+    same_binding = bool(binding and all(binding) and starts == rounds.get("resume"))
     expected_backend = bool(binding and (backend is None or binding[0] == backend))
     start = any(marker in command and _called(command, "start") for command in commands)
     resume = any(

@@ -35,7 +35,7 @@ Main agent 必須傳回同一次結果中的綁定資料。Runner 驗證 workspa
 1. CLI 與 MCP 共用輸入驗證與 Runner 執行路徑。沿用 start 的 backend discovery、併行上限與遞迴防護。
 2. Start 建立私有目錄，resume 開啟既有目錄。續接時檢查 workspace 絕對路徑解析後位於所設定 root 的直接子目錄，並核對 root 與目標均為目前使用者擁有的私有目錄。目錄遺失、連結導向 root 外或權限不符時，在啟動 worker 前回報錯誤。
 3. Claude adapter 重用 start 的命令組裝，在原 cwd 加入 `--resume <session_id>`，將新訊息送入 stdin。每輪都套用 `--safe-mode`、基本工具與 `Edit(/**)` 工作目錄授權。只有本輪明確開啟 web 才加入 WebFetch、WebSearch 及 Bash 的 curl／wget 允許規則。原生權限與 host 限制持續適用。
-4. Runner 核對成功結果回傳的原生 ID 與請求相符，交付 `TaskResult` 的完整文字、workspace、可取得的用量、警告、錯誤與退出資訊。保留 start 的 `round: 1` 相容性。Phase 2 的 resume 結果使用 `round: null` 表示原生對話的累計輪次未知；呼叫端只需持有這次的結果即可再追問。
+4. Runner 核對成功結果回傳的原生 ID 與請求相符，交付 `TaskResult` 的完整文字、workspace、可取得的用量、警告、錯誤與退出資訊。保留 start 的 `round: 1` 相容性。Phase 2 的 resume 結果使用 `round: null` 表示原生對話的累計輪次未知；呼叫端只需持有這次的結果即可再追問。（2026-12-05 已移除 `round` 欄位：start 固定為 1、resume 固定為 null，不提供呼叫端未知的資訊。見 `changes/20261205_fix_agy_worker_round_issues/BUG-005-resume-result-round-null.md`。）
 5. 每輪沿用既有子程序回收流程。停止追問後，main agent 可直接使用回答或開啟工作檔案。執行中需要中止時，MCP 使用標準 `tasks/cancel`，背景 CLI 接受 SIGTERM。
 
 ## 診斷與交付

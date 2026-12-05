@@ -46,6 +46,8 @@ Options apply only to the round that carries them. When an option is omitted, th
 
 Grant only what the task needs, within what the user authorized. If the runner refuses access, keep any new grant within that same scope.
 
+These grants define the worker's scope in the checkout: read and change the granted directories, and run the permitted command. Ask only for work within that scope.
+
 ### Optional features
 
 Two features open extra capability for one round. Both are off by default. Enable each only when its condition below holds, and enable it again on each resume that needs it. They are independent: web access does not affect the browser test, and the browser test does not give the worker web tools.
