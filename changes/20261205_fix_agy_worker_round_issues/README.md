@@ -22,6 +22,7 @@
 | [BUG-003](BUG-003-git-unusable-in-agy-sandbox.md) | agy sandbox 內不能執行 git，pre-commit 與依賴 git 的測試失敗；pre-commit log 寫到 worker 不能讀的目錄 | 中：worker 無法完成 repo 要求的檢查 |
 | [BUG-004](BUG-004-answer-html-escaped.md) | worker 答覆中的 `&` 被轉成 `&amp;` | 中：答覆中的指令被改寫 |
 | [BUG-005](BUG-005-resume-result-round-null.md) | `resume` 的結果 `round` 為 `null` | 低：影響追蹤 |
+| [BUG-006](BUG-006-agy-worker-can-write-git.md) | agy worker 可以寫入 worktree 的 `.git`（調查時發現，不在原報告內） | 中：`.git` 的改動無法 review |
 
 ## 定案（2026-12-05）
 
@@ -34,8 +35,9 @@
 | [BUG-003](BUG-003-git-unusable-in-agy-sandbox.md) | git、pre-commit 不在 worker 的授權範圍內；sandbox 拒絕讀取是 native 行為 | 不修；pre-commit 這類檢查由 main agent 執行 |
 | [BUG-004](BUG-004-answer-html-escaped.md) | `&amp;` 是 Claude Code 把 MCP Task 結果放進通知時加上的；Drydock 的輸出正確 | 不修（不在 Drydock 範圍） |
 | [BUG-005](BUG-005-resume-result-round-null.md) | `round` 是刻意設計，但沒有提供任何資訊 | 移除 `round` 欄位 |
+| [BUG-006](BUG-006-agy-worker-can-write-git.md) | Drydock 給的 `write_file(<worktree>)` 涵蓋 `.git`；Claude、Codex 有 native 保護，agy 沒有 | 修 Drydock：加上 `deny write_file(<worktree>/.git)` |
 
-修正順序：BUG-001 與 BUG-002（同一段解析程式）→ BUG-005。
+修正順序：BUG-001 與 BUG-002（同一段解析程式）→ BUG-006 → BUG-005。
 
 以下〈分析〉是原報告的內容，保留作為紀錄；結論以上表與各 BUG 文件的〈調查結果〉為準。
 
