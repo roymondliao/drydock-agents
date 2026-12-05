@@ -3,7 +3,7 @@ import json
 import os
 import re
 import tomllib
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, time
@@ -125,7 +125,7 @@ def _enabled_backends(
 
 
 @contextmanager
-def _locked_selection() -> Iterator[Path]:
+def _locked_selection() -> Generator[Path]:
     root = profiles.profile_root()
     path = root / "config.toml"
     try:
