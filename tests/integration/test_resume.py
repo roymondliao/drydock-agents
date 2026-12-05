@@ -70,7 +70,7 @@ def test_cli_resume_round_settings_and_artifact(
         result = json.loads(cli.stdout)
         assert result["workspace"] == initial["workspace"]
         assert result["session_id"] == initial["session_id"]
-        assert initial["round"] == 1 and result["round"] is None
+        assert "round" not in initial and "round" not in result
         assert result["response"] == expected_response and result["exit_code"] == 0
         assert result["web"] == web
         argv = json.loads((workspace / "resume-argv.json").read_text())
@@ -214,7 +214,6 @@ async def test_tasks_start_cli_resume_tasks_resume(
             "session_id",
             "response",
             "warnings",
-            "round",
             "exit_code",
             "web",
             "permissions",

@@ -106,5 +106,7 @@ class ClaudeAdapter(Adapter):
             browser=browser,
         )
 
-    def parse(self, output: Output, task: TaskResult) -> WorkerResult:
-        return parse_json_result(output, task)
+    def parse(
+        self, output: Output, task: TaskResult, *, resume: bool = False
+    ) -> WorkerResult:
+        return parse_json_result(output, task, resume=resume)

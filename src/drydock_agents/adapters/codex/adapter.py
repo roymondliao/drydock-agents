@@ -162,5 +162,7 @@ class CodexAdapter(Adapter):
             permissions["browser"] = True
         return command, permissions
 
-    def parse(self, output: Output, task: TaskResult) -> WorkerResult:
+    def parse(
+        self, output: Output, task: TaskResult, *, resume: bool = False
+    ) -> WorkerResult:
         return parse_jsonl_result(output, task)

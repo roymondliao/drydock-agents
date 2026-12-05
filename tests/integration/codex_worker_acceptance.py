@@ -45,14 +45,13 @@ async def main(root):
         resumed = terminal["result"]["structuredContent"]
         assert resumed["status"] == "completed", resumed
         assert binding(resumed) == binding(first) and marker in resumed["response"]
-        assert resumed["round"] is None and resumed["effort"] == "backend_default"
+        assert "round" not in resumed and resumed["effort"] == "backend_default"
         assert resumed["permissions"]["web_search"] == "live"
         record(
             "mcp_resume",
             binding(resumed)
             | {
                 "taskId": handle["taskId"],
-                "round": resumed["round"],
                 "exit_code": resumed["exit_code"],
                 "response": resumed["response"],
             },

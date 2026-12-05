@@ -206,7 +206,6 @@ class BrowserTestResult(BaseModel):
 
 
 class TaskResult(BaseModel):
-    round: int | None = 1
     status: Status
     backend: str
     executable: str

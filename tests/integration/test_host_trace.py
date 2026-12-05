@@ -50,7 +50,7 @@ def test_trace_requires_real_two_round_results_with_same_binding(backend):
         ),
         _command(
             f"printf '%s' {MARKER} | '/test/dry-worker' start --json",
-            response | {"round": 1},
+            response,
         ),
     ]
     narrative = {
@@ -60,19 +60,19 @@ def test_trace_requires_real_two_round_results_with_same_binding(backend):
     assert not verify_trace("agy", _jsonl(trace + [narrative]), MARKER)["passed"]
     failed_start = _command(
         f"printf '%s' {MARKER} | '/test/dry-worker' start --json",
-        response | {"round": 1},
+        response,
         code=1,
     )
     failure = verify_trace("agy", _jsonl(trace[:-1] + [failed_start]), MARKER)
     assert failure["start_command"] and failure["completed_rounds"] == 0
     wrong_workspace = _command(
         "printf follow-up | '/test/dry-worker' resume --json",
-        response | {"round": None, "workspace": "/test/wrong"},
+        response | {"workspace": "/test/wrong"},
     )
     assert not verify_trace("agy", _jsonl(trace + [wrong_workspace]), MARKER)["passed"]
     resume = _command(
         "printf follow-up | '/test/dry-worker' resume --json",
-        response | {"round": None},
+        response,
     )
     completed = _jsonl(trace + [resume])
     assert verify_trace("agy", completed, MARKER, backend=backend)["passed"]

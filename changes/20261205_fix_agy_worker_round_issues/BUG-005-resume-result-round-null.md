@@ -51,3 +51,10 @@
 | 程式內部 | `src/drydock_agents/adapters/claude/output.py:30` 以 `task.round is None` 判斷 resume，改成明確的內部旗標（例如由 adapter 傳入是否為 resume），不借用公開欄位 |
 | 測試 | `test_resume.py`、`session_acceptance.py`、`codex_worker_acceptance.py`、`test_worker_io_native.py` 移除 `round` 的斷言；`test_host_trace.py`、`host_plugin_acceptance.py` 改用其他方式區分 start 與 resume 的結果 |
 | 設計文件 | 在 Phase 2 LLD 加註：`round` 已移除 |
+
+## 實作（2026-12-05）
+
+- 移除 `TaskResult.round` 與 runner 的設定。
+- `Adapter.parse` 新增關鍵字參數 `resume`，由 runner 傳入；Claude 以它判斷「找不到 session」是否歸為 `resume_session_unavailable`。新增 `tests/unit/test_claude.py::test_missing_session_is_reported_only_when_resuming`。
+- 測試：移除 `round` 的斷言；`host_plugin_acceptance.py` 改為依產生輸出的指令（start 或 resume）區分結果。
+- Phase 2 LLD 加註 `round` 已移除。

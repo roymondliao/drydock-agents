@@ -189,6 +189,10 @@ _MESSAGES = {
         "The harness did not return a usable final result.",
         "Check the workspace for partial work and verify that the installed harness supports this output format.",
     ),
+    "worker_permission_denied": (
+        "{backend} denied {tool} because the action needed approval that a headless run cannot give, so the round ended without a final answer.",
+        "Review the response and the worktree for work done before the denial. To continue, resume this session with the target covered by workspace_access, or with a task that avoids it.",
+    ),
     "response_schema_invalid": (
         "The worker answer did not match the response schema at {field}.",
         "Expected a JSON object with an answer string and an artifacts array of strings. Review the original response before asking the worker to correct it.",
@@ -380,4 +384,15 @@ def tool_denied_warning(backend: str, tool: str, detail: str) -> Diagnostic:
         message=f"{backend} reported a permission denial for {tool} during this run.",
         detail=detail,
         remedy="Review the response for missing work. If the denied operation is needed, ask the user to authorize it through the harness.",
+    )
+
+
+def sandbox_failure_warning(backend: str, tool: str, detail: str) -> Diagnostic:
+    return Diagnostic(
+        severity="warning",
+        code="sandbox_error",
+        backend=backend,
+        message=f"{backend} reported that its sandbox may have caused {tool} to fail.",
+        detail=detail,
+        remedy="Check whether the failure comes from the sandbox rather than the task. Run the command outside the worker to confirm.",
     )

@@ -187,7 +187,6 @@ async def test_native_worker_io_start_and_resume(
                     effort="backend_default",
                     web=False,
                     timeout_s=900,
-                    round=1 if stage == 0 else None,
                 )
                 command, _ = adapter.command(task, cwd, session_id=session)
                 command = replace(
@@ -197,7 +196,7 @@ async def test_native_worker_io_start_and_resume(
                 )
                 message = WorkerRequest(task=f"fixture turn {stage}").message()
                 output = await asyncio.wait_for(run_process(command, message), 20)
-                native = adapter.parse(output, task)
+                native = adapter.parse(output, task, resume=stage > 0)
                 print(
                     backend,
                     "start" if not stage else "resume",

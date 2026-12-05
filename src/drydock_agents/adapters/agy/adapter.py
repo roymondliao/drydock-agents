@@ -39,10 +39,24 @@ class AgyAdapter(Adapter):
             browser_allow, browser_deny, browser_settings = browser_rules(
                 task, browser, existing_allow
             )
+        rules = scope_rules(task, workspace_access)
+        # The worktree grant would cover .git too; git writes belong to the
+        # main agent, and deny takes precedence over allow in agy.
+        git_deny = (
+            (f"write_file({workspace_access.worktree.rstrip('/')}/.git)",)
+            if rules and workspace_access is not None
+            else ()
+        )
         permissions = {
             "deny": tuple(
                 dict.fromkeys(
-                    (*existing_deny, "mcp(*)", *url_denies(task.web), *browser_deny)
+                    (
+                        *existing_deny,
+                        "mcp(*)",
+                        *url_denies(task.web),
+                        *git_deny,
+                        *browser_deny,
+                    )
                 )
             )
         }
@@ -64,7 +78,7 @@ class AgyAdapter(Adapter):
             argv += ("--conversation", session_id)
         if browser is not None:
             argv += ("--mode=accept-edits",)
-        if rules := scope_rules(task, workspace_access):
+        if rules:
             # --add-dir is retained in the original conversation's workspace.
             # Derive the mount permissions from this invocation's settings.
             argv += ("--sandbox",)
@@ -96,7 +110,9 @@ class AgyAdapter(Adapter):
             **({"browser": True} if browser is not None else {}),
         }
 
-    def parse(self, output: Output, task: TaskResult) -> WorkerResult:
+    def parse(
+        self, output: Output, task: TaskResult, *, resume: bool = False
+    ) -> WorkerResult:
         return parse_stream_result(output, task)
 
     async def prepare_command(

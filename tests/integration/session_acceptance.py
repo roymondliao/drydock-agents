@@ -39,11 +39,10 @@ def check(result, prior=None):
     assert result["exit_code"] == 0 and result["exit_signal"] is None
     assert result["response"]
     assert (Path(result["workspace"]) / "budget.txt").read_text().strip() == "3000"
-    if prior is None:
-        assert result["round"] == 1
-    else:
+    assert "round" not in result
+    if prior is not None:
         assert binding(result) == binding(prior)
-        assert result["round"] is None and result["web"] is False
+        assert result["web"] is False
         assert (
             "3000" in result["response"].replace(",", "")
             or "三千" in result["response"]

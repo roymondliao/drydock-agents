@@ -215,7 +215,7 @@ BUG-001 與 [BUG-003](BUG-003-git-unusable-in-agy-sandbox.md) 的根源相同：
 | 欄位 | 內容 | 來源（Drydock 已收到） |
 | --- | --- | --- |
 | `status` | `failed` | — |
-| `error.code` | 專屬錯誤碼（名稱待定） | `result.denied_actions` |
+| `error.code` | `worker_permission_denied`，category 為 `incomplete` | `result.denied_actions` |
 | `error.detail` | 被拒的工具與目標路徑、agy 的原因說明 | `state: ERROR` 的 `step_update`、stderr |
 | `response` | worker 被拒前已輸出的文字；沒有則為空 | `agent_response` 的 `text_delta` |
 | 進度 | worker 停止前執行的步驟（工具名稱、狀態） | `step_update` |
@@ -228,7 +228,7 @@ BUG-001 與 [BUG-003](BUG-003-git-unusable-in-agy-sandbox.md) 的根源相同：
 
 README 提到的第三層（Drydock 自動再送一輪要求最終答覆）不採用：Drydock 自行多送一輪，等於替 main agent 做決定。
 
-### 3. browser 模式不完全開放讀取（已確定）
+### 3. browser 模式不完全開放讀取（已確定；拒絕並繼續做不到，見驗證結果）
 
 browser 模式的隔離目標是寫入：worker 只能寫本輪的 inbox，不能寫其他輪的 channel、launcher、replies（見 `changes/20261203_worker_browser_e2e/LLD.md`）。讀取變嚴格是 `--mode=accept-edits` 的附帶效果，不需要因此開放全部讀取。做法是：
 
@@ -237,11 +237,22 @@ browser 模式的隔離目標是寫入：worker 只能寫本輪的 inbox，不�
 - 不開放 user 的 home 或本機設定：其中可能有憑證，只能用白名單（host 宣告的路徑），不靠 deny 清單補洞。
 - 範圍外的讀取，最好讓它成為「拒絕並繼續」（如明確 deny），而不是「ask 後結束」。
 
-待驗證：agy 是否有設定可讓 headless 模式下隱性的 ask 直接成為拒絕。目前 `src/drydock_agents/adapters/agy/workspace_access.py` 的 `_global_rules` 只把既有的 ask 規則轉成 deny，不涵蓋「不在 allow 清單」這種隱性 ask。
+驗證結果（2026-12-05，agy 1.5.25）：**agy 沒有設定能讓隱性的 ask 直接成為拒絕**，範圍外的讀取仍會讓這一輪結束，靠第 1 點的回報讓 main agent 知道原因。
+
+- 官方文件（[Permissions](https://antigravity.google/docs/permissions/?tab=cli)）：規則優先順序是 Deny > Ask > Allow，沒有「預設拒絕」的設定。加一條廣泛的 deny（例如 `read_file(*)`）會連授權範圍內的讀取也擋掉，不能用。
+- 官方文件（[Headless](https://antigravity.google/docs/cli/headless/)）說，headless 下需要核准的操作會被 soft-deny，「the run continues」。實測不符：1.5.24、1.5.25 都在拒絕後結束這一輪，`response` 為空，`denied_actions` 有內容，stderr 為 `jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied. ...`。
+- 一般模式讀範圍外的檔案會成功，所以不受影響。
 
 ### 4. 測試
 
 以這次重現的 stream（`init` → `read_file` ERROR → `result` 含 `denied_actions`）加上 stderr，作為 `tests/unit/test_agy.py` 的案例。
+
+### 實作（2026-12-05）
+
+- `src/drydock_agents/adapters/agy/output.py`：`result` 為 SUCCESS、沒有最終答覆、`denied_actions` 不為空時，回報 `worker_permission_denied`。`detail` 依序為每個被拒的動作與目標（agy 錯誤訊息的第一行）、stderr、「Steps before the round ended: …」（最多最後 20 個工具步驟）。
+- `src/drydock_agents/core/runner.py`：`worker_permission_denied` 歸為 `incomplete`。
+- `tests/unit/test_agy.py::test_agy_reports_a_round_ended_by_a_headless_permission_ask`。
+- 以本機重現的真實輸出驗證：原本會落到 `response_schema_invalid`，現在回報 `worker_permission_denied`，並指出 `read_file` 與被拒的路徑。
 
 ### 原本修正建議的對照
 

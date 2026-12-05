@@ -16,7 +16,7 @@ from drydock_agents.core.schemas import TaskResult, native_session_id
 _API_ERROR = r"\bAPI Error:"
 
 
-def _native_error(message: str, task: TaskResult) -> Diagnostic:
+def _native_error(message: str, task: TaskResult, *, resume: bool) -> Diagnostic:
     normalized = message.lower()
     code = "worker_failed"
     layer = "harness"
@@ -27,7 +27,7 @@ def _native_error(message: str, task: TaskResult) -> Diagnostic:
         code, layer = "isolation_unavailable", "bash_sandbox"
     elif native_auth_failure(message):
         code, layer = "authentication_failed", "model_service"
-    elif task.round is None and any(
+    elif resume and any(
         word in normalized
         for word in (
             "no conversation found",
@@ -146,7 +146,9 @@ def _redact_failed_result(response: str, diagnostics: list[str]) -> str:
     return "".join(projected)
 
 
-def parse_result(data: dict, output: Output, task: TaskResult) -> WorkerResult:
+def parse_result(
+    data: dict, output: Output, task: TaskResult, *, resume: bool = False
+) -> WorkerResult:
     response = data.get("result")
     session = native_session_id(data.get("session_id"))
     if not isinstance(response, str):
@@ -182,7 +184,9 @@ def parse_result(data: dict, output: Output, task: TaskResult) -> WorkerResult:
             response_error = response[evidence.start() :].splitlines()[0]
         message = "\n".join(parts) or response_error or stderr or response
         error = _native_error(
-            message or f"Claude exited with status {output.returncode}.", task
+            message or f"Claude exited with status {output.returncode}.",
+            task,
+            resume=resume,
         )
         if response:
             response = _redact_failed_result(
@@ -203,7 +207,9 @@ def parse_result(data: dict, output: Output, task: TaskResult) -> WorkerResult:
     )
 
 
-def parse_json_result(output: Output, task: TaskResult) -> WorkerResult:
+def parse_json_result(
+    output: Output, task: TaskResult, *, resume: bool = False
+) -> WorkerResult:
     try:
         data = json.loads(output.stdout)
         if not isinstance(data, dict) or data.get("type") != "result":
@@ -223,7 +229,9 @@ def parse_json_result(output: Output, task: TaskResult) -> WorkerResult:
                 detail = detail or response.strip()
                 response = redact_native_detail(response)
             error = _native_error(
-                detail or f"Claude exited with status {output.returncode}.", task
+                detail or f"Claude exited with status {output.returncode}.",
+                task,
+                resume=resume,
             )
             if error.code != "worker_failed" or not output.stdout.strip():
                 return WorkerResult(response=response, error=error)
@@ -239,4 +247,4 @@ def parse_json_result(output: Output, task: TaskResult) -> WorkerResult:
                 ),
             ),
         )
-    return parse_result(data, output, task)
+    return parse_result(data, output, task, resume=resume)

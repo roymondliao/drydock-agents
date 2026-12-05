@@ -51,6 +51,12 @@
 3. temp_dir 不加：它是暫存目錄，不是 repo。
 4. 測試：`tests/unit/test_agy.py` 斷言授權 worktree 時的 deny 規則；native 驗證比照上表。
 
+## 實作（2026-12-05）
+
+- `src/drydock_agents/adapters/agy/adapter.py`：有 workspace access 時，deny 清單加上 `write_file(<worktree>/.git)`，排在 browser 的 launcher deny 之前。
+- `tests/unit/test_agy.py::test_agy_keeps_only_the_overridden_cli_deny_rules` 斷言這條規則。
+- 透過 Drydock 實測（agy 1.5.25）：檔案工具與 shell 寫 `.git` 都被擋，一般檔案照常寫入，這一輪正常完成，警告分別為 `tool_permission_denied` 與 `sandbox_error`。
+
 ## 證據位置
 
 - 測試 worktree：`/private/tmp/claude-501/s/889058499769/scratchpad/bug001v25/wt`（scratchpad，會被清除）

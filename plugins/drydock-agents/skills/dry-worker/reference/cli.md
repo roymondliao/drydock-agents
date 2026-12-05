@@ -74,6 +74,8 @@ Read `error.category`, `error.code`, `error.field`, `error.detail`, and `error.r
 - Category `incomplete` covers cases such as an invalid response format or a timeout. Category `execution_failed` marks an execution failure.
 - `workspace_access_unsupported` names an access combination the native harness cannot provide.
 - `tool_permission_denied` names a path or command the native harness refused. Use `field` and `detail` to find which one.
+- `worker_permission_denied` means the native harness ended the round because an action needed approval that it could not ask for. `detail` names the action, its target, and the steps before the round ended. Review the partial work, then resume the session if more work is needed.
+- A `sandbox_error` warning means a command may have failed because of the native sandbox rather than the task. `detail` quotes the command and the relevant output.
 
 ## Web access
 

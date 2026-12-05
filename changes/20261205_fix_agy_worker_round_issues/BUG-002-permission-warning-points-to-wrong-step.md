@@ -81,3 +81,12 @@ Warning 偵測可能是比對工具輸出中的「sandbox errors」或「permiss
 
 - 測試改用 agy 真實輸出的格式。BUG-001 重現取得的 stream 可直接作為權限拒絕的測試資料；sandbox 失敗的真實格式需再取得一次。
 - 與 BUG-001 改的是同一個函式、讀的是同一個訊號，程式修正可一起進行；文件維持分開。
+
+## 實作（2026-12-05）
+
+- `src/drydock_agents/adapters/agy/output.py` 不再比對關鍵字：
+  - 權限拒絕：`state: ERROR`，且 `error.message` 第一行符合 `permission check failed for <action> "<target>"`。回報 `tool_permission_denied`，`detail` 為 `<action> <target>: <訊息第一行>`。agy 回報的是權限動作（例如 `edit_file` 被拒時是 `write_file`）。
+  - sandbox 造成的失敗：工具輸出含 `There were sandbox errors`。回報 `sandbox_error`，`detail` 為指令加上輸出中含 `Operation not permitted` 或 `Permission denied` 的行（最多 5 行）；沒有這類行時取第一行。
+  - 其他輸出即使含有權限相關字眼，也不產生警告。
+- `src/drydock_agents/core/errors.py`：新增 `sandbox_failure_warning`。
+- 測試改用 agy 1.5.25 的真實格式（`tests/unit/test_agy.py`），原本的假格式 `PERMISSION_DENIED` 已移除。`tests/integration/test_agy_workspace_access_native.py` 的 sandbox 寫入失敗改為期待 `sandbox_error`，以真實 agy 執行通過。

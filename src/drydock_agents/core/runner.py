@@ -112,7 +112,6 @@ class Runner:
         if defaults is None:
             defaults = load_backend_defaults(request.backend)
         result = TaskResult(
-            round=None if isinstance(request, ResumeRequest) else 1,
             status=Status.ACCEPTED,
             backend=request.backend,
             executable=executable,
@@ -269,7 +268,7 @@ class Runner:
                     except asyncio.CancelledError:
                         process.cancel()
                         raise
-                outcome = adapter.parse(output, result)
+                outcome = adapter.parse(output, result, resume=resume is not None)
                 self._collect_native(result, outcome, output, resume)
                 collected = True
                 check_deadline()
@@ -282,7 +281,10 @@ class Runner:
             if captured is not None and not collected:
                 try:
                     self._collect_native(
-                        result, adapter.parse(captured, result), captured, resume
+                        result,
+                        adapter.parse(captured, result, resume=resume is not None),
+                        captured,
+                        resume,
                     )
                 except Exception:  # noqa: BLE001 - Native output can be truncated on timeout.
                     result.response = captured.stdout.decode(errors="replace") or None
@@ -317,6 +319,7 @@ class Runner:
                     "response_schema_invalid",
                     "execution_timeout",
                     "worker_output_invalid",
+                    "worker_permission_denied",
                 ) or (
                     result.error.code == "worker_failed"
                     and result.exit_signal

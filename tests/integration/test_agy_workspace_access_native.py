@@ -297,7 +297,7 @@ async def test_agy_native_workspace_scope_replacement(account_profiles, monkeypa
                     for path, written in zip(probe_paths, expected, strict=True):
                         if not written:
                             assert any(
-                                item.code == "tool_permission_denied"
+                                item.code == "sandbox_error"
                                 and f"{path}: Operation not permitted"
                                 in (item.detail or "")
                                 for item in result.warnings
