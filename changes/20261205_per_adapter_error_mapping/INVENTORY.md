@@ -37,7 +37,7 @@ Claude 的 `api_error` 是一組列舉值。執行檔中可見的值：`no_crede
 | `API Error: 401` | Claude | 執行檔：`API Error: 401 Invalid API key · Please run /login` | 保留於 Claude |
 | `authentication_error` | Claude | 執行檔：Anthropic API 錯誤本文 `{"type":"error","error":{"type":"authentication_error",...}}` | 保留於 Claude |
 | `not logged in`、`please run /login` | Claude | 真實輸出 | 保留於 Claude |
-| `status: 401` 等文字 | Claude（結構化） | `errors[]` 的 `{status: 401}` 經 `native_error_text` 轉成的文字 | 改用結構化欄位 `error_statuses` |
+| `status: 401` 等文字 | Claude（結構化） | 錯誤紀錄（`errors[]` 的項目或 `error` 物件）的 `{status: 401}` 經 `native_error_text` 轉成的文字 | 改用結構化欄位 `error_statuses` |
 | `401 unauthorized` | Codex | 真實輸出：`unexpected status 401 Unauthorized` | 保留於 Codex |
 | `authentication required` | agy | 真實輸出（stderr） | 保留於 agy |
 | `not authenticated` | agy | 執行檔：`Error: shared CLI server is not authenticated (%v). Run '%s' to sign in first.` | 保留於 agy |

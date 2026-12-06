@@ -55,7 +55,7 @@
 
 | # | adapter | 輸入 | `main` 的結果 | 變更後 |
 | --- | --- | --- | --- | --- |
-| 1 | Claude | JSON result 的 `api_error` 為 `no_credential` 或 `authentication_failed`，或 `api_error_status` 為 `401`，或 `errors[]` 中有 `status` 為 `401` 的物件；不論錯誤文字為何 | 只看文字：stderr 有無關內容時為 `worker_failed` | `authentication_failed` |
+| 1 | Claude | JSON result 的 `api_error` 為 `no_credential` 或 `authentication_failed`，或 `api_error_status` 為 `401`，或錯誤紀錄（`errors[]` 中的物件，或 `error` 物件）的 `status` 為 `401`；不論錯誤文字為何 | 只看文字：stderr 有無關內容時為 `worker_failed` | `authentication_failed` |
 | 2 | Claude | 文字含 `failed to authenticate` | 只有同時含 `API Error: 401` 時才是登入失敗 | `authentication_failed` |
 | 3 | Codex | 文字含 `not signed in`、`codex login` 或 `no codex credentials were found` | `worker_failed` | `authentication_failed` |
 | 4 | agy | 文字含 `authentication failed`（例如 result 的 `error: "authentication failed or timed out"`，且沒有 stderr） | `worker_failed` | `authentication_failed` |
@@ -66,7 +66,7 @@
 
 說明：
 
-- #1 中 `errors[]` 的 `{status: 401}` 原本經 `native_error_text` 轉成文字 `status: 401` 再被 regex 命中；變更後改由結構化欄位判斷，結果相同（既有整合測試 `test_worker_io.py::test_claude_diagnostic_credential_continuations_at_public_entries` 涵蓋）。
+- #1 中錯誤紀錄（`errors[]` 或 `error`）的 `{status: 401}` 原本經 `native_error_text` 轉成文字 `status: 401` 再被 regex 命中；變更後改由結構化欄位判斷，結果相同（既有整合測試 `test_worker_io.py::test_claude_diagnostic_credential_continuations_at_public_entries` 的 `error_record` 與 `both` 案例涵蓋）。
 - #5～#8 的說法都沒有任何證據顯示該 harness 會輸出（見 [INVENTORY.md](INVENTORY.md)）。
 - 其中 `HTTP 401 Unauthorized` 這類同時含 `401 Unauthorized` 的文字，對 Codex 仍是 `authentication_failed`。
 

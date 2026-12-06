@@ -19,4 +19,5 @@ depends_on: [TASK-001]
 - [ ] `src/` 中沒有 `adapters.agy.diagnostics` 的引用。
 - [ ] `adapters/agy/error_handler.py` 與 `adapters/agy/workspace_access.py` 都不再匯入 `native_auth_failure`。
 - [ ] `uv run pytest tests/unit -q` 通過（`tests/unit/test_agy.py` 不修改）。
+- [ ] `uv run pytest tests/integration/test_worker_profiles.py tests/integration/test_resume.py tests/integration/test_worker_io.py -q` 通過。
 - [ ] 不要 commit；回報變更檔案清單與測試結果，交給 review（見 [README 的流程](README.md)）。

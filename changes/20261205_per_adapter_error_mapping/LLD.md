@@ -105,7 +105,8 @@ RULES: tuple[ErrorRule, ...] = (
             field_in("error_statuses", 401),
         ),
         source="Claude Code 2.1.337 JSON result: api_error no_credential "
-        "(evidence/claude/not-logged-in.stdout); errors[] records with status 401",
+        "(evidence/claude/not-logged-in.stdout); error records with status 401 "
+        "(errors[] items and the error object)",
         layer="model_service",
     ),
     ErrorRule(
@@ -186,7 +187,8 @@ def native_error(native: NativeError, task: TaskResult) -> Diagnostic:
 - 新增 `_error_fields(data: dict) -> dict[str, object]`，只取出欄位、不判斷意思：
   - `data["api_error"]` 是 `str` 時，放入 `"api_error"`；
   - `data["api_error_status"]` 是 `int` 且不是 `bool` 時，放入 `"api_error_status"`；
-  - `data["errors"]` 是 list 時，收集其中為 dict、且 `status` 是 `int`（不是 `bool`）的 `status`，有任何一個就以 tuple 放入 `"error_statuses"`。
+  - 收集錯誤紀錄的 `status`：`data["errors"]` 是 list 時，取其中為 dict 的項目；`data["error"]` 是 dict 時，也取它本身。這些 dict 中 `status` 是 `int`（不是 `bool`）的，依 `errors[]` 在前、`error` 在後的順序收集，有任何一個就以 tuple 放入 `"error_statuses"`。
+  - `error` 物件也要收集：`main` 中 `error: {"status": 401, ...}` 經 `native_error_text` 轉成文字 `status: 401`，被舊的共用 regex 判為登入失敗（既有測試 `test_worker_io.py::test_claude_diagnostic_credential_continuations_at_public_entries[both-*]`）。只看 `errors[]` 會讓這個案例變成 `worker_failed`。
 - `parse_result`（`:186`）改為：
   ```python
   error = native_error(
@@ -433,7 +435,7 @@ def native_auth_failure(detail: str) -> bool:
 | `codex` | `unexpected status 401 Unauthorized: Missing bearer or basic authentication in header` | `evidence/codex/` |
 | `agy` | `Error: authentication required. Run 'agy' to log in, then retry.` | `evidence/agy/` |
 
-退出碼維持 1。這是本次唯一允許修改的既有測試檔；其他既有測試必須不修改即通過。若其他既有測試失敗，停下來回報，不要改測試。
+退出碼維持 1。此修改屬於 **TASK-002**：Claude 改用新規則後這個案例立即失敗，必須和 TASK-002 放在同一個 commit，才不會留下測試失敗的中間 commit。這是本次唯一允許修改的既有測試檔；其他既有測試必須不修改即通過。若其他既有測試失敗，停下來回報，不要改測試。
 
 ## 10. 新增測試
 
@@ -463,7 +465,7 @@ def native_auth_failure(detail: str) -> bool:
 | --- | --- |
 | 三份 `tests/fixtures/native/<backend>/not-logged-in.*`（退出碼 1）都是 `authentication_failed` | — |
 | Claude 真實 stdout 搭配 stderr `Warning: no stdin data received in 3s, proceeding without it. If piping from a slow command, redirect stdin explicitly: < /dev/null to skip, or wait longer.` 仍是 `authentication_failed`，`layer == "model_service"` | 1 |
-| Claude JSON result（`is_error: true`、`result: "Request rejected"`）分別帶 `api_error: "authentication_failed"`、`api_error: "no_credential"`、`api_error_status: 401`、`errors: [{"status": 401, "message": "Request was rejected"}]`，都是 `authentication_failed` | 1 |
+| Claude JSON result（`is_error: true`、`result: "Request rejected"`）分別帶 `api_error: "authentication_failed"`、`api_error: "no_credential"`、`api_error_status: 401`、`errors: [{"status": 401, "message": "Request was rejected"}]`、`error: {"status": 401, "message": "Request was rejected"}`，都是 `authentication_failed` | 1 |
 | Claude `api_error: "rate_limit"`、`api_error_status: 429` 不是 `authentication_failed` | 1 |
 | Claude stderr `Failed to authenticate.` 是 `authentication_failed` | 2 |
 | Codex stderr `Not signed in. Please run 'codex login' to sign in with ChatGPT`、`no Codex credentials were found` 都是 `authentication_failed` | 3 |
