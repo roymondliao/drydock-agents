@@ -1,7 +1,7 @@
 ---
 id: TASK-002
 title: Claude 改用 error handler
-status: pending
+status: completed
 depends_on: [TASK-001]
 ---
 
@@ -17,8 +17,8 @@ Claude 的原生錯誤對應移到 `adapters/claude/error_handler.py` 的規則�
 
 ## 驗收條件
 
-- [ ] `adapters/claude/output.py` 不再含錯誤碼判斷，也不再匯入 `native_auth_failure`。
-- [ ] Claude 的 `model_unavailable` 規則沒有 `field`。
-- [ ] `uv run pytest tests/unit -q` 通過（`tests/unit/test_claude.py` 不修改）。
-- [ ] `uv run pytest tests/integration/test_worker_profiles.py tests/integration/test_resume.py tests/integration/test_worker_io.py -q` 通過。
-- [ ] 不要 commit；回報變更檔案清單與測試結果，交給 review（見 [README 的流程](README.md)）。
+- [x] `adapters/claude/output.py` 不再含錯誤碼判斷，也不再匯入 `native_auth_failure`。
+- [x] Claude 的 `model_unavailable` 規則沒有 `field`。
+- [x] `uv run pytest tests/unit -q` 通過（`tests/unit/test_claude.py` 不修改）。
+- [x] `uv run pytest tests/integration/test_worker_profiles.py tests/integration/test_resume.py tests/integration/test_worker_io.py -q` 通過。
+- [x] 不要 commit；回報變更檔案清單與測試結果，交給 review（見 [README 的流程](README.md)）。
