@@ -1,7 +1,7 @@
 ---
 id: TASK-001
 title: 新增 core 的規則機制
-status: pending
+status: completed
 depends_on: []
 ---
 
@@ -17,6 +17,6 @@ depends_on: []
 
 ## 驗收條件
 
-- [ ] `core/error_rules.py` 不含任何 harness 的說法、欄位名稱或欄位值。
-- [ ] `uv run pytest tests/unit -q` 通過。
-- [ ] 不要 commit；回報變更檔案清單與測試結果，交給 review（見 [README 的流程](README.md)）。
+- [x] `core/error_rules.py` 不含任何 harness 的說法、欄位名稱或欄位值。
+- [x] `uv run pytest tests/unit -q` 通過。
+- [x] 不要 commit；回報變更檔案清單與測試結果，交給 review（見 [README 的流程](README.md)）。
