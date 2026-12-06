@@ -24,7 +24,8 @@
 
 ```python
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from typing import Literal
 
 from drydock_agents.core.errors import Diagnostic, diagnostic
@@ -36,7 +37,7 @@ UNVERIFIED = "unverified: carried over from the rules before this change"
 @dataclass(frozen=True)
 class NativeError:
     text: str
-    fields: Mapping[str, object] = field(default_factory=dict)
+    fields: Mapping[str, object] = dataclass_field(default_factory=dict)
     resume: bool = False
 
 
@@ -51,8 +52,10 @@ class ErrorRule:
     field: Literal["model", "effort", "session_id"] | None = None
     layer: str = "harness"
     include_model: bool = True
-    context: Mapping[str, object] = field(default_factory=dict)
+    context: Mapping[str, object] = dataclass_field(default_factory=dict)
 ```
+
+`ErrorRule` 有一個名為 `field` 的屬性，在 class 本體中會遮蔽 `dataclasses.field`，所以 `dataclasses.field` 必須以別名 `dataclass_field` 匯入並使用。
 
 條件函式：
 
