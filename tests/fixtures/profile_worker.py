@@ -87,7 +87,14 @@ if args[:2] == ["-p", "/permissions"]:
     )
     raise SystemExit(0)
 if expired:
-    print("HTTP 401 unauthorized", file=sys.stderr)
+    print(
+        {
+            "claude": "Login expired · Please run /login",
+            "codex": "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header",
+            "agy": "Error: authentication required. Run 'agy' to log in, then retry.",
+        }[backend],
+        file=sys.stderr,
+    )
     raise SystemExit(1)
 if backend == "claude" and os.getenv("FIXTURE_PLAIN_401"):
     print("Failed to authenticate. API Error: 401 Error response", file=sys.stderr)

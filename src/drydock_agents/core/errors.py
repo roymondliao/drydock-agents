@@ -364,18 +364,6 @@ def native_error_text(value: object) -> str | None:
     return "\n".join(evidence) or None
 
 
-def native_auth_failure(detail: str) -> bool:
-    return bool(
-        re.search(
-            r"(?im)\b(?:(?:api error|http(?: status)?|status(?:_code)?|code)\s*:?\s*401|401 unauthorized)\b"
-            r"|\b(?:authentication_error|invalid_api_key|invalid api key|please run /login|"
-            r"please log in|not logged in|not authenticated|authentication required|login required)\b"
-            r"|^(?:unauthorized|unauthenticated)\.?$",
-            detail,
-        )
-    )
-
-
 def tool_denied_warning(backend: str, tool: str, detail: str) -> Diagnostic:
     return Diagnostic(
         severity="warning",

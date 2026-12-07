@@ -1,13 +1,14 @@
 import json
 import re
 
+from drydock_agents.adapters.claude.error_handler import native_error
 from drydock_agents.core.adapter import Output, WorkerResult
+from drydock_agents.core.error_rules import NativeError
 from drydock_agents.core.errors import (
     Diagnostic,
     diagnostic,
     native_credential_line,
     native_error_text,
-    native_auth_failure,
     redact_native_detail,
     tool_denied_warning,
 )
@@ -16,64 +17,32 @@ from drydock_agents.core.schemas import TaskResult, native_session_id
 _API_ERROR = r"\bAPI Error:"
 
 
-def _native_error(message: str, task: TaskResult, *, resume: bool) -> Diagnostic:
-    normalized = message.lower()
-    code = "worker_failed"
-    layer = "harness"
-    if "sandbox" in normalized and any(
-        word in normalized
-        for word in ("unavailable", "required", "failed", "operation not permitted")
-    ):
-        code, layer = "isolation_unavailable", "bash_sandbox"
-    elif native_auth_failure(message):
-        code, layer = "authentication_failed", "model_service"
-    elif resume and any(
-        word in normalized
-        for word in (
-            "no conversation found",
-            "no session found",
-            "session not found",
-            "could not find session",
-            "unable to find session",
-        )
-    ):
-        code = "resume_session_unavailable"
-    elif any(
-        word in normalized
-        for word in (
-            "model not found",
-            "model does not exist",
-            "access to it",
-            "access to model",
-            "model is not available",
-            "model_not_found",
-            "invalid model",
-        )
-    ):
-        code, layer = "model_unavailable", "model_service"
-    elif any(
-        word in normalized
-        for word in ("failed to connect", "unable to connect", "econn", "network error")
-    ):
-        code, layer = "model_connection_failed", "model_service"
-    elif "effort" in normalized and any(
-        word in normalized
-        for word in ("invalid", "unsupported", "not supported", "unknown")
-    ):
-        code = "unsupported_effort"
-    return diagnostic(
-        code,
-        detail=message,
-        backend=task.backend,
-        field={
-            "unsupported_effort": "effort",
-            "resume_session_unavailable": "session_id",
-        }.get(code),
-        value=task.effort if code == "unsupported_effort" else None,
-        host=task.host,
-        layer=layer,
-        model=task.model,
+def _error_fields(data: dict) -> dict[str, object]:
+    fields: dict[str, object] = {}
+    api_error = data.get("api_error")
+    if isinstance(api_error, str):
+        fields["api_error"] = api_error
+    api_error_status = data.get("api_error_status")
+    if isinstance(api_error_status, int) and not isinstance(api_error_status, bool):
+        fields["api_error_status"] = api_error_status
+    errors = data.get("errors")
+    records = (
+        [item for item in errors if isinstance(item, dict)]
+        if isinstance(errors, list)
+        else []
     )
+    error = data.get("error")
+    if isinstance(error, dict):
+        records.append(error)
+    statuses = tuple(
+        status
+        for item in records
+        if isinstance(status := item.get("status"), int)
+        and not isinstance(status, bool)
+    )
+    if statuses:
+        fields["error_statuses"] = statuses
+    return fields
 
 
 def _permission_warnings(denials: object, backend: str) -> tuple[Diagnostic, ...]:
@@ -183,10 +152,13 @@ def parse_result(
         if response and (evidence := re.search(_API_ERROR, response, re.IGNORECASE)):
             response_error = response[evidence.start() :].splitlines()[0]
         message = "\n".join(parts) or response_error or stderr or response
-        error = _native_error(
-            message or f"Claude exited with status {output.returncode}.",
+        error = native_error(
+            NativeError(
+                message or f"Claude exited with status {output.returncode}.",
+                _error_fields(data),
+                resume,
+            ),
             task,
-            resume=resume,
         )
         if response:
             response = _redact_failed_result(
@@ -228,10 +200,12 @@ def parse_json_result(
             ):
                 detail = detail or response.strip()
                 response = redact_native_detail(response)
-            error = _native_error(
-                detail or f"Claude exited with status {output.returncode}.",
+            error = native_error(
+                NativeError(
+                    detail or f"Claude exited with status {output.returncode}.",
+                    resume=resume,
+                ),
                 task,
-                resume=resume,
             )
             if error.code != "worker_failed" or not output.stdout.strip():
                 return WorkerResult(response=response, error=error)

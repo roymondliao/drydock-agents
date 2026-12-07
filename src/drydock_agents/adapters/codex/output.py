@@ -1,93 +1,16 @@
 import json
 from uuid import UUID
 
+from drydock_agents.adapters.codex.error_handler import native_error
 from drydock_agents.core.adapter import Output, WorkerResult
+from drydock_agents.core.error_rules import NativeError
 from drydock_agents.core.errors import (
     Diagnostic,
     diagnostic,
-    native_auth_failure,
     native_error_text,
     tool_denied_warning,
 )
 from drydock_agents.core.schemas import TaskResult
-
-
-def _native_error(detail: str, task: TaskResult) -> Diagnostic:
-    text = detail.lower()
-    code, field = "worker_failed", None
-    if any(
-        phrase in text
-        for phrase in ("no rollout found", "thread not found", "session not found")
-    ):
-        code, field = "resume_session_unavailable", "session_id"
-    elif native_auth_failure(detail):
-        code = "authentication_failed"
-    elif "sandbox" in text and any(
-        phrase in text for phrase in ("failed", "not permitted", "unavailable")
-    ):
-        code = "isolation_unavailable"
-    elif any(
-        term in text
-        for term in (
-            "reasoning_effort",
-            "reasoning effort",
-            "reasoning.effort",
-            "reasoningeffortparam",
-        )
-    ) and any(
-        phrase in text
-        for phrase in ("invalid", "unsupported", "not supported", "unknown")
-    ):
-        code, field = "unsupported_effort", "effort"
-    elif "model" in text and any(
-        phrase in text
-        for phrase in (
-            "unsupported",
-            "not supported",
-            "not found",
-            "model_not_found",
-            "invalid model",
-        )
-    ):
-        code, field = "model_unavailable", "model"
-    elif "config" in text and any(
-        phrase in text for phrase in ("invalid", "error", "failed")
-    ):
-        return diagnostic(
-            "configuration_invalid",
-            reason="the harness rejected its native settings",
-            setting="the native settings and the requested model/effort",
-            path="Codex config.toml",
-            detail=detail,
-            backend=task.backend,
-            host=task.host,
-            layer="harness",
-        )
-    elif any(
-        phrase in text
-        for phrase in (
-            "error sending request",
-            "failed to connect",
-            "connection refused",
-            "dns error",
-            "network error",
-        )
-    ):
-        code = "model_connection_failed"
-    return diagnostic(
-        code,
-        detail=detail,
-        backend=task.backend,
-        field=field,
-        value=task.effort
-        if field == "effort"
-        else task.model
-        if field == "model"
-        else None,
-        model=task.model,
-        host=task.host,
-        layer="harness",
-    )
 
 
 def _thread_id(value: object) -> str | None:
@@ -206,12 +129,13 @@ def parse_jsonl_result(output: Output, task: TaskResult) -> WorkerResult:
         or (errors and terminal != "completed")
     ):
         details = "\n".join(dict.fromkeys([*errors, *([stderr] if stderr else [])]))
-        error = _native_error(
-            details or f"Codex exited with status {output.returncode}.", task
+        error = native_error(
+            NativeError(details or f"Codex exited with status {output.returncode}."),
+            task,
         )
     elif malformed or terminal != "completed":
         error = (
-            _native_error(stderr, task)
+            native_error(NativeError(stderr), task)
             if stderr and terminal is None
             else diagnostic("worker_output_invalid")
         )

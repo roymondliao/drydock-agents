@@ -1,10 +1,11 @@
 import re
 from dataclasses import dataclass
 
-from drydock_agents.adapters.agy.diagnostics import failure_detail, native_error
+from drydock_agents.adapters.agy.error_handler import failure_detail, native_error
 from drydock_agents.adapters.agy.plugins.web import search_warning
 from drydock_agents.adapters.agy.protocol import conversation_id, decode_event
 from drydock_agents.core.adapter import Output, WorkerResult
+from drydock_agents.core.error_rules import NativeError
 from drydock_agents.core.errors import (
     Diagnostic,
     diagnostic,
@@ -141,11 +142,13 @@ def parse_stream_result(output: Output, task: TaskResult) -> WorkerResult:
     error = None
     if output.returncode or (status is not None and status != "SUCCESS"):
         error = native_error(
-            detail or f"agy exited with status {output.returncode} ({status}).",
+            NativeError(
+                detail or f"agy exited with status {output.returncode} ({status})."
+            ),
             task,
         )
     elif status != "SUCCESS" and detail:
-        error = native_error(detail, task)
+        error = native_error(NativeError(detail), task)
     elif ended_by_denial:
         # A headless ask is auto-denied and agy ends the round without a reply.
         error = diagnostic(
