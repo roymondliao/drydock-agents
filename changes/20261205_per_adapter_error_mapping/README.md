@@ -1,6 +1,6 @@
 # Refactor：原生錯誤對應改由各 adapter 的 error handler 負責
 
-- 狀態：設計完成，待實作（2026-12-06）
+- 狀態：已實作（2026-12-07），TASK-001～005 皆已完成
 - 分支：`refactor/per-adapter-error-mapping`（從 `main` 的 `ee16bf0` 建立）
 - 分工：Codex agent（herdr 的 development pane）依 TASK 實作；Claude 負責 code review。
 - 流程：一次一個 TASK，依編號進行。實作者完成一個 TASK 後不要 commit，回報變更檔案與測試結果；review 通過後由 Claude commit，一個 TASK 一個 commit，再指派下一個 TASK。
@@ -72,10 +72,10 @@
 
 ## 驗收條件
 
-- [ ] `core/errors.py` 沒有 `native_auth_failure`；`src/` 中沒有任何地方引用它。
-- [ ] `core/error_rules.py` 不含任何 harness 的說法或欄位值。
-- [ ] 三家都有 `error_handler.py`，各自匯出 `RULES` 與 `native_error(native: NativeError, task: TaskResult) -> Diagnostic`；`output.py` 不再含錯誤碼判斷。
-- [ ] 每條規則的 `source` 都不是空字串；所有登入失敗規則的 `source` 都不是 unverified。
-- [ ] 上表 #1～#8 都有單元測試；`evidence/` 的三份真實輸出都分類為 `authentication_failed`。
-- [ ] 除 LLD §9 指定的 fixture 修改外，既有測試不修改即全部通過（`uv run pytest tests`）。
-- [ ] `uv run pre-commit run --files <變更的檔案>` 通過。
+- [x] `core/errors.py` 沒有 `native_auth_failure`；`src/` 中沒有任何地方引用它。
+- [x] `core/error_rules.py` 不含任何 harness 的說法或欄位值。
+- [x] 三家都有 `error_handler.py`，各自匯出 `RULES` 與 `native_error(native: NativeError, task: TaskResult) -> Diagnostic`；`output.py` 不再含錯誤碼判斷。
+- [x] 每條規則的 `source` 都不是空字串；所有登入失敗規則的 `source` 都不是 unverified。
+- [x] 上表 #1～#8 都有單元測試；`evidence/` 的三份真實輸出都分類為 `authentication_failed`。
+- [x] 除 LLD §9 指定的 fixture 修改外，既有測試不修改即全部通過（`uv run pytest tests`）。
+- [x] `uv run pre-commit run --files <變更的檔案>` 通過。

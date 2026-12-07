@@ -1,7 +1,7 @@
 ---
 id: TASK-005
 title: 測試資料、登入失敗測試、刪除共用 regex 與文件
-status: pending
+status: completed
 depends_on: [TASK-002, TASK-003, TASK-004]
 ---
 
@@ -20,7 +20,7 @@ depends_on: [TASK-002, TASK-003, TASK-004]
 
 ## 驗收條件
 
-- [ ] [README 的驗收條件](README.md#驗收條件) 全部成立。
-- [ ] 除 `tests/fixtures/profile_worker.py` 外，沒有修改任何既有測試檔。
-- [ ] LLD §11 的指令全部通過，`grep` 無結果。
-- [ ] 不要 commit；回報變更檔案清單與測試結果，交給 review（見 [README 的流程](README.md)）。
+- [x] [README 的驗收條件](README.md#驗收條件) 全部成立。
+- [x] 除 `tests/fixtures/profile_worker.py` 外，沒有修改任何既有測試檔。
+- [x] LLD §11 的指令全部通過，`grep` 無結果。
+- [x] 不要 commit；回報變更檔案清單與測試結果，交給 review（見 [README 的流程](README.md)）。
