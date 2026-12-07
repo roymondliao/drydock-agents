@@ -1,13 +1,17 @@
 import json
 from pathlib import Path
 
-from drydock_agents.adapters.agy.diagnostics import failure_detail, native_error
+from drydock_agents.adapters.agy.error_handler import (
+    auth_failure,
+    failure_detail,
+    native_error,
+)
 from drydock_agents.core.adapter import Command, unsupported_workspace_access
 from drydock_agents.core.browser.policy import unsupported_browser
+from drydock_agents.core.error_rules import NativeError
 from drydock_agents.core.errors import (
     WorkerError,
     diagnostic,
-    native_auth_failure,
     native_error_text,
 )
 from drydock_agents.core.execution import run_process
@@ -97,19 +101,19 @@ async def existing_permissions(
                 (
                     line.strip()
                     for line in output.stdout.decode(errors="replace").splitlines()
-                    if native_auth_failure(line)
+                    if auth_failure(line)
                 ),
                 None,
             )
         detail = failure_detail(reported, stderr)
-        if native_auth_failure(reported or "") or native_auth_failure(stderr):
+        if auth_failure(reported or "") or auth_failure(stderr):
             raise WorkerError(
                 profile_diagnostic(
                     "worker_profile_authentication_failed", task
                 ).model_copy(update={"detail": detail})
             )
         if detail and detail.lower().startswith("failed to start:"):
-            error = native_error(detail, task)
+            error = native_error(NativeError(detail), task)
             raise WorkerError(error)
     except (KeyError, OSError, TypeError, ValueError) as exc:
         if browser:
