@@ -565,3 +565,33 @@ async def test_cancellation_reaps_group_and_releases_worker_slot(
     assert_reaped(pid)
     monkeypatch.delenv("FIXTURE_CHILD")
     assert (await runner.run(request)).status == Status.COMPLETED
+
+
+@pytest.mark.asyncio
+async def test_runner_keeps_requested_and_reported_model_separate(runner, monkeypatch):
+    adapter = runner.discovery.backends["claude"].adapter
+    session_id = "7bd743e7-c4a3-425c-9d0d-87cf5f6737a0"
+
+    async def process(command, prompt, *, on_exit):
+        output = Output(b"", b"", 0)
+        on_exit(output)
+        return output
+
+    monkeypatch.setattr(runner_module, "run_process", process)
+    monkeypatch.setattr(
+        adapter,
+        "parse",
+        lambda *_, **__: WorkerResult(
+            session_id=session_id,
+            model="reported-model",
+            candidate_response={"answer": "ok", "artifacts": []},
+        ),
+    )
+    task = await runner.run(
+        StartRequest(task="check model", backend="claude", model="requested-model")
+    )
+    assert task.model == "requested-model"
+    assert task.reported_model == "reported-model"
+    grouped = task.result()
+    assert grouped.request.model == "requested-model"
+    assert grouped.metadata.model == "reported-model"

@@ -60,12 +60,12 @@ def test_cli_start_delivers_directly_without_records(worker_cli, fixture_env):
     assert start.returncode == 0, start.stderr
     assert not start.stderr
     started = json.loads(start.stdout)
-    assert started["response"] == RESPONSE
+    assert started["response"]["answer"] == RESPONSE
     assert started["session_id"] == "7bd743e7-c4a3-425c-9d0d-87cf5f6737a0"
-    assert started["effort"] == "backend_default"
-    assert started["timeout_s"] == 900
-    assert started["model"] is None
-    assert not started["web"]
+    assert started["request"]["effort"] == "backend_default"
+    assert started["request"]["timeout_s"] == 900
+    assert started["request"]["model"] is None
+    assert not started["request"]["permissions"]["web"]
     workspace = Path(started["workspace"])
     assert (workspace / "received.txt").read_bytes() == PROMPT.encode()
     assert not (workspace / ".git").exists()
@@ -73,9 +73,11 @@ def test_cli_start_delivers_directly_without_records(worker_cli, fixture_env):
     assert list(workspace.parent.rglob("*")) == [workspace, workspace / "received.txt"]
     assert "diagnostics" not in started
     assert "browser_test" not in started
-    assert started["config_dir"] == str(fixture_env / "account/.drydock-agents/claude")
+    assert started["metadata"]["config_dir"] == str(
+        fixture_env / "account/.drydock-agents/claude"
+    )
     assert stat.S_IMODE(workspace.stat().st_mode) == 0o700
-    assert started["permissions"]["policy"] == "native"
+    assert started["request"]["permissions"]["policy"] == "native"
     get = worker_cli("get", "obsolete", "--json")
     assert get.returncode == 2
     assert b"No such command" in get.stderr
@@ -114,7 +116,7 @@ def test_closed_stderr_pipe_preserves_final_output(fixture_entry, fixture_env, o
     if "--json" in options:
         payload = json.loads(result.stdout)
         assert payload["status"] == "completed"
-        assert payload["response"] == RESPONSE
+        assert payload["response"]["answer"] == RESPONSE
     else:
         assert result.stdout == RESPONSE.encode()
 
@@ -149,10 +151,10 @@ def test_overrides_and_validation_before_acceptance(worker_cli, fixture_env):
     )
     assert valid.returncode == 0, valid.stderr
     result = json.loads(valid.stdout)
-    assert result["timeout_s"] == 1200
-    assert result["web"] is True
-    assert result["model"] == "unlisted-native-model"
-    assert result["effort"] == "unlisted-native-effort"
+    assert result["request"]["timeout_s"] == 1200
+    assert result["request"]["permissions"]["web"] is True
+    assert result["request"]["model"] == "unlisted-native-model"
+    assert result["request"]["effort"] == "unlisted-native-effort"
 
 
 def test_cli_parse_errors_include_a_next_step(worker_cli):
@@ -220,9 +222,9 @@ def test_unknown_version_and_existing_profile_allow_dispatch(
     )
     assert started.returncode == 0, started.stderr
     result = json.loads(started.stdout)
-    assert result["version"] is None
+    assert result["metadata"]["version"] is None
     assert result["status"] == "completed"
-    assert result["response"] == RESPONSE
+    assert result["response"]["answer"] == RESPONSE
 
 
 def test_existing_workspace_location_and_files_are_preserved(

@@ -103,8 +103,8 @@ async def test_profiles_cross_entry_from_different_host_cwds(
         fixture_entry, first_cwd, "start", backend=backend, task="first"
     )
     assert code == 0
-    assert first["config_dir"] == str(profile_workers / backend)
-    assert first["response"] == f"first|first|{backend}-default|medium"
+    assert first["metadata"]["config_dir"] == str(profile_workers / backend)
+    assert first["response"]["answer"] == f"first|first|{backend}-default|medium"
     async with mcp_stdio(fixture_entry, second_cwd) as mcp:
 
         async def run_mcp(operation, **request):
@@ -119,9 +119,12 @@ async def test_profiles_cross_entry_from_different_host_cwds(
             effort="high",
         )
         assert binding(second) == binding(first)
-        assert second["response"] == "first|follow-up|override|high"
+        assert second["response"]["answer"] == "first|follow-up|override|high"
         restored = await run_mcp("resume", **binding(first), task="restore default")
-        assert restored["response"] == f"first|restore default|{backend}-default|medium"
+        assert (
+            restored["response"]["answer"]
+            == f"first|restore default|{backend}-default|medium"
+        )
         third = await run_mcp("start", backend=backend, task="independent")
     assert third["workspace"] != first["workspace"]
     assert third["session_id"] != first["session_id"]
@@ -129,13 +132,13 @@ async def test_profiles_cross_entry_from_different_host_cwds(
         fixture_entry, first_cwd, "resume", **binding(third), task="follow-up"
     )
     assert code == 0 and binding(fourth) == binding(third)
-    assert fourth["config_dir"] == first["config_dir"]
-    assert fourth["response"] == f"independent|follow-up|{backend}-default|medium"
+    assert fourth["metadata"]["config_dir"] == first["metadata"]["config_dir"]
+    assert (
+        fourth["response"]["answer"]
+        == f"independent|follow-up|{backend}-default|medium"
+    )
     for result in (first, second, restored, third, fourth):
-        assert result["structured_response"] == {
-            "answer": result["response"],
-            "artifacts": [],
-        }
+        assert result["response"]["artifacts"] == []
     assert not list((fixture_env / "daily").iterdir())
 
 
@@ -559,7 +562,10 @@ def test_init_can_skip_login_for_callable_offline_codex(
     code, result = run_cli(
         fixture_entry, fixture_env, "start", backend="codex", task="offline"
     )
-    assert code == 0 and result["response"] == "offline|offline|codex-default|medium"
+    assert (
+        code == 0
+        and result["response"]["answer"] == "offline|offline|codex-default|medium"
+    )
     trace = (fixture_env / "trace").read_text()
     assert "codex login\n" not in trace and "interactive-login" not in trace
 
@@ -649,7 +655,9 @@ async def test_live_mcp_file_selection_refresh_and_server_override(
             shared, "resume", **binding(first), task="back again"
         )
         assert binding(continued) == binding(first)
-        assert continued["response"] == "first|back again|claude-default|medium"
+        assert (
+            continued["response"]["answer"] == "first|back again|claude-default|medium"
+        )
 
 
 @pytest.mark.asyncio
@@ -1021,7 +1029,9 @@ async def test_round_defaults_use_native_argv_and_reload_after_manual_edit(
         task="first",
         model="explicit",
     )
-    assert code == 0 and first["response"] == "first|first|explicit|saved-level", first
+    assert (
+        code == 0 and first["response"]["answer"] == "first|first|explicit|saved-level"
+    ), first
     argv_file = Path(first["workspace"]) / "worker-argv.json"
     argv = json.loads(argv_file.read_text())
     assert (
@@ -1055,7 +1065,9 @@ async def test_round_defaults_use_native_argv_and_reload_after_manual_edit(
             task="second",
             effort="round-level",
         )
-        assert second["response"] == "first|second|saved/a|round-level", second
+        assert second["response"]["answer"] == "first|second|saved/a|round-level", (
+            second
+        )
         assert binding(second) == binding(first)
         assert path.read_bytes() == original
         argv = json.loads(argv_file.read_text())
@@ -1065,11 +1077,13 @@ async def test_round_defaults_use_native_argv_and_reload_after_manual_edit(
             f'enabled_backends = []\n[backends.{backend}]\nmodel = "saved/b"\n'
         )
         third = await mcp_round(mcp, "resume", **binding(first), task="third")
-        assert third["response"] == "first|third|saved/b|medium", third
-        assert third["effort"] == "backend_default"
+        assert third["response"]["answer"] == "first|third|saved/b|medium", third
+        assert third["request"]["effort"] == "backend_default"
         path.write_text("enabled_backends = []\n")
         native = await mcp_round(mcp, "resume", **binding(first), task="native")
-        assert native["response"] == f"first|native|{backend}-default|medium", native
+        assert (
+            native["response"]["answer"] == f"first|native|{backend}-default|medium"
+        ), native
         assert not any(
             value.startswith(("--model", "--effort", "model_reasoning_effort="))
             for value in json.loads(argv_file.read_text())
@@ -1097,9 +1111,9 @@ async def test_accepted_and_queued_mcp_rounds_keep_their_defaults(
         (gate / "release").touch()
         for handle, task in ((first, "hold defaults"), (queued, "queued")):
             done = (await mcp.terminal(handle))["result"]["structuredContent"]
-            assert done["response"] == f"{task}|{task}|before|medium", done
+            assert done["response"]["answer"] == f"{task}|{task}|before|medium", done
         new = await mcp_round(mcp, "start", backend="claude", task="next")
-        assert new["response"] == "next|next|after|new", new
+        assert new["response"]["answer"] == "next|next|after|new", new
 
 
 @pytest.mark.asyncio

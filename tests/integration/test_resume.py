@@ -71,8 +71,11 @@ def test_cli_resume_round_settings_and_artifact(
         assert result["workspace"] == initial["workspace"]
         assert result["session_id"] == initial["session_id"]
         assert "round" not in initial and "round" not in result
-        assert result["response"] == expected_response and result["exit_code"] == 0
-        assert result["web"] == web
+        assert (
+            result["response"]["answer"] == expected_response
+            and result["metadata"]["exit_code"] == 0
+        )
+        assert result["request"]["permissions"]["web"] == web
         argv = json.loads((workspace / "resume-argv.json").read_text())
         assert argv[argv.index("--resume") + 1] == initial["session_id"]
         assert "--safe-mode" in argv and "Edit(/**)" in argv
@@ -81,10 +84,10 @@ def test_cli_resume_round_settings_and_artifact(
         if web:
             assert argv[argv.index("--model") + 1] == "explicit"
             assert argv[argv.index("--effort") + 1] == "medium"
-            assert result["timeout_s"] == 1200
+            assert result["request"]["timeout_s"] == 1200
         else:
             assert "--model" not in argv and "--effort" not in argv
-            assert result["timeout_s"] == 900
+            assert result["request"]["timeout_s"] == 900
     assert (workspace / "received.txt").read_text() == FIRST
     assert list((fixture_env / "workspaces").iterdir()) == [workspace]
 
@@ -104,7 +107,10 @@ def test_resume_refuses_owner_only_workspace_without_search_permission(
         assert result["error"]["code"] == "workspace_unavailable"
         assert result["error"]["field"] == "workspace"
         assert "No worker was started" in result["error"]["message"]
-        assert result["exit_code"] is None and result["exit_signal"] is None
+        assert (
+            result["metadata"]["exit_code"] is None
+            and result["metadata"]["exit_signal"] is None
+        )
         assert not launches.exists()
     finally:
         workspace.chmod(0o700)
@@ -167,15 +173,23 @@ def test_resume_diagnostics(kind, code, worker_cli, initial, fixture_env, monkey
     assert result["error"]["code"] == code and result["error"]["remedy"]
     assert cli.returncode == (2 if code == "invalid_input" else 1)
     if code == "workspace_unavailable":
-        assert result["exit_code"] is None and "original" in result["error"]["message"]
+        assert (
+            result["metadata"]["exit_code"] is None
+            and "original" in result["error"]["message"]
+        )
     if kind == "unknown":
         assert result["error"]["host"] == "cli"
         assert result["error"]["layer"] == "harness"
         assert result["error"]["field"] == "session_id"
     if kind in ("mismatch", "missing-id"):
-        assert result["session_id"] is None and result["response"].endswith(FOLLOWUP)
         assert (
-            result["exit_code"] == 0 and "Expected session" in result["error"]["detail"]
+            result["session_id"] is None
+            and result["response"] is None
+            and result["error"]["raw_output"].endswith(FOLLOWUP)
+        )
+        assert (
+            result["metadata"]["exit_code"] == 0
+            and "Expected session" in result["error"]["detail"]
         )
     assert (workspace / "received.txt").read_text() == FIRST
 
@@ -214,12 +228,15 @@ async def test_tasks_start_cli_resume_tasks_resume(
             "session_id",
             "response",
             "warnings",
-            "exit_code",
-            "web",
-            "permissions",
         ):
             assert second[key] == last[key]
-        assert last["response"] == FIRST + "\n追問：" + FOLLOWUP
+        assert second["metadata"]["exit_code"] == last["metadata"]["exit_code"]
+        assert (
+            second["request"]["permissions"]["web"]
+            == last["request"]["permissions"]["web"]
+        )
+        assert second["request"]["permissions"] == last["request"]["permissions"]
+        assert last["response"]["answer"] == FIRST + "\n追問：" + FOLLOWUP
         assert (Path(last["workspace"]) / "received.txt").read_text() == FIRST
         unknown = dict(bind, session_id=str(uuid4()))
         failed_cli = cli_resume(worker_cli, unknown)
@@ -228,7 +245,9 @@ async def test_tasks_start_cli_resume_tasks_resume(
         failed = (await mcp.terminal(failed_handle))["result"]["structuredContent"]
         cli_failure = json.loads(failed_cli.stdout)
         assert failed["status"] == cli_failure["status"] == "failed"
-        assert failed["exit_code"] == cli_failure["exit_code"] == 1
+        assert (
+            failed["metadata"]["exit_code"] == cli_failure["metadata"]["exit_code"] == 1
+        )
         assert failed["error"] == dict(cli_failure["error"], host="mcp")
 
 
@@ -267,7 +286,7 @@ async def test_legacy_resume_refuses_before_launch_then_cli_runs_once(
         assert not log.exists()
         cli = cli_resume(worker_cli, initial)
         assert cli.returncode == 0, cli.stderr
-        assert json.loads(cli.stdout)["response"].endswith(FOLLOWUP)
+        assert json.loads(cli.stdout)["response"]["answer"].endswith(FOLLOWUP)
         assert log.read_text().splitlines() == ["resume"]
 
 

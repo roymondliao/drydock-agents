@@ -57,10 +57,16 @@ async def test_reverse_delivery_independent_resumes_and_manual_handoff(
         a_result = await result_of(mcp, a)
         assert a_result["session_id"] != b_result["session_id"]
         assert a_result["workspace"] != b_result["workspace"]
-        assert "3119" in a_result["response"] and "藍鵲門" not in a_result["response"]
-        assert "藍鵲門" in b_result["response"] and "3119" not in b_result["response"]
-        offset = b_result["response"].index("藍鵲門")
-        selected = b_result["response"][offset : offset + len("藍鵲門")]
+        assert (
+            "3119" in a_result["response"]["answer"]
+            and "藍鵲門" not in a_result["response"]["answer"]
+        )
+        assert (
+            "藍鵲門" in b_result["response"]["answer"]
+            and "3119" not in b_result["response"]["answer"]
+        )
+        offset = b_result["response"]["answer"].index("藍鵲門")
+        selected = b_result["response"]["answer"][offset : offset + len("藍鵲門")]
         handoff = await result_of(
             mcp,
             await mcp.start(
@@ -69,7 +75,10 @@ async def test_reverse_delivery_independent_resumes_and_manual_handoff(
         )
         for field in ("session_id", "workspace"):
             assert len({r[field] for r in (a_result, b_result, handoff)}) == 3
-        assert selected in handoff["response"] and "3119" not in handoff["response"]
+        assert (
+            selected in handoff["response"]["answer"]
+            and "3119" not in handoff["response"]["answer"]
+        )
         assert (Path(b_result["workspace"]) / "received.txt").read_text() == B
         a_next, b_next = await resume(mcp, a_result), await resume(mcp, b_result)
         assert len({h["taskId"] for h in (a, b, a_next, b_next)}) == 4
@@ -79,7 +88,10 @@ async def test_reverse_delivery_independent_resumes_and_manual_handoff(
         ):
             continued = await result_of(mcp, handle)
             assert binding(continued) == binding(prior)
-            assert own in continued["response"] and other not in continued["response"]
+            assert (
+                own in continued["response"]["answer"]
+                and other not in continued["response"]["answer"]
+            )
 
         (Path(a_result["workspace"]) / "fixture-session").unlink()
         rejected = await result_of(mcp, await resume(mcp, a_result))
@@ -88,7 +100,7 @@ async def test_reverse_delivery_independent_resumes_and_manual_handoff(
         b_still_works = await result_of(mcp, await resume(mcp, b_result))
         assert b_still_works["status"] == "completed"
         assert binding(b_still_works) == binding(b_result)
-        assert "藍鵲門" in b_still_works["response"]
+        assert "藍鵲門" in b_still_works["response"]["answer"]
 
 
 @pytest.mark.asyncio
@@ -106,7 +118,10 @@ async def test_worker_exit_returns_diagnosis_and_preserves_artifact(
         assert "result" in (await mcp.request("tools/list", {}))
     for result in (json.loads(cli.stdout), failed):
         assert result["status"] == "failed"
-        assert result["exit_code"] == 7 and result["exit_signal"] is None
+        assert (
+            result["metadata"]["exit_code"] == 7
+            and result["metadata"]["exit_signal"] is None
+        )
         assert result["error"]["message"] and result["error"]["remedy"]
         assert "after writing" in result["error"]["detail"]
         assert (
@@ -171,6 +186,6 @@ async def test_mcp_runner_loss_invalidates_handles_but_explicit_resume_works(
         explicit = await resume(restarted, known, ASK)
         result = await result_of(restarted, explicit)
         assert binding(result) == binding(known)
-        assert "藍鵲門" in result["response"]
+        assert "藍鵲門" in result["response"]["answer"]
         assert launches.read_text().splitlines() == [B, INTERRUPT, ASK]
         assert (Path(known["workspace"]) / "received.txt").read_text() == B

@@ -17,8 +17,10 @@ async def deliver(mcp, handle):
 
 
 def check(result, own, other):
-    assert result["status"] == "completed" and result["exit_code"] == 0, result["error"]
-    response = result["response"]
+    assert result["status"] == "completed" and result["metadata"]["exit_code"] == 0, (
+        result["error"]
+    )
+    response = result["response"]["answer"]
     assert own in response and other not in response, response
 
 
@@ -77,12 +79,12 @@ async def main(scratch, model):
             continued.add(handle["taskId"])
             record(
                 f"resumed_{label}",
-                {"id": handle["taskId"], "response": follow["response"]},
+                {"id": handle["taskId"], "response": follow["response"]["answer"]},
             )
         assert len(continued | {a["taskId"], b["taskId"]}) == 4
 
-        offset = b_result["response"].index(b_fact)
-        selected = b_result["response"][offset : offset + len(b_fact)]
+        offset = b_result["response"]["answer"].index(b_fact)
+        selected = b_result["response"]["answer"][offset : offset + len(b_fact)]
         # Pass only the selected fact, without forwarding B's session or its saved file.
         assert b_fact in selected
         new_handle = await mcp.start(
@@ -99,7 +101,7 @@ async def main(scratch, model):
         record(
             "handoff",
             binding(handoff)
-            | {"id": new_handle["taskId"], "response": handoff["response"]},
+            | {"id": new_handle["taskId"], "response": handoff["response"]["answer"]},
         )
         # In-flight interruption and cleanup are measured separately in the fixture.
         mcp.kill()
@@ -136,7 +138,7 @@ async def main(scratch, model):
             {
                 "A_error": missing["error"]["code"],
                 "B": binding(b_after),
-                "response": b_after["response"],
+                "response": b_after["response"]["answer"],
             },
         )
 

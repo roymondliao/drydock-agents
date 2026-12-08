@@ -84,21 +84,27 @@ def _report_failure(exc: WorkerError, as_json: bool) -> int:
 
 
 def _result(result: TaskResult, as_json: bool) -> None:
+    output = result.result()
     if as_json:
-        _json(result.model_dump(mode="json"))
-    elif result.response is not None:
-        sys.stdout.write(result.response)
-        if not result.response.endswith("\n"):
+        _json(output.model_dump(mode="json"))
+    elif output.response is not None:
+        answer = output.response.answer
+        sys.stdout.write(answer)
+        if not answer.endswith("\n"):
             sys.stdout.write("\n")
     else:
-        out.print(result.status)
-    if not as_json and (browser_test := result.browser_test) is not None:
+        out.print(output.status)
+    if not as_json and (browser_test := output.browser_test) is not None:
         err.print(
             f"Browser test: {browser_test.status} ({len(browser_test.attempts)} attempts)"
         )
-    if result.error:
-        _print_diagnostic(result.error)
-    for warning in result.warnings:
+    if output.error:
+        _print_diagnostic(output.error)
+        if not as_json and output.error.raw_output is not None:
+            sys.stderr.write(output.error.raw_output)
+            if not output.error.raw_output.endswith("\n"):
+                sys.stderr.write("\n")
+    for warning in output.warnings:
         _print_diagnostic(warning)
 
 

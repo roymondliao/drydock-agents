@@ -151,9 +151,8 @@ async def test_native_worker_io_start_and_resume(
                 assert second["workspace"] == first["workspace"]
                 for result, expected in zip((first, second), answers, strict=True):
                     assert result["status"] == "completed", result["error"]
-                    assert result["exit_code"] == 0
-                    assert result["structured_response"] == expected
-                    assert result["response"] == expected["answer"]
+                    assert result["metadata"]["exit_code"] == 0
+                    assert result["response"] == expected
                 assert len(agy_requests) == 2
                 for body in agy_requests:
                     (finish,) = [

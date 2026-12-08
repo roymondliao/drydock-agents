@@ -384,7 +384,7 @@ class Runner:
         )
         result.response = _raw_response(raw) if raw is not None else None
         result.session_id = native_session_id(outcome.session_id)
-        result.model = outcome.model or result.model
+        result.reported_model = outcome.model
         result.usage = outcome.usage
         result.error = outcome.error
         if outcome.error and outcome.error.code == "authentication_failed":

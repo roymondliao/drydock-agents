@@ -35,8 +35,8 @@ def test_trace_requires_real_two_round_results_with_same_binding(backend):
         "session_id": "session-a",
         "workspace": "/test/work",
         "status": "completed",
-        "exit_code": 0,
-        "response": MARKER,
+        "metadata": {"exit_code": 0},
+        "response": {"answer": MARKER, "artifacts": []},
     }
     trace = [
         _step(

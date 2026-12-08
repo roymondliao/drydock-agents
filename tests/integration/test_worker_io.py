@@ -38,9 +38,8 @@ async def test_cross_entry_explicit_followup_preserves_round_input(
         else:
             handle = await mcp.start(backend="claude", **request)
             first = (await mcp.terminal(handle))["result"]["structuredContent"]
-        assert first["response"] == "Unrelated 🌱\n"
-        assert first["structured_response"] == {
-            "answer": first["response"],
+        assert first["response"] == {
+            "answer": "Unrelated 🌱\n",
             "artifacts": ["not-created.txt"],
         }
         assert list(map(json.loads, wire.read_bytes().splitlines())) == [request]
@@ -67,7 +66,7 @@ async def test_cross_entry_explicit_followup_preserves_round_input(
             )
             assert cli.returncode == 0, cli.stderr
             second = json.loads(cli.stdout)
-        assert second["structured_response"] == first["structured_response"]
+        assert second["response"] == first["response"]
         assert (
             second["session_id"] == first["session_id"]
             and second["workspace"] == first["workspace"]
@@ -119,9 +118,17 @@ async def test_contract_diagnostics_match_and_invalid_input_never_launches(
         assert local["error"] == remote["error"]
         assert remote["error"]["field"] == "artifacts"
         assert remote["error"]["category"] == "incomplete"
-        assert remote["structured_response"] is None and remote["session_id"]
-        assert json.loads(remote["response"]) == {"answer": "no artifacts field"}
+        assert remote["response"] is None and remote["session_id"]
+        assert json.loads(remote["error"]["raw_output"]) == {
+            "answer": "no artifacts field"
+        }
         assert launches.read_text() == "started\nstarted\n"
+        text = worker_cli("start", "--backend", "claude", prompt=b"valid")
+        assert text.returncode == 1
+        assert text.stdout == b"failed\n"
+        raw_output = local["error"]["raw_output"]
+        raw_line = raw_output if raw_output.endswith("\n") else raw_output + "\n"
+        assert text.stderr == b"Backend: Claude Code\n" + cli.stderr + raw_line.encode()
 
 
 @pytest.mark.asyncio
@@ -188,8 +195,8 @@ async def test_native_error_precedes_response_validation(
     cli = worker_cli("start", "--backend", "claude", "--json", prompt=b"example")
     assert cli.returncode == 1
     result = json.loads(cli.stdout)
-    assert result["exit_code"] == 1
-    assert result["structured_response"] is None
+    assert result["metadata"]["exit_code"] == 1
+    assert result["response"] is None
     assert result["error"]["code"] == code
     assert result["error"]["category"] == "execution_failed"
     assert result["error"]["detail"] == message.replace("fixture-secret", "[redacted]")
@@ -200,7 +207,7 @@ async def test_native_error_precedes_response_validation(
         remote = (await mcp.terminal(handle))["result"]["structuredContent"]
     assert result["error"]["host"] == "cli"
     assert remote["error"] == result["error"] | {"host": "mcp"}
-    assert remote["structured_response"] is None
+    assert remote["response"] is None
 
 
 @pytest.mark.asyncio
@@ -259,13 +266,12 @@ async def test_public_entries_redact_native_error_result_only(
 
     local = json.loads(cli.stdout)
     remote = terminal["result"]["structuredContent"]
-    assert local["response"] == remote["response"] == expected
-    assert text.stdout.decode() == expected.rstrip("\n") + "\n"
     if mode == "success":
         assert cli.returncode == text.returncode == 0
+        assert text.stdout.decode() == expected.rstrip("\n") + "\n"
         assert (
-            local["structured_response"]
-            == remote["structured_response"]
+            local["response"]
+            == remote["response"]
             == {
                 "answer": content,
                 "artifacts": [],
@@ -273,8 +279,21 @@ async def test_public_entries_redact_native_error_result_only(
         )
     else:
         assert cli.returncode == text.returncode == 1
+        assert text.stdout == b"failed\n"
+        expected_raw = None if mode == "native_error" else expected
+        if expected_raw is None:
+            assert text.stderr == b"Backend: Claude Code\n" + cli.stderr
+        else:
+            raw_line = (
+                expected_raw if expected_raw.endswith("\n") else expected_raw + "\n"
+            )
+            assert (
+                text.stderr
+                == b"Backend: Claude Code\n" + cli.stderr + raw_line.encode()
+            )
         for result in (local, remote):
-            assert result["structured_response"] is None
+            assert result["response"] is None
+            assert result["error"]["raw_output"] == expected_raw
             assert result["error"]["code"] == (
                 "worker_failed"
                 if mode == "echoed_diagnostic"
@@ -335,9 +354,12 @@ async def test_claude_diagnostic_credential_continuations_at_public_entries(
     for result in (json.loads(cli.stdout), terminal["result"]["structuredContent"]):
         assert result["error"]["code"] == "authentication_failed"
         assert result["error"]["detail"] == detail
-        assert result["response"] == expected
-        assert result["structured_response"] is None
-    assert text.stdout == (expected + "\n").encode()
+        assert result["error"]["raw_output"] == expected
+        assert result["response"] is None
+    assert text.stdout == b"failed\n"
+    assert text.stderr == (
+        b"Backend: Claude Code\n" + cli.stderr + (expected + "\n").encode()
+    )
 
 
 @pytest.mark.asyncio
@@ -384,15 +406,21 @@ async def test_public_response_authorization_header_redaction(
         terminal = await mcp.terminal(handle)
 
     assert cli.returncode == text.returncode == int(failed)
-    assert text.stdout == (expected + "\n").encode()
+    if failed:
+        assert text.stdout == b"failed\n"
+        assert text.stderr == (
+            b"Backend: Claude Code\n" + cli.stderr + (expected + "\n").encode()
+        )
+    else:
+        assert text.stdout == (expected + "\n").encode()
     for result in (json.loads(cli.stdout), terminal["result"]["structuredContent"]):
-        assert result["response"] == expected
         if failed:
+            assert result["response"] is None
             assert result["error"]["code"] == "authentication_failed"
             assert result["error"]["detail"] == detail
-            assert result["structured_response"] is None
+            assert result["error"]["raw_output"] == expected
         else:
-            assert result["structured_response"] == {
+            assert result["response"] == {
                 "answer": response,
                 "artifacts": [],
             }
@@ -429,8 +457,8 @@ async def test_public_entries_reject_unusable_native_binding(
     for result in (json.loads(cli.stdout), remote):
         assert result["status"] == "failed"
         assert result["session_id"] is None
-        assert result["structured_response"] is None
-        assert result["exit_code"] == int(native_failure)
+        assert result["response"] is None
+        assert result["metadata"]["exit_code"] == int(native_failure)
         if native_failure:
             assert result["error"]["code"] == "authentication_failed"
             assert result["error"]["detail"] == message.replace(

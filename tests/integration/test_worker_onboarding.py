@@ -127,7 +127,7 @@ async def test_onboarding_round_trip_then_one_standard_dispatch(
         assert not launch_log.exists()
         handle = await mcp.start(task=PROMPT, backend="claude")
         result = (await mcp.terminal(handle))["result"]["structuredContent"]
-        assert result["response"] == RESPONSE
+        assert result["response"]["answer"] == RESPONSE
         assert launch_log.read_text() == "started\n"
 
     async with mcp_stdio(fixture_entry, other_cwd) as restarted:
@@ -318,11 +318,11 @@ async def test_direct_tasks_keep_manual_profile_and_resume_binding(
         assert structured(await call(mcp, DISCOVER))["selection_source"] == "unset"
         started = await mcp.start(task=PROMPT, backend="claude")
         result = (await mcp.terminal(started))["result"]["structuredContent"]
-        assert result["response"] == RESPONSE
+        assert result["response"]["answer"] == RESPONSE
         binding = {key: result[key] for key in ("backend", "workspace", "session_id")}
         resumed = await mcp.call_task("resume", task="Follow-up", **binding)
         result = (await mcp.terminal(resumed))["result"]["structuredContent"]
-        assert result["response"] == PROMPT + "\n追問：Follow-up"
+        assert result["response"]["answer"] == PROMPT + "\n追問：Follow-up"
         assert {key: result[key] for key in binding} == binding
         assert launch_log.read_text() == "started\nstarted\n"
         assert not (account_profiles / "config.toml").exists()

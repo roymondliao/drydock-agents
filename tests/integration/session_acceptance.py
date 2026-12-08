@@ -36,18 +36,19 @@ def binding(result):
 
 def check(result, prior=None):
     assert result.get("status") == "completed", result.get("error", result)
-    assert result["exit_code"] == 0 and result["exit_signal"] is None
-    assert result["response"]
+    assert (
+        result["metadata"]["exit_code"] == 0
+        and result["metadata"]["exit_signal"] is None
+    )
+    assert result["response"] and result["response"]["answer"]
+    answer = result["response"]["answer"]
     assert (Path(result["workspace"]) / "budget.txt").read_text().strip() == "3000"
     assert "round" not in result
     if prior is not None:
         assert binding(result) == binding(prior)
-        assert result["web"] is False
-        assert (
-            "3000" in result["response"].replace(",", "")
-            or "三千" in result["response"]
-        )
-        assert "紙船市集" in result["response"]
+        assert result["request"]["permissions"]["web"] is False
+        assert "3000" in answer.replace(",", "") or "三千" in answer
+        assert "紙船市集" in answer
 
 
 async def cli(env, cwd, operation, prompt, **options):

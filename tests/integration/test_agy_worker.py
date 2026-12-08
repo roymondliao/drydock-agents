@@ -94,7 +94,7 @@ def test_agy_web_uses_native_url_policy_but_dry_resume_denies(
     cli = worker_cli("start", "--backend", "agy", "--web", "--json", prompt=prompt)
     assert cli.returncode == 0, cli.stderr
     first = json.loads(cli.stdout)
-    assert first["response"] == native_url
+    assert first["response"]["answer"] == native_url
     resumed = worker_cli(
         "resume",
         "--backend",
@@ -107,7 +107,7 @@ def test_agy_web_uses_native_url_policy_but_dry_resume_denies(
         prompt=prompt,
     )
     assert resumed.returncode == 0, resumed.stderr
-    assert json.loads(resumed.stdout)["response"] == "deny"
+    assert json.loads(resumed.stdout)["response"]["answer"] == "deny"
 
 
 @pytest.mark.asyncio
@@ -118,7 +118,7 @@ async def test_agy_large_init_cross_entry_and_wrong_id_never_receives_prompt(
     assert started.returncode == 0, started.stderr
     first = json.loads(started.stdout)
     workspace = Path(first["workspace"])
-    assert first["response"] == PROMPT and first["session_id"] == SESSION
+    assert first["response"]["answer"] == PROMPT and first["session_id"] == SESSION
     assert (workspace / "start.txt").read_bytes() == PROMPT.encode()
     binding = {"backend": "agy", "workspace": str(workspace)}
     async with mcp_stdio(fixture_entry, fake_agy) as mcp:
@@ -133,9 +133,9 @@ async def test_agy_large_init_cross_entry_and_wrong_id_never_receives_prompt(
             "resume", **binding, session_id=SESSION, task=PROMPT, web=True
         )
         second = (await mcp.terminal(handle))["result"]["structuredContent"]
-        assert second["response"] == PROMPT
+        assert second["response"]["answer"] == PROMPT
         assert second["session_id"] == SESSION and second["workspace"] == str(workspace)
-        assert second["permissions"]["web_url_access"] == "native"
+        assert second["request"]["permissions"]["web_url_access"] == "native"
         assert (workspace / "resume.txt").read_bytes() == PROMPT.encode()
 
 
@@ -194,8 +194,12 @@ def test_agy_native_fixture_crash_retains_partial_and_confirmed_binding(
     )
     assert crashed.returncode == 1
     result = json.loads(crashed.stdout)
-    assert result["exit_signal"] == signal.SIGKILL
-    assert result["session_id"] == SESSION and result["response"] == "partial"
+    assert result["metadata"]["exit_signal"] == signal.SIGKILL
+    assert (
+        result["session_id"] == SESSION
+        and result["response"] is None
+        and result["error"]["raw_output"] == "partial"
+    )
     assert result["error"]["code"] == "worker_failed"
 
 

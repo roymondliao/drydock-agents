@@ -261,12 +261,12 @@ async def test_native_codex_stream_lifecycle(
                     stderr,
                 )
                 assert (
-                    failed["exit_signal"] == signal.SIGKILL
-                    or failed["exit_code"] == 137
+                    failed["metadata"]["exit_signal"] == signal.SIGKILL
+                    or failed["metadata"]["exit_code"] == 137
                 )
                 assert failed["error"]["code"] == "worker_failed"
                 assert "workspace" in failed["error"]["remedy"]
-                assert failed["permissions"]["web_search"] == "disabled"
+                assert failed["request"]["permissions"]["web_search"] == "disabled"
                 assert (
                     Path(failed["workspace"]) / "produced.txt"
                 ).read_text() == "preserved"
