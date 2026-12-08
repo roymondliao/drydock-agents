@@ -111,6 +111,6 @@ env -u GEMINI_API_KEY -u GOOGLE_API_KEY -u AGY_ADC_AUTH -u GOOGLE_APPLICATION_CR
 printf '%s' '請建議三個迎新活動。' | dry-worker start --backend claude --json
 ```
 
-MCP 已設定且支援 Tasks 時，使用同樣的 backend。把結果的 `backend`、`session_id`、`workspace` 一起傳給下一輪的 CLI 或 MCP `resume`。結果的 `config_dir` 可確認使用的專用目錄。啟用前只存在於日常 profile 的對話可能回 `session_unavailable`。Main agent 應交回此事，由使用者決定是否重開對話。
+MCP 已設定且支援 Tasks 時，使用同樣的 backend。把結果的 `backend`、`session_id`、`workspace` 一起傳給下一輪的 CLI 或 MCP `resume`。結果的 `metadata.config_dir` 可確認使用的專用目錄。啟用前只存在於日常 profile 的對話可能回 `session_unavailable`。Main agent 應交回此事，由使用者決定是否重開對話。
 
 `backends` 與 MCP 的 `list_backends` 分別列出安裝、啟用和派工可用狀態。清單不查詢登入。收到 `worker_profile_missing`、`worker_profile_unavailable` 或 `authentication_failed` 時，將診斷指引交給使用者。外層 host 無權存取 profile 時，可改用本來有權存取該目錄的 runner。Profile 隔離針對已知原生設定及認證入口；組織管理設定、OS 憑證庫與外層限制仍由原生機制處理。

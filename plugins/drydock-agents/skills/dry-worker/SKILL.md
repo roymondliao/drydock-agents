@@ -75,7 +75,7 @@ The manual explains each result field. Judge the result this way:
 - **Artifacts:** confirm each requested artifact exists before linking it.
 - **Changes:** for work in the checkout, read the diff. It is the record of what the worker changed.
 - **Tests:** a test result in the answer is the worker's claim. Report a test as verified only after you run it yourself or check a test artifact the worker listed. Otherwise report it as unverified.
-- **Failure:** keep any partial response, and report the diagnostic and its remedy to the user.
+- **Failure:** keep any text in `error.raw_output` (in older round results, `response`), and report the diagnostic and its remedy to the user.
 - **Unknown outcome:** if observation was interrupted, report that the outcome is unknown and let the user decide whether to send another round. Do not dispatch again on your own.
 
 ## Resume a worker

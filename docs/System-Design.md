@@ -92,7 +92,8 @@ src/drydock_agents/
         runner.py               任務生命週期與狀態轉移
         errors.py               定義給 main agent 的錯誤、警告與下一步建議
         error_rules.py          原生錯誤對應的規則機制（規則表、條件、依序比對）
-        schemas.py              Task、輪次結果與錯誤格式
+        schemas.py              請求、工作紀錄、對外的結果與統一的 usage schema
+        usage.py                各 adapter 填寫 usage schema 的共用工具
         settings.py             runner 工作目錄與併行設定
         adapter.py              runner 所需的 worker adapter 契約
         discovery.py            從 runner 的 PATH 偵測 harness 與已註冊 adapter
@@ -105,8 +106,9 @@ src/drydock_agents/
             __init__.py         匯出 adapter 類別
             adapter.py          組合 dry 設定與原生命令
             workspace_access.py 原生工作目錄與逐輪授權
-            output.py           原生結果、session、使用量與警告
+            output.py           原生結果、session 與警告
             error_handler.py    這家原生錯誤對應的規則表
+            usage.py            這家原生用量對照到統一的 usage schema
             plugins/
                 __init__.py
                 web.py          本輪 web 設定與回報
@@ -131,7 +133,7 @@ uv.lock                         各 Python 版本解析後的依賴版本
 
 CLI 與 MCP 各自解析輸入，共用內部的 runner 組裝邏輯，依設定載入 `adapters/` 的註冊表。`core/runner.py` 透過 `core/adapter.py` 的契約呼叫 backend，各家 adapter 實作該契約。
 
-各家的 `adapter.py` 用本輪輸入組合 workspace 規則與 web 設定，再交給 Core 執行。`output.py` 解析原生回覆；原生錯誤對到哪個錯誤碼由各家 `error_handler.py` 的規則表決定，Agy 的權限查詢也使用同一份規則；串流與續接交握由 protocol 處理。[Adapter 目錄設計](../changes/20261203_adapter_refactor/SYSTEM_DESIGN.md) · [原生錯誤對應](../changes/20261205_per_adapter_error_mapping/SYSTEM_DESIGN.md) · [Agy 協定](../src/drydock_agents/adapters/agy/protocol.py)
+各家的 `adapter.py` 用本輪輸入組合 workspace 規則與 web 設定，再交給 Core 執行。`output.py` 解析原生回覆；原生用量由各家 `usage.py` 對照到統一的 usage schema；原生錯誤對到哪個錯誤碼由各家 `error_handler.py` 的規則表決定，Agy 的權限查詢也使用同一份規則；串流與續接交握由 protocol 處理。[Adapter 目錄設計](../changes/20261203_adapter_refactor/SYSTEM_DESIGN.md) · [原生錯誤對應](../changes/20261205_per_adapter_error_mapping/SYSTEM_DESIGN.md) · [結果結構與用量](../changes/20261208_result_structure_and_usage/SYSTEM_DESIGN.md) · [Agy 協定](../src/drydock_agents/adapters/agy/protocol.py)
 
 架構圖中的 **worker** 是原生 harness 執行任務時的 agent。例如選用 Claude Code 時，`adapters/claude/` 準備 dry 設定與啟動或續接參數，`core/execution.py` 啟動 `claude` 子行程，runner 綁定該 worker 的原生 session。目前這些責任已分別落在 adapter 與 core，目錄樹省去獨立的 `workers/`。每個 vertical slice 都串起該次交付需要的層。
 

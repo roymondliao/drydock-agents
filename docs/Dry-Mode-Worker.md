@@ -274,7 +274,7 @@ Runner 用 backend 名稱從 registry 選取 adapter。各 adapter 隨附自己�
 - Adapter 停用 plugins、apps、hooks 與附加工具，並停用 skill 指令。使用 `project_doc_max_bytes=0` 排除專案 `AGENTS.md`。0.172.0 的使用者全域 `AGENTS.md` 仍可載入，結果標示 `context_filter=partial`。
 - 原生 `codex mcp list --json` 解析有效設定，只取啟用的 endpoint 名稱，以單次命令覆寫停用。原生登入、模型預設、沙箱與使用者權限持續適用。[Phase 4 驗收](../changes/20261126_phase_04_host_backend_dispatch/ACCEPTANCE.md)
 - 指定 `workspace_access` 時，沙箱的網路沿用專用 profile 的原生基準；`--web` 只開啟 web search，不改變沙箱的網路。網路關閉時，worker 執行的指令不能繫結 loopback 或 Unix socket，也不能啟動 Chromium。原生基準為唯讀時 `/tmp` 維持唯讀，暫存改用 `temp_dir`（設為 `TMPDIR`）。Codex 不會把可執行的指令限制在 `test_argv`。[實測紀錄](../changes/20261208_fix_codex_worker_round_issues/README.md#各項依據)
-- 指令的警告來自 `codex exec --json` 的 `command_execution` 事件。結束碼非 0 且輸出含權限錯誤字樣的指令回報為 `sandbox_error`。沒有結束碼也沒有輸出的失敗指令回報為 `tool_permission_denied`：worker 要求在沙箱外執行指令，而 headless 的執行無法核准時，Codex 0.174.0 這樣回報。同一版本對不到 1 秒就因沙箱失敗的指令不輸出事件，所以沒有警告不代表沒有沙箱失敗。`resume` 回報的 `usage` 是該 session 的累計值。[設計](../changes/20261208_fix_codex_worker_round_issues/SYSTEM_DESIGN.md)
+- 指令的警告來自 `codex exec --json` 的 `command_execution` 事件。結束碼非 0 且輸出含權限錯誤字樣的指令回報為 `sandbox_error`。沒有結束碼也沒有輸出的失敗指令回報為 `tool_permission_denied`：worker 要求在沙箱外執行指令，而 headless 的執行無法核准時，Codex 0.174.0 這樣回報。同一版本對不到 1 秒就因沙箱失敗的指令不輸出事件，所以沒有警告不代表沒有沙箱失敗。Codex 只回報 session 的累計用量；有可用數字時，`metadata.usage.session` 是累計值，`metadata.usage.round` 是 `null`。[設計](../changes/20261208_fix_codex_worker_round_issues/SYSTEM_DESIGN.md)
 
 **Claude Code**
 
