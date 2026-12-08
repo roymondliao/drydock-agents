@@ -14,7 +14,7 @@
 | [SYSTEM_DESIGN.md](SYSTEM_DESIGN.md) | 名詞、模組責任、設計模式、新增訊息的流程 | 實作前先讀 |
 | [LLD.md](LLD.md) | 確切的模組、函式、規則表、呼叫位置與測試 | 實作依據 |
 | `TASK-00x-*.md` | 依序執行的工作項目與各自的驗收條件 | 實作者 |
-| `evidence/` | 三個 harness 登入失敗的真實輸出（原始位元組） | 測試資料來源 |
+| `evidence/`（已於 2026-12-08 移除） | 三個 harness 登入失敗的真實輸出。專案公開後不在 `changes/` 保留擷取的輸出；相同的檔案在 `tests/fixtures/native/` | 測試資料來源 |
 
 文件之間如有不一致，以 LLD.md 為準，並回報給 review 修正文件。
 

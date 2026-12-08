@@ -26,7 +26,7 @@ RULES: tuple[ErrorRule, ...] = (
             r"|\bno codex credentials were found\b"
         ),
         source="Codex CLI 0.174.0 messages: turn.failed 'unexpected status 401 "
-        "Unauthorized: ...' (evidence/codex/not-logged-in.stdout), "
+        "Unauthorized: ...' (tests/fixtures/native/codex/not-logged-in.stdout), "
         "'Not signed in. Please run 'codex login' ...', 'no Codex credentials were found'",
     ),
     ErrorRule(

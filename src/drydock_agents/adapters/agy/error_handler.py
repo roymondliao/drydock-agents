@@ -55,7 +55,7 @@ RULES: tuple[ErrorRule, ...] = (
         ),
         source="agy 1.5.25 messages: stderr 'Error: authentication required. Run 'agy' "
         "to log in, then retry.', result error 'authentication failed or timed out' "
-        "(evidence/agy/), 'shared CLI server is not authenticated'",
+        "(tests/fixtures/native/agy/), 'shared CLI server is not authenticated'",
     ),
     ErrorRule(
         "isolation_unavailable",
