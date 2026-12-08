@@ -205,6 +205,22 @@ class BrowserTestResult(BaseModel):
     attempts: list[BrowserTestAttempt] = Field(default_factory=list)
 
 
+class UsageCounts(BaseModel):
+    """Token counts and optional harness-reported cost for one usage scope."""
+
+    input_tokens: int
+    cached_input_tokens: int
+    output_tokens: int
+    cost_usd: float | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class Usage(BaseModel):
+    """Normalized usage split into per-round and cumulative session scopes."""
+
+    round: UsageCounts | None = None
+    session: UsageCounts | None = None
+
+
 class TaskResult(BaseModel):
     status: Status
     backend: str
@@ -222,7 +238,7 @@ class TaskResult(BaseModel):
     elapsed_s: float | None = None
     exit_code: int | None = None
     exit_signal: int | None = None
-    usage: dict | None = None
+    usage: Usage | None = None
     response: str | None = None
     structured_response: WorkerResponse | None = None
     error: Diagnostic | None = None

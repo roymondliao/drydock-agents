@@ -6,7 +6,13 @@ import pytest
 from drydock_agents.adapters.claude import ClaudeAdapter
 from drydock_agents.core.adapter import Output
 from drydock_agents.core.errors import WorkerError
-from drydock_agents.core.schemas import Status, TaskResult, WorkspaceAccess
+from drydock_agents.core.schemas import (
+    Status,
+    TaskResult,
+    Usage,
+    UsageCounts,
+    WorkspaceAccess,
+)
 
 
 @pytest.fixture
@@ -67,13 +73,17 @@ def test_native_json_preserves_full_response_and_session_errors(task):
         "session_id": session.upper(),
         "usage": {
             "input_tokens": 2,
+            "cache_creation_input_tokens": 3,
+            "cache_read_input_tokens": 5,
+            "output_tokens": 7,
         },
     }
     outcome = adapter.parse(output(payload), task)
     assert outcome.response == response
     assert outcome.session_id == session
-    assert outcome.usage is not None
-    assert outcome.usage["usage"]["input_tokens"] == 2
+    assert outcome.usage == Usage(
+        round=UsageCounts(input_tokens=10, cached_input_tokens=5, output_tokens=7)
+    )
     absent = adapter.parse(output({**payload, "session_id": None}), task)
     assert absent.response == response
     assert absent.error is not None

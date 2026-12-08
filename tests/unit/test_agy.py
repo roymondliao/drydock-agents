@@ -10,6 +10,8 @@ from drydock_agents.core.errors import WorkerError
 from drydock_agents.core.schemas import (
     Status,
     TaskResult,
+    Usage,
+    UsageCounts,
     WorkspaceAccess,
     response_schema,
 )
@@ -45,7 +47,7 @@ def _result(**overrides):
             "conversation_id": SESSION,
             "status": "SUCCESS",
             "response": RESPONSE,
-            "usage": {"input_tokens": 100},
+            "usage": {"input_tokens": 100, "cache_read_tokens": 20, "output_tokens": 7},
             "num_turns": 2,
         }
         | overrides,
@@ -218,7 +220,9 @@ def test_agy_reports_explicit_denial_and_keeps_the_final_answer(web):
     result = AgyAdapter().parse(_output(_init(), step, _result()), _task(web=web))
     assert result.error is None
     assert result.response == RESPONSE and result.session_id == SESSION
-    assert result.model is None and result.usage == {"input_tokens": 100}
+    assert result.model is None and result.usage == Usage(
+        session=UsageCounts(input_tokens=120, cached_input_tokens=20, output_tokens=7)
+    )
     warning, *web_warnings = result.warnings
     assert warning.code == "tool_permission_denied"
     assert "write_file" in warning.message

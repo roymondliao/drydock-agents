@@ -2,6 +2,7 @@ import json
 from uuid import UUID
 
 from drydock_agents.adapters.codex.error_handler import native_error
+from drydock_agents.adapters.codex.usage import native_usage
 from drydock_agents.core.adapter import Output, WorkerResult
 from drydock_agents.core.error_rules import NativeError
 from drydock_agents.core.errors import (
@@ -96,8 +97,7 @@ def parse_jsonl_result(output: Output, task: TaskResult) -> WorkerResult:
                 session = _thread_id(event.get("thread_id"))
             case "turn.completed":
                 terminal = "completed"
-                if isinstance(event.get("usage"), dict):
-                    usage = event["usage"]
+                usage = native_usage(event.get("usage"))
             case "turn.failed" | "error":
                 if event["type"] == "turn.failed":
                     terminal = "failed"

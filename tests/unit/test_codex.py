@@ -5,13 +5,19 @@ import pytest
 
 from drydock_agents.adapters.codex import CodexAdapter
 from drydock_agents.core.adapter import Output
-from drydock_agents.core.schemas import Status, TaskResult, response_schema
+from drydock_agents.core.schemas import (
+    Status,
+    TaskResult,
+    Usage,
+    UsageCounts,
+    response_schema,
+)
 
 THREAD = "01a220a1-015e-79e1-a074-359fc76acf21"
 STARTED = {"type": "thread.started", "thread_id": THREAD}
 COMPLETED = {
     "type": "turn.completed",
-    "usage": {"input_tokens": 25, "output_tokens": 9},
+    "usage": {"input_tokens": 25, "cached_input_tokens": 10, "output_tokens": 9},
 }
 RECONNECT = {"type": "error", "message": "Reconnecting... 1/2"}
 
@@ -62,7 +68,9 @@ def test_codex_valid_final_turn_preserves_recoverable_stream_error(task):
         == result.candidate_response
         == '{"answer":"RECOVERY_OK","artifacts":[]}'
     )
-    assert result.usage == COMPLETED["usage"]
+    assert result.usage == Usage(
+        session=UsageCounts(input_tokens=25, cached_input_tokens=10, output_tokens=9)
+    )
     assert len(result.warnings) == 1
     assert result.warnings[0].severity == "warning"
     assert result.warnings[0].detail == RECONNECT["message"]
@@ -81,6 +89,24 @@ def test_codex_generic_warning_points_to_json_detail(task):
     assert notice.code == "worker_warning"
     assert notice.detail == warning["message"]
     assert "warnings[].detail" in notice.remedy
+
+
+def test_codex_uses_last_turn_completed_usage(task):
+    second = {
+        "type": "turn.completed",
+        "usage": {"input_tokens": 60, "cached_input_tokens": 40, "output_tokens": 12},
+    }
+    result = CodexAdapter().parse(
+        output(STARTED, COMPLETED, message("OK"), second), task
+    )
+    assert result.usage == Usage(
+        session=UsageCounts(input_tokens=60, cached_input_tokens=40, output_tokens=12)
+    )
+
+    cleared = CodexAdapter().parse(
+        output(STARTED, COMPLETED, message("OK"), {"type": "turn.completed"}), task
+    )
+    assert cleared.usage is None
 
 
 # The command events below have the shape Codex 0.174.0 emits.
