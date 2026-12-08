@@ -63,8 +63,10 @@ Monitor stdout, stderr, and the process exit code.
 - **Progress:** in text mode, `start` and `resume` write one line such as `Backend: Claude Code` to stderr when the worker enters preparation. With `--json`, add `--progress` to get that line. Stdout still holds one final JSON object, and diagnostics still go to stderr.
 - **Answer:** `structured_response.answer` holds the complete answer, and `structured_response.artifacts` lists the paths the worker declared. Text output carries the complete answer.
 - **Binding:** `backend`, `session_id`, and `workspace` are the values to pass to `resume`. Artifacts are in `workspace`, or in the checkout for worktree tasks.
-- **Access:** `permissions.workspace_access` echoes the requested paths. The access that actually took effect shows in the worker's native tool results.
-- **Exit code:** the top-level `exit_code` describes the native harness round, not any test the worker ran. Take test exit codes from the worker's tool output or a test artifact.
+- **Access:** `permissions.workspace_access` echoes the requested paths. It does not confirm what the native harness enforced. A path or command the harness refused appears in `warnings` when the harness reports it.
+- **Exit code:** the top-level `exit_code` describes the native harness round, not any test the worker ran. The result does not record the commands the worker ran or their exit codes. A test's exit code is available only where the worker states it in the answer or in a test artifact it listed.
+- **Warnings:** read `warnings` even when the round completed. Each entry has `code`, `message`, `detail`, and `remedy`. The codes are under [Errors](#errors).
+- **Usage:** `usage` passes through the native harness's own numbers. On a Codex `resume` it is the running total for the session, so do not add rounds together.
 - **Interrupted observation:** inspect whatever outcome is available before considering a new dispatch.
 
 ### Errors
@@ -75,7 +77,7 @@ Read `error.category`, `error.code`, `error.field`, `error.detail`, and `error.r
 - `workspace_access_unsupported` names an access combination the native harness cannot provide.
 - `tool_permission_denied` names a path or command the native harness refused. Use `field` and `detail` to find which one.
 - `worker_permission_denied` means the native harness ended the round because an action needed approval that it could not ask for. `detail` names the action, its target, and the steps before the round ended. Review the partial work, then resume the session if more work is needed.
-- A `sandbox_error` warning means a command may have failed because of the native sandbox rather than the task. `detail` quotes the command and the relevant output.
+- A `sandbox_error` warning means a command may have failed because of the native sandbox rather than the task. `detail` quotes the command and the relevant output. The native harness does not report every such failure, so a round without this warning can still have had one.
 
 ## Web access
 
@@ -86,7 +88,7 @@ printf '%s' 'Summarize the changes in the latest release notes of the project.' 
   dry-worker start --backend "$backend" --web --json
 ```
 
-`--web` changes only the worker's tools. The native harness policy still decides which requests are allowed. The result's `web` and `permissions.web` fields report the setting for the round. Check the worker's tool results to see whether a fetch or search actually ran.
+`--web` changes only the worker's tools. The native harness policy still decides which requests are allowed. The result's `web` and `permissions.web` fields report the setting for the round. The result does not record whether a fetch or search actually ran. When that matters, ask the worker to cite its sources in the answer.
 
 ## Browser tests
 

@@ -62,9 +62,11 @@ Check `structuredContent.status` and `error` in the terminal result for the outc
 
 - **Answer:** `structured_response.answer` holds the complete answer, and `structured_response.artifacts` lists the paths the worker declared.
 - **Binding:** `backend`, `session_id`, and `workspace` are the values to pass to `resume`. Artifacts are in `workspace`, or in the checkout for worktree tasks.
-- **Access:** `permissions.workspace_access` echoes the requested paths. The access that actually took effect shows in the worker's native tool results.
-- **Exit code:** the top-level `exit_code` describes the native harness round, not any test the worker ran. Take test exit codes from the worker's tool output or a test artifact.
+- **Access:** `permissions.workspace_access` echoes the requested paths. It does not confirm what the native harness enforced. A path or command the harness refused appears in `warnings` when the harness reports it.
+- **Exit code:** the top-level `exit_code` describes the native harness round, not any test the worker ran. The result does not record the commands the worker ran or their exit codes. A test's exit code is available only where the worker states it in the answer or in a test artifact it listed.
 - **Errors:** read `error.category`, `error.code`, `error.field`, `error.detail`, and `error.remedy` when present, plus any raw or partial text in `response`. Codes mean the same as on the CLI: [Errors](cli.md#errors).
+- **Warnings:** read `warnings` even when the round completed. Each entry has `code`, `message`, `detail`, and `remedy`. Codes mean the same as on the CLI: [Errors](cli.md#errors).
+- **Usage:** `usage` passes through the native harness's own numbers. On a Codex `resume` it is the running total for the session, so do not add rounds together.
 
 ## Web access
 
@@ -78,7 +80,7 @@ When to use it: [Optional features](../SKILL.md#optional-features). Send `web: t
 }
 ```
 
-`web` changes only the worker's tools. The native harness policy still decides which requests are allowed. The terminal result's `web` and `permissions.web` fields report the setting for the round. Check the worker's tool results to see whether a fetch or search actually ran.
+`web` changes only the worker's tools. The native harness policy still decides which requests are allowed. The terminal result's `web` and `permissions.web` fields report the setting for the round. The result does not record whether a fetch or search actually ran. When that matters, ask the worker to cite its sources in the answer.
 
 ## Browser tests
 

@@ -9,6 +9,14 @@ Run this workflow from the main agent. For a follow-up to an existing worker, go
 
 This page covers the flow, the available features, and when to use them. The manual for the chosen dispatch path covers how to call each step, the details to get right, and how to read the result.
 
+## What a worker is
+
+A worker is a separate agent in a fresh session. Three things define it. Anything not listed here is not the worker's: it stays with you.
+
+- **What it is responsible for:** the task as the request states it. The request is all the worker knows: it sees nothing from this conversation. It applies its own judgment to that task, and may report a conflict between the request and what it finds instead of finishing.
+- **What it can do:** work in its private workspace. Each option you grant for a round adds to that: read and change the directories you grant in the checkout, run the command you permit, use web tools, or trigger the project's browser test. [Step 4](#4-decide-this-rounds-options) covers the options.
+- **What it gives back:** its answer, the files it lists, and, for work in the checkout, the changes on disk. The harness adds warnings and errors about the round. Nothing records the commands the worker ran.
+
 ## 1. Choose the dispatch path
 
 - **MCP:** use it when the `dry-worker` MCP tools are available. Manual: [MCP reference](reference/mcp.md).
@@ -65,7 +73,8 @@ The manual explains each result field. Judge the result this way:
 
 - **Answer:** a successful round certifies the format, not the content. Review the answer against the user's request.
 - **Artifacts:** confirm each requested artifact exists before linking it.
-- **Tests:** treat a test as verified only with evidence from tool output or a test artifact: the command, working directory, and exit code. If the worker's reply is the only evidence, mark the tests unverified.
+- **Changes:** for work in the checkout, read the diff. It is the record of what the worker changed.
+- **Tests:** a test result in the answer is the worker's claim. Report a test as verified only after you run it yourself or check a test artifact the worker listed. Otherwise report it as unverified.
 - **Failure:** keep any partial response, and report the diagnostic and its remedy to the user.
 - **Unknown outcome:** if observation was interrupted, report that the outcome is unknown and let the user decide whether to send another round. Do not dispatch again on your own.
 
