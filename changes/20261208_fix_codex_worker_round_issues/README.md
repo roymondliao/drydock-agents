@@ -124,7 +124,7 @@ user 於 2026-12-08 的決定：
    | Skill 寫的事實是錯的，或漏了一項事實（例如結果裡有什麼、沒有什麼） | 修正事實。這次的 S-1、S-2 |
    | main agent 該怎麼做可以從 worker 的定義推出來 | 不改 skill。這次的問題 3、6、9 |
    | 定義解釋不了這個案例 | 定義有缺，修定義。這次的 S-3、S-4：skill 原本沒有完整定義 worker |
-6. **Drydock 不自己記錄用量。** 各家 harness 回報的數字最準確，用量以它們為準；Drydock 不保存自己的用量紀錄。這個 branch 只在文件說明 Codex 在 `resume` 時回報累計值（W-5）。各 adapter 的 usage 處理另見 [`20261208_per_adapter_usage`](../20261208_per_adapter_usage/README.md)。
+6. **Drydock 不自己記錄用量。** 各家 harness 回報的數字最準確，用量以它們為準；Drydock 不保存自己的用量紀錄。這個 branch 只在文件說明 Codex 在 `resume` 時回報累計值（W-5）。結果結構的分組與各 adapter 的 usage 處理另見 [`20261208_result_structure_and_usage`](../20261208_result_structure_and_usage/README.md)。
 7. **測試資料用 mock，不保留 evidence。** 專案是公開的：擷取的原始輸出與探測腳本不進版控，codebase 以外的地方不留程式碼。測試改用依實測形狀寫成的事件（TASK-003）。先前 change 的 `evidence/` 一併移除，既有文件裡的本機路徑與其他專案的名稱也一併清除。實測的結果以文字與表格記錄在本文件。
 
 ## 對外行為變更
