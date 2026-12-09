@@ -1,6 +1,6 @@
 # Request：遮蔽結果裡的機密
 
-狀態：**範圍已確認，設計完成，待實作。** 在 `fix/codex-worker-round-issues` 接續[結果結構與 usage](../20261208_result_structure_and_usage/README.md) 處理。
+狀態：**本分支已實作。** 在 `fix/codex-worker-round-issues` 接續[結果結構與 usage](../20261208_result_structure_and_usage/README.md) 處理。
 
 [系統設計](SYSTEM_DESIGN.md) 定義哪些接收者與欄位受保護；[低階設計](LLD.md) 定義辨識規則、呼叫位置與驗收案例。
 
@@ -16,11 +16,11 @@ repo 裡沒有機密。這是執行時的行為：以下三件事同時成立時
 
 機密隨結果到達的地方：main agent 收到的結果、host 的對話紀錄，以及 main agent 之後把結果貼去的任何地方。Drydock 自己不把結果寫進檔案。
 
-## 目前的行為
+## 修改前的行為
 
 ### 遮蔽的程式在哪裡
 
-遮蔽的規則與函式放在 `core/errors.py`，和錯誤訊息的定義混在同一個模組：
+實作此 feature 前，遮蔽的規則與函式放在 `core/errors.py`，和錯誤訊息的定義混在同一個模組：
 
 | 函式 | 做什麼 |
 | --- | --- |

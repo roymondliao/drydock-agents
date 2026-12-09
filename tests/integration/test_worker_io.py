@@ -467,3 +467,107 @@ async def test_public_entries_reject_unusable_native_binding(
         else:
             assert result["error"]["code"] == "session_unavailable"
             assert result["error"]["field"] == "session_id"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ("warning", "error", "success"))
+async def test_public_entries_composite_redaction_contract(
+    fixture_env, fixture_entry, worker_cli, monkeypatch, mode
+):
+    composite = (
+        "curl -u demo:EXAMPLE_ONE "
+        '"https://demo:EXAMPLE_TWO@svc.test/a?page=2&access_token=EXAMPLE_THREE" '
+        '--password "EXAMPLE FOUR" --max-tokens 100'
+    )
+    expected = (
+        "curl -u [redacted] "
+        '"https://[redacted]@svc.test/a?page=2&access_token=[redacted]" '
+        "--password [redacted] --max-tokens 100"
+    )
+    secrets = ("EXAMPLE_ONE", "EXAMPLE_TWO", "EXAMPLE_THREE", "EXAMPLE FOUR")
+    partial_raw = "Partial output before failure\n"
+
+    if mode == "warning":
+        monkeypatch.setenv(
+            "FIXTURE_PERMISSION_DENIAL",
+            json.dumps(
+                [
+                    {
+                        "tool_name": "Bash",
+                        "tool_use_id": "call-redact",
+                        "tool_input": {"command": composite},
+                        "reason": "Fixture policy denied Bash.",
+                    }
+                ]
+            ),
+        )
+        monkeypatch.setenv(
+            "FIXTURE_CANDIDATE",
+            json.dumps({"answer": "Completed with warning.", "artifacts": []}),
+        )
+    elif mode == "error":
+        monkeypatch.setenv(
+            "FIXTURE_NATIVE_RESULT",
+            json.dumps({"errors": [composite], "result": partial_raw}),
+        )
+    else:
+        monkeypatch.setenv(
+            "FIXTURE_CANDIDATE",
+            json.dumps({"answer": composite, "artifacts": []}),
+        )
+
+    args = ("start", "--backend", "claude")
+    cli = worker_cli(*args, "--json", prompt=b"composite")
+    text = worker_cli(*args, prompt=b"composite")
+    async with mcp_stdio(fixture_entry, fixture_env) as mcp:
+        handle = await mcp.start(backend="claude", task="composite")
+        terminal = await mcp.terminal(handle)
+
+    local = json.loads(cli.stdout)
+    remote = terminal["result"]["structuredContent"]
+    if mode == "success":
+        assert cli.returncode == text.returncode == 0
+        assert text.stdout.decode() == composite + "\n"
+        assert (
+            local["response"]
+            == remote["response"]
+            == {"answer": composite, "artifacts": []}
+        )
+        return
+
+    combined_bytes = cli.stdout + cli.stderr + text.stdout + text.stderr
+    terminal_json = json.dumps(terminal)
+    for secret in secrets:
+        assert secret.encode() not in combined_bytes
+        assert secret not in terminal_json
+
+    if mode == "warning":
+        assert cli.returncode == text.returncode == 0
+        expected_detail = "\n".join(
+            [
+                f"Requested command: {expected}",
+                "Harness reason: Fixture policy denied Bash.",
+                "Tool call ID: call-redact",
+            ]
+        )
+        assert expected in " ".join(cli.stderr.decode().split())
+        assert expected in " ".join(text.stderr.decode().split())
+        for result in (local, remote):
+            assert result["status"] == "completed"
+            assert result["warnings"][0]["detail"] == expected_detail
+            assert result["response"] == {
+                "answer": "Completed with warning.",
+                "artifacts": [],
+            }
+    else:
+        assert cli.returncode == text.returncode == 1
+        assert text.stdout == b"failed\n"
+        assert expected in " ".join(cli.stderr.decode().split())
+        assert (
+            text.stderr == b"Backend: Claude Code\n" + cli.stderr + partial_raw.encode()
+        )
+        for result in (local, remote):
+            assert result["status"] == "failed"
+            assert result["response"] is None
+            assert result["error"]["detail"] == expected
+            assert result["error"]["raw_output"] == partial_raw

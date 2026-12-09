@@ -60,7 +60,7 @@
 
 Claude 的 `_redact_failed_result` 保留對原生 errors、stderr、API 錯誤行及其接續行的辨識。一般敘述行結束該區塊，其後單獨出現的教學範例不會自動延續上一段。沿用既有「沒有獨立診斷且找不到匹配」時對失敗 result 全文的保守處理，以及 `parse_json_result` 在解析失敗、原生輸出本身可辨識為診斷時的處理。
 
-Runner 收尾時對整份失敗原文套行首規則，並對每一筆 detail 套完整策略。保留 `TaskResult.result()` 在這之後比對已處理文字的順序；空白或僅重複 detail 的 raw_output 為 null，其他情形保留原有首尾空白。CLI 與 MCP 讀相同結果。CLI 純文字的額外原文接在診斷之後，只在有 raw_output 時輸出。不得對最終 JSON、成功答案或 stderr 的序列化結果整包做字串替換。
+Runner 收尾時對每一筆 detail 套完整策略。若失敗原文逐字重述已遮蔽的 error.detail，用遮蔽後的 detail 取代該段，再對整份失敗原文套行首規則。這也涵蓋其他 adapter 的原文回音，並保留周圍的部分回答。保留 `TaskResult.result()` 在這之後比對已處理文字的順序；空白或僅重複 detail 的 raw_output 為 null，其他情形保留原有首尾空白。CLI 與 MCP 讀相同結果。CLI 純文字的額外原文接在診斷之後，只在有 raw_output 時輸出。不得對最終 JSON、成功答案或 stderr 的序列化結果整包做字串替換。
 
 ## 驗收
 

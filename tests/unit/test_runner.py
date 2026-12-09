@@ -595,3 +595,205 @@ async def test_runner_keeps_requested_and_reported_model_separate(runner, monkey
     grouped = task.result()
     assert grouped.request.model == "requested-model"
     assert grouped.metadata.model == "reported-model"
+
+
+@pytest.mark.asyncio
+async def test_runner_redacts_warnings_and_preserves_answer_and_session(
+    runner, monkeypatch
+):
+    from drydock_agents.core.errors import tool_denied_warning
+
+    adapter = runner.discovery.backends["claude"].adapter
+    session_id = "7bd743e7-c4a3-425c-9d0d-87cf5f6737a0"
+    sample = 'client --password "EXAMPLE TWO" --max-tokens 100'
+
+    async def process(command, prompt, *, on_exit):
+        output = Output(b"", b"", 0)
+        on_exit(output)
+        return output
+
+    monkeypatch.setattr(runner_module, "run_process", process)
+    monkeypatch.setattr(
+        adapter,
+        "parse",
+        lambda *_, **__: WorkerResult(
+            session_id=session_id,
+            warnings=(tool_denied_warning("claude", "Bash", sample),),
+            candidate_response={"answer": sample, "artifacts": []},
+        ),
+    )
+    started = await runner.run(StartRequest(task="handoff", backend="claude"))
+    assert started.status == Status.COMPLETED
+    grouped = started.result()
+    assert grouped.warnings[0].detail == "client --password [redacted] --max-tokens 100"
+    assert grouped.response is not None
+    assert grouped.response.answer == sample
+    assert grouped.session_id == session_id
+
+    resumed = await runner.run(
+        ResumeRequest.model_validate(
+            {
+                "backend": "claude",
+                "session_id": grouped.session_id,
+                "workspace": grouped.workspace,
+                "task": "follow-up",
+            }
+        )
+    )
+    assert resumed.status == Status.COMPLETED
+    assert resumed.session_id == session_id
+
+
+@pytest.mark.asyncio
+async def test_runner_redacts_failed_error_warnings_raw_output_and_timeout(
+    runner, monkeypatch
+):
+    from drydock_agents.core.errors import sandbox_failure_warning, tool_denied_warning
+
+    adapter = runner.discovery.backends["claude"].adapter
+    session_id = "7bd743e7-c4a3-425c-9d0d-87cf5f6737a0"
+
+    async def process(command, prompt, *, on_exit):
+        output = Output(b"", b"", 1)
+        on_exit(output)
+        return output
+
+    monkeypatch.setattr(runner_module, "run_process", process)
+
+    raw_response = (
+        "Partial answer with api_key=keep-in-partial\n"
+        "Authorization: Bearer EXAMPLE_HEADER\n"
+    )
+    monkeypatch.setattr(
+        adapter,
+        "parse",
+        lambda *_, **__: WorkerResult(
+            session_id=session_id,
+            response=raw_response,
+            error=diagnostic(
+                "worker_failed",
+                detail="SERVICE_TOKEN=EXAMPLE_ERR https://demo:EXAMPLE_PASS@svc.test/a?page=2&access_token=EXAMPLE_Q",
+            ),
+            warnings=(
+                tool_denied_warning("claude", "Bash", "curl -u demo:EXAMPLE_W1"),
+                sandbox_failure_warning("claude", "Bash", "MYTOKEN=EXAMPLE_W2 cmd"),
+            ),
+        ),
+    )
+    failed = await runner.run(StartRequest(task="fail-multi", backend="claude"))
+    grouped = failed.result()
+    assert grouped.error is not None
+    assert grouped.error.detail == (
+        "SERVICE_TOKEN=[redacted] https://[redacted]@svc.test/a?page=2&access_token=[redacted]"
+    )
+    assert [warning.detail for warning in grouped.warnings] == [
+        "curl -u [redacted]",
+        "MYTOKEN=[redacted] cmd",
+    ]
+    assert grouped.error.raw_output == (
+        "Partial answer with api_key=keep-in-partial\nAuthorization: [redacted]\n"
+    )
+
+    dedup_detail = "Authorization: Bearer EXAMPLE_DUP"
+    monkeypatch.setattr(
+        adapter,
+        "parse",
+        lambda *_, **__: WorkerResult(
+            response="Authorization: Bearer EXAMPLE_DUP",
+            error=diagnostic("worker_failed", detail=dedup_detail),
+        ),
+    )
+    deduped = await runner.run(StartRequest(task="dedup", backend="claude"))
+    assert deduped.result().error is not None
+    assert deduped.result().error.detail == "Authorization: [redacted]"
+    assert deduped.result().error.raw_output is None
+
+    flag_detail = 'client --password "EXAMPLE TWO" --max-tokens 100'
+    redacted_flag_detail = "client --password [redacted] --max-tokens 100"
+    redact_calls: list[str] = []
+    original_redact = runner_module.redact_native_detail
+
+    def counting_redact(text: str) -> str:
+        redact_calls.append(text)
+        return original_redact(text)
+
+    monkeypatch.setattr(runner_module, "redact_native_detail", counting_redact)
+    monkeypatch.setattr(
+        adapter,
+        "parse",
+        lambda *_, **__: WorkerResult(
+            response=f"{flag_detail}\n",
+            error=diagnostic("worker_failed", detail=flag_detail),
+        ),
+    )
+    flag_deduped = await runner.run(StartRequest(task="dedup-flag", backend="claude"))
+    assert flag_deduped.result().error is not None
+    assert flag_deduped.result().error.detail == redacted_flag_detail
+    assert flag_deduped.result().error.raw_output is None
+    assert redact_calls == [flag_detail]
+
+    redact_calls.clear()
+    padded_detail = f"  {flag_detail}\n"
+    monkeypatch.setattr(
+        adapter,
+        "parse",
+        lambda *_, **__: WorkerResult(
+            response=(
+                f'Partial answer with --password "KEEP ME"\n'
+                f"{padded_detail}"
+                f"Echoed again: {flag_detail}\n"
+            ),
+            error=diagnostic("worker_failed", detail=padded_detail),
+        ),
+    )
+    partial_with_echo = await runner.run(
+        StartRequest(task="partial-with-echo", backend="claude")
+    )
+    assert partial_with_echo.result().error is not None
+    assert partial_with_echo.result().error.detail == f"  {redacted_flag_detail}\n"
+    assert partial_with_echo.result().error.raw_output == (
+        f'Partial answer with --password "KEEP ME"\n'
+        f"  {redacted_flag_detail}\n"
+        f"Echoed again: {redacted_flag_detail}\n"
+    )
+    assert redact_calls == [padded_detail]
+
+    redact_calls.clear()
+    monkeypatch.setattr(
+        adapter,
+        "parse",
+        lambda *_, **__: WorkerResult(
+            response='Unrelated partial answer with --password "KEEP ME"\n',
+            error=diagnostic("worker_failed", detail=flag_detail),
+        ),
+    )
+    distinct_partial = await runner.run(
+        StartRequest(task="distinct-flag", backend="claude")
+    )
+    assert distinct_partial.result().error is not None
+    assert distinct_partial.result().error.detail == redacted_flag_detail
+    assert (
+        distinct_partial.result().error.raw_output
+        == 'Unrelated partial answer with --password "KEEP ME"\n'
+    )
+    assert redact_calls == [flag_detail]
+    monkeypatch.setattr(runner_module, "redact_native_detail", original_redact)
+
+    async def timed_out_process(command, prompt, *, on_exit):
+        on_exit(Output(b"", b"", 0))
+        raise TimeoutError
+
+    monkeypatch.setattr(runner_module, "run_process", timed_out_process)
+    monkeypatch.setattr(
+        adapter,
+        "parse",
+        lambda *_, **__: WorkerResult(
+            response="Partial before timeout\nAuthorization: Bearer EXAMPLE_TIMEOUT\n"
+        ),
+    )
+    timed_out = await runner.run(StartRequest(task="timeout", backend="claude"))
+    assert timed_out.status == Status.TIMED_OUT
+    assert timed_out.result().error is not None
+    assert timed_out.result().error.raw_output == (
+        "Partial before timeout\nAuthorization: [redacted]\n"
+    )

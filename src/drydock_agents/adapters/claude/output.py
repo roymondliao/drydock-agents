@@ -8,10 +8,12 @@ from drydock_agents.core.error_rules import NativeError
 from drydock_agents.core.errors import (
     Diagnostic,
     diagnostic,
-    native_credential_line,
     native_error_text,
-    redact_native_detail,
     tool_denied_warning,
+)
+from drydock_agents.core.redaction import (
+    native_credential_line,
+    redact_native_detail,
 )
 from drydock_agents.core.schemas import TaskResult, native_session_id
 

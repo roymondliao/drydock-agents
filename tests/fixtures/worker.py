@@ -172,29 +172,34 @@ if os.environ.get("FIXTURE_CHILD"):
     child.wait()
 
 time.sleep(float(os.environ.get("FIXTURE_DELAY", "0")))
+denials_setting = os.environ.get("FIXTURE_PERMISSION_DENIAL")
+if denials_setting and denials_setting.startswith("["):
+    permission_denials = json.loads(denials_setting)
+elif denials_setting:
+    permission_denials = [
+        {"tool_name": "WebFetch", "tool_input": {"url": "fixture-private"}},
+        {
+            "tool_name": "Bash",
+            "tool_use_id": "call-2",
+            "tool_input": {
+                "command": "mkdir -p /tmp/docs && cd /tmp/docs && curl -o page.md https://example.com/page.md"
+            },
+        },
+        {
+            "tool_name": "Bash",
+            "tool_input": {"command": "pwd"},
+            "reason": "Fixture policy denied Bash.",
+        },
+    ]
+else:
+    permission_denials = []
 print(
     json.dumps(
         {
             "type": "result",
             "subtype": "success",
             "is_error": False,
-            "permission_denials": [
-                {"tool_name": "WebFetch", "tool_input": {"url": "fixture-private"}},
-                {
-                    "tool_name": "Bash",
-                    "tool_use_id": "call-2",
-                    "tool_input": {
-                        "command": "mkdir -p /tmp/docs && cd /tmp/docs && curl -o page.md https://example.com/page.md"
-                    },
-                },
-                {
-                    "tool_name": "Bash",
-                    "tool_input": {"command": "pwd"},
-                    "reason": "Fixture policy denied Bash.",
-                },
-            ]
-            if os.environ.get("FIXTURE_PERMISSION_DENIAL")
-            else [],
+            "permission_denials": permission_denials,
             "session_id": session_id,
             "result": response,
             "structured_output": json.loads(os.environ["FIXTURE_CANDIDATE"])
