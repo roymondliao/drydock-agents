@@ -46,7 +46,9 @@ def checkout(project):
 
 
 def assert_attempts(result, project, codes, arguments=()):
-    assert result["status"] == "completed" and result["exit_code"] == 0, result
+    assert result["status"] == "completed" and result["metadata"]["exit_code"] == 0, (
+        result
+    )
     browser = result["browser_test"]
     assert browser["status"] == "passed", result
     assert [attempt["exit_code"] for attempt in browser["attempts"]] == codes
@@ -145,7 +147,7 @@ async def test_native_worker_retries_real_host_browser(
                 model.next_round([])
                 async with asyncio.timeout(45):
                     first = await runner.run(request)
-                assert_attempts(first.model_dump(), project, [1, 0])
+                assert_attempts(first.result().model_dump(), project, [1, 0])
                 assert (
                     first.structured_response
                     and first.structured_response.model_dump() == ANSWER
@@ -163,7 +165,7 @@ async def test_native_worker_retries_real_host_browser(
                 )
                 async with asyncio.timeout(45):
                     second = await runner.run(followup)
-                assert_attempts(second.model_dump(), project, [0])
+                assert_attempts(second.result().model_dump(), project, [0])
                 assert (
                     first.session_id == second.session_id
                     and first.workspace == second.workspace

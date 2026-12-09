@@ -84,7 +84,7 @@ async def test_browser_round_contract_before_launch(
         assert result["error"]["code"] == "browser_runtime_unavailable"
         assert result["error"]["field"] == "browser"
         assert result["browser_test"] == {"status": "not_run", "attempts": []}
-        assert result["exit_code"] is None
+        assert result["metadata"]["exit_code"] is None
         assert Path(result["workspace"]).is_dir()
     assert local["error"] == remote["error"]
     local_request, remote_request = map(
@@ -236,8 +236,8 @@ async def test_browser_cli_mcp_start_and_resume(
         assert start["session_id"] == resumed["session_id"] == SESSION
 
     for result in (first, second, third, fourth):
-        assert result["status"] == "completed" and result["exit_code"] == 0
-        assert result["structured_response"]["answer"]
+        assert result["status"] == "completed" and result["metadata"]["exit_code"] == 0
+        assert result["response"]["answer"]
         browser = result["browser_test"]
         assert browser["status"] == "passed"
         assert [
@@ -342,7 +342,7 @@ def test_browser_dispatch_outcomes(
     )
     assert cli.returncode == 1, cli.stderr
     result = json.loads(cli.stdout)
-    assert result["status"] == "failed" and result["structured_response"] is None
+    assert result["status"] == "failed" and result["response"] is None
     assert result["error"]["code"] == error
     browser = result["browser_test"]
     assert browser["status"] == browser_status

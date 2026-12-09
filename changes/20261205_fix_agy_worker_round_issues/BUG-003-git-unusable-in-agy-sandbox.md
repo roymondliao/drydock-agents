@@ -11,7 +11,7 @@ xcode-select: error: No developer tools were found and no install could be reque
 
 連帶影響：
 
-1. **pre-commit 不能執行**：`pre-commit run --files ...` 一開始就呼叫 `git rev-parse` 找 repo 根目錄，失敗為 `FatalError: git failed. Is it installed, and are you in a Git repository directory?`。trading repo 要求每次修改都通過 pre-commit（含 `ruff`、`ty`），worker 因此無法完成 TASK 的驗收項目。
+1. **pre-commit 不能執行**：`pre-commit run --files ...` 一開始就呼叫 `git rev-parse` 找 repo 根目錄，失敗為 `FatalError: git failed. Is it installed, and are you in a Git repository directory?`。該專案要求每次修改都通過 pre-commit（含 `ruff`、`ty`），worker 因此無法完成 TASK 的驗收項目。
 2. **依賴 git 的測試失敗**：`tests/unit/release/test_metadata.py::test_release_tag_uses_pyproject_version`（4 個參數）在 sandbox 內失敗，在 host 上通過。
 3. **pre-commit log 寫到 worker 不能讀的地方**：pre-commit 的 cache 目錄被設在 `~/.drydock-agents/agy/.cache/pre-commit/`，錯誤訊息要 worker 去看 `pre-commit.log`。但這個目錄不在 worktree、temp_dir 或 runtime_dirs 內，worker 讀取時被拒，接著觸發 [BUG-001](BUG-001-agy-ends-without-answer-after-permission-denial.md)。
 

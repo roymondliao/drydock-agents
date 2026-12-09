@@ -116,9 +116,10 @@ async def modern(args, scratch, entry):
             if not args.native:
                 result = terminal["result"]["structuredContent"]
                 assert result["status"] == "completed", terminal
-                assert result["exit_code"] == 0
+                assert result["metadata"]["exit_code"] == 0
                 assert (
-                    result["response"] == f"第一段 🌱\n\n{QUESTION}\n第二段　再見。\n"
+                    result["response"]["answer"]
+                    == f"第一段 🌱\n\n{QUESTION}\n第二段　再見。\n"
                 )
 
 
@@ -232,9 +233,9 @@ async def legacy_codex(args, scratch, entry):
                 stderr=stderr.decode(),
             )
             if not args.native:
-                assert worker.returncode == 0 and result["response"].startswith(
-                    "第一段"
-                )
+                assert worker.returncode == 0 and result["response"][
+                    "answer"
+                ].startswith("第一段")
     finally:
         assert process.stdin is not None
         process.stdin.close()

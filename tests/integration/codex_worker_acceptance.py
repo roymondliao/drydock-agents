@@ -24,16 +24,19 @@ async def main(root):
         env, root, "start", first_prompt, backend="codex", effort="low"
     )
     assert code == 0 and first["status"] == "completed", first
-    assert marker in first["response"]
-    assert first["effort"] == "low" and first["permissions"]["web_search"] == "disabled"
+    assert marker in first["response"]["answer"]
+    assert (
+        first["request"]["effort"] == "low"
+        and first["request"]["permissions"]["web_search"] == "disabled"
+    )
     record(
         "cli_start",
         binding(first)
         | {
-            "effort": first["effort"],
-            "exit_code": first["exit_code"],
-            "version": first["version"],
-            "response": first["response"],
+            "effort": first["request"]["effort"],
+            "exit_code": first["metadata"]["exit_code"],
+            "version": first["metadata"]["version"],
+            "response": first["response"]["answer"],
         },
     )
     invalid = binding(first) | {"session_id": str(uuid4())}
@@ -44,16 +47,21 @@ async def main(root):
         terminal = await mcp.terminal(handle, timeout=180)
         resumed = terminal["result"]["structuredContent"]
         assert resumed["status"] == "completed", resumed
-        assert binding(resumed) == binding(first) and marker in resumed["response"]
-        assert "round" not in resumed and resumed["effort"] == "backend_default"
-        assert resumed["permissions"]["web_search"] == "live"
+        assert (
+            binding(resumed) == binding(first)
+            and marker in resumed["response"]["answer"]
+        )
+        assert (
+            "round" not in resumed and resumed["request"]["effort"] == "backend_default"
+        )
+        assert resumed["request"]["permissions"]["web_search"] == "live"
         record(
             "mcp_resume",
             binding(resumed)
             | {
                 "taskId": handle["taskId"],
-                "exit_code": resumed["exit_code"],
-                "response": resumed["response"],
+                "exit_code": resumed["metadata"]["exit_code"],
+                "response": resumed["response"]["answer"],
             },
         )
 
@@ -66,14 +74,18 @@ async def main(root):
             "mcp_unknown_thread",
             {
                 "error": invalid_result["error"],
-                "exit_code": invalid_result["exit_code"],
+                "exit_code": invalid_result["metadata"]["exit_code"],
             },
         )
 
     code, missing = await cli(env, root, "resume", ask, **invalid)
     assert code == 1 and missing["error"]["code"] == "session_unavailable", missing
     record(
-        "unknown_thread", {"error": missing["error"], "exit_code": missing["exit_code"]}
+        "unknown_thread",
+        {
+            "error": missing["error"],
+            "exit_code": missing["metadata"]["exit_code"],
+        },
     )
     code, malformed = await cli(
         env, root, "resume", ask, effort="phase4-invalid", **binding(first)
@@ -81,7 +93,10 @@ async def main(root):
     assert code == 1 and malformed["error"]["code"] == "unsupported_effort", malformed
     record(
         "unsupported_effort",
-        {"error": malformed["error"], "exit_code": malformed["exit_code"]},
+        {
+            "error": malformed["error"],
+            "exit_code": malformed["metadata"]["exit_code"],
+        },
     )
 
 

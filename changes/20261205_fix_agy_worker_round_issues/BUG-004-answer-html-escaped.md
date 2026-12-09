@@ -12,7 +12,7 @@ Session `2aa9f9ff-663d-47f1-9f44-01d6f18eb645` 的第 3 輪（`resume`，2026-12
 - Drydock 的結果：
 
   ```text
-  - 指令：`cd /Users/yuyuliao/trust_the_process/trading &amp;&amp; source .venv/bin/activate &amp;&amp; TMPDIR=... pytest tests/unit/frontend/test_simulation.py`
+  - 指令：`cd <專案的 checkout> &amp;&amp; source .venv/bin/activate &amp;&amp; TMPDIR=... pytest <測試檔>`
   ```
 
   `response` 與 `structured_response.answer` 兩個欄位都一樣被轉換。

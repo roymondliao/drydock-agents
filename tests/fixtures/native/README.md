@@ -1,6 +1,6 @@
 # 原生登入失敗測試資料
 
-此目錄的 `<backend>/not-logged-in.*` 從 `changes/20261205_per_adapter_error_mapping/evidence/` 原樣複製，位元組與來源相同。以下保留[來源盤點](../../../changes/20261205_per_adapter_error_mapping/INVENTORY.md)的案例、版本、擷取指令與退出碼。
+此目錄的 `<backend>/not-logged-in.*` 是從真實 harness 擷取的輸出，原樣保存。以下保留[來源盤點](../../../changes/20261205_per_adapter_error_mapping/INVENTORY.md)的案例、版本、擷取指令與退出碼。
 
 | 案例 | harness 版本 | 指令 | 退出碼 |
 | --- | --- | --- | --- |

@@ -19,7 +19,7 @@ agy worker 呼叫 `read_file` 讀取授權範圍外的檔案，被權限檢查�
 
 - Backend：agy 1.5.24（`gemini-4-neon-medium`，effort `medium`）。
 - `start` 帶 `workspace_access`（worktree、temp_dir、runtime_dirs、test_argv）與 `browser: true`，`timeout_s: 2700`。
-- worker 在 round 中呼叫 `read_file`，目標路徑不在 worktree、temp_dir、runtime_dirs 內。本例是 `/Users/yuyuliao/.drydock-agents/agy/.cache/pre-commit/pre-commit.log`（pre-commit 失敗時印出的 log 路徑，見 [BUG-003](BUG-003-git-unusable-in-agy-sandbox.md)）。
+- worker 在 round 中呼叫 `read_file`，目標路徑不在 worktree、temp_dir、runtime_dirs 內。本例是 `~/.drydock-agents/agy/.cache/pre-commit/pre-commit.log`（pre-commit 失敗時印出的 log 路徑，見 [BUG-003](BUG-003-git-unusable-in-agy-sandbox.md)）。
 
 可能的最小重現：給 agy 一個 task，要求它讀取 worktree 外的某個檔案，讀不到時繼續並回覆「done」。觀察 round 是否有最終答覆。
 
@@ -162,7 +162,7 @@ pre-commit 失敗時的錯誤訊息（transcript step 56）直接要 worker 去�
 
 ```text
 An error has occurred: FatalError: git failed. Is it installed, and are you in a Git repository directory?
-Check the log at /Users/yuyuliao/.drydock-agents/agy/.cache/pre-commit/pre-commit.log
+Check the log at ~/.drydock-agents/agy/.cache/pre-commit/pre-commit.log
 ```
 
 就當時的 task 而言（要求修改通過 pre-commit），錯誤訊息又看不出真正原因，worker 去讀 log 是合理的除錯行為，不是越界。在 host 上讀這份 log，失敗的原因是 git 不能執行：

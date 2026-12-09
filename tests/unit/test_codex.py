@@ -5,13 +5,19 @@ import pytest
 
 from drydock_agents.adapters.codex import CodexAdapter
 from drydock_agents.core.adapter import Output
-from drydock_agents.core.schemas import Status, TaskResult, response_schema
+from drydock_agents.core.schemas import (
+    Status,
+    TaskResult,
+    Usage,
+    UsageCounts,
+    response_schema,
+)
 
 THREAD = "01a220a1-015e-79e1-a074-359fc76acf21"
 STARTED = {"type": "thread.started", "thread_id": THREAD}
 COMPLETED = {
     "type": "turn.completed",
-    "usage": {"input_tokens": 25, "output_tokens": 9},
+    "usage": {"input_tokens": 25, "cached_input_tokens": 10, "output_tokens": 9},
 }
 RECONNECT = {"type": "error", "message": "Reconnecting... 1/2"}
 
@@ -62,7 +68,9 @@ def test_codex_valid_final_turn_preserves_recoverable_stream_error(task):
         == result.candidate_response
         == '{"answer":"RECOVERY_OK","artifacts":[]}'
     )
-    assert result.usage == COMPLETED["usage"]
+    assert result.usage == Usage(
+        session=UsageCounts(input_tokens=25, cached_input_tokens=10, output_tokens=9)
+    )
     assert len(result.warnings) == 1
     assert result.warnings[0].severity == "warning"
     assert result.warnings[0].detail == RECONNECT["message"]
@@ -83,22 +91,174 @@ def test_codex_generic_warning_points_to_json_detail(task):
     assert "warnings[].detail" in notice.remedy
 
 
-def test_codex_uses_path_from_native_command_execution_denial(task):
-    detail = "touch: /previous checkout/probe: Operation not permitted"
-    failed_command = {
-        "type": "item.completed",
-        "item": {
-            "type": "command_execution",
-            "exit_code": 1,
-            "aggregated_output": detail,
-        },
+def test_codex_uses_last_turn_completed_usage(task):
+    second = {
+        "type": "turn.completed",
+        "usage": {"input_tokens": 60, "cached_input_tokens": 40, "output_tokens": 12},
     }
     result = CodexAdapter().parse(
-        output(STARTED, failed_command, message("OK"), COMPLETED), task
+        output(STARTED, COMPLETED, message("OK"), second), task
+    )
+    assert result.usage == Usage(
+        session=UsageCounts(input_tokens=60, cached_input_tokens=40, output_tokens=12)
+    )
+
+    cleared = CodexAdapter().parse(
+        output(STARTED, COMPLETED, message("OK"), {"type": "turn.completed"}), task
+    )
+    assert cleared.usage is None
+
+
+# The command events below have the shape Codex 0.174.0 emits.
+SLOW = "/bin/zsh -lc 'python3 slow.py'"
+BIND_FAILURE = (
+    "collected item 0\n"
+    "collected item 1\n"
+    "Traceback (most recent call last):\n"
+    '  File "/workspace/slow.py", line 8, in <module>\n'
+    '    probe.bind(("127.0.0.1", 0))\n'
+    "PermissionError: [Errno 1] Operation not permitted\n"
+)
+
+
+def command(item_id="1", event="item.completed", **fields):
+    item = {
+        "id": item_id,
+        "type": "command_execution",
+        "command": "/bin/zsh -lc 'pytest -q'",
+        "aggregated_output": "",
+        "exit_code": 1,
+        "status": "failed",
+    }
+    return {"type": event, "item": item | fields}
+
+
+def parse_commands(task, *events):
+    return CodexAdapter().parse(
+        output(STARTED, *events, message("OK"), COMPLETED), task
+    )
+
+
+def test_codex_reports_sandbox_failure_with_command_and_evidence(task):
+    result = parse_commands(
+        task,
+        command(
+            event="item.started", command=SLOW, exit_code=None, status="in_progress"
+        ),
+        command(command=SLOW, aggregated_output=BIND_FAILURE),
+        command(
+            "2",
+            command="/bin/zsh -lc 'no-such-binary --version'",
+            aggregated_output="zsh:1: command not found: no-such-binary\n",
+            exit_code=127,
+        ),
+        command(
+            "3",
+            command="/bin/zsh -lc ls",
+            aggregated_output="Failed to create unified exec process: "
+            "No such file or directory (os error 2)",
+            exit_code=-1,
+        ),
     )
     (warning,) = result.warnings
-    assert warning.code == "tool_permission_denied"
-    assert warning.detail == detail
+    assert warning.code == "sandbox_error"
+    assert warning.severity == "warning"
+    assert warning.detail == (
+        f"{SLOW}\nPermissionError: [Errno 1] Operation not permitted"
+    )
+
+
+def test_codex_reports_command_that_was_not_started(task):
+    result = parse_commands(
+        task,
+        command(command=SLOW, aggregated_output=BIND_FAILURE),
+        command(
+            "2",
+            event="item.started",
+            command=SLOW,
+            exit_code=None,
+            status="in_progress",
+        ),
+        command("2", command=SLOW, exit_code=None),
+        command(
+            "3",
+            command="/bin/zsh -lc 'python3 -c \"print(1)\"'",
+            aggregated_output="1\n",
+            exit_code=0,
+            status="completed",
+        ),
+    )
+    sandbox, denied = result.warnings
+    assert sandbox.code == "sandbox_error"
+    assert denied.code == "tool_permission_denied"
+    heading, reason = (denied.detail or "").splitlines()
+    assert heading == SLOW
+    assert "did not start this command" in reason
+
+
+def test_codex_sandbox_warning_keeps_five_distinct_lines(task):
+    lines = [
+        f"E PermissionError: Operation not permitted: '/tmp/as-{index}'"
+        for index in range(8)
+    ]
+    text = "\n".join(["collected 400 items", lines[0], *lines, "1 failed"])
+    result = parse_commands(task, command(aggregated_output=text))
+    (warning,) = result.warnings
+    assert warning.detail == "\n".join(["/bin/zsh -lc 'pytest -q'", *lines[:5]])
+
+
+def test_codex_sandbox_warning_limits_line_length(task):
+    text = "x" * 400 + " permission denied"
+    result = parse_commands(task, command(aggregated_output=text))
+    (warning,) = result.warnings
+    assert warning.detail == "/bin/zsh -lc 'pytest -q'\n" + "x" * 300
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {
+            "exit_code": 0,
+            "status": "completed",
+            "aggregated_output": "permission denied",
+        },
+        {"exit_code": 127, "aggregated_output": "zsh:1: command not found: tool"},
+        {"exit_code": -1, "aggregated_output": "Failed to create unified exec process"},
+        {"exit_code": None, "status": "in_progress"},
+        {"exit_code": None, "status": "completed"},
+        {"exit_code": None, "aggregated_output": "partial output"},
+        {"exit_code": True, "aggregated_output": "permission denied"},
+    ],
+)
+def test_codex_ignores_commands_without_a_reportable_failure(task, fields):
+    assert parse_commands(task, command(**fields)).warnings == ()
+
+
+def test_codex_reports_command_warnings_once_and_only_when_completed(task):
+    failed = command(aggregated_output="bind: Operation not permitted")
+    rejected = command("2", exit_code=None)
+    result = parse_commands(
+        task,
+        command(event="item.started", aggregated_output="permission denied"),
+        command(event="item.updated", aggregated_output="permission denied"),
+        failed,
+        failed,
+        rejected,
+        rejected,
+    )
+    assert [warning.code for warning in result.warnings] == [
+        "sandbox_error",
+        "tool_permission_denied",
+    ]
+
+
+def test_codex_command_warning_without_command_text(task):
+    event = command(aggregated_output="touch: /a/probe: Operation not permitted")
+    del event["item"]["command"]
+    (warning,) = parse_commands(task, event).warnings
+    assert warning.detail == (
+        "command_execution\ntouch: /a/probe: Operation not permitted"
+    )
 
 
 def test_codex_never_uses_commentary_or_updates_as_candidate(task):

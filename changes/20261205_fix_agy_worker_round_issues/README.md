@@ -1,6 +1,6 @@
 # dry-worker 問題紀錄
 
-在 trading repo 以 dry-worker 執行 `changes/20261204_simulation_report_payload/` 的 TASK 時發現的問題。每個問題一個檔案，記錄發生條件、過程與證據，供在 drydock-agents repo 修正時重現。
+在另一個專案以 dry-worker 執行 TASK 時發現的問題。每個問題一個檔案，記錄發生條件、過程與證據，供在 drydock-agents repo 修正時重現。
 
 ## 環境
 
@@ -8,7 +8,7 @@
 | --- | --- |
 | 日期 | 2026-12-04 |
 | Host | Claude Code（MCP 呼叫 `dry-worker` 的 `start`／`resume`） |
-| dry-worker skill | `roymondliao/drydock-agents` commit `229b8e7`（見 trading repo `skills-lock.json`） |
+| dry-worker skill | `roymondliao/drydock-agents` commit `229b8e7`（見該專案的 `skills-lock.json`） |
 | Backend | agy 1.5.24，model `gemini-4-neon-medium`，effort `medium` |
 | 其他 backend | codex 0.174.0（enabled）、claude 2.1.336（disabled） |
 | OS | macOS（Darwin 25.6.0），git 為 `/usr/bin/git`（Command Line Tools shim） |
@@ -86,7 +86,7 @@ worker 執行 pre-commit
 
 ### Host 端的暫時做法
 
-這次在 trading repo 的處理方式是要求 worker 不跑 pre-commit、每輪都要給最終答覆，並由 host 執行 pre-commit、git 與全量測試。這只是繞過問題，沒有修正。
+這次在該專案的處理方式是要求 worker 不跑 pre-commit、每輪都要給最終答覆，並由 host 執行 pre-commit、git 與全量測試。這只是繞過問題，沒有修正。
 
 成本計價修正的 TASK-005 也曾在跑了約 42 分鐘後回傳空回應，但當時沒有保存 transcript，無法確認和 BUG-001 是同一原因。
 

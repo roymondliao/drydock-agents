@@ -100,9 +100,11 @@ def verify_trace(host, raw, marker, backend=None):
             elif (
                 isinstance(value, dict)
                 and value.get("status") == "completed"
-                and value.get("exit_code") == 0
+                and isinstance(value.get("metadata"), dict)
+                and value["metadata"].get("exit_code") == 0
                 and operation is not None
-                and marker in (value.get("response") or "")
+                and isinstance(value.get("response"), dict)
+                and marker in (value["response"].get("answer") or "")
             ):
                 rounds.setdefault(operation, set()).add(
                     tuple(

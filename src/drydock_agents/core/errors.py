@@ -1,6 +1,5 @@
 """Messages the main agent can act on, shared by the CLI and MCP."""
 
-import re
 from typing import Literal
 
 from pydantic import BaseModel, ValidationError
@@ -312,39 +311,6 @@ def field_path(location: tuple[str | int, ...], *, root: str) -> str:
         )
         or root
     )
-
-
-_NATIVE_AUTH_VALUE = r"""(?:bearer|basic) +[^\s,;"']+"""
-_NATIVE_CREDENTIAL_FIELD = r"""["']?(?:[\w-]*api[_-]?key|access[_-]?token|refresh[_-]?token|password|authorization)["']?\s*[:=]\s*"""
-_AUTHORIZATION_HEADER = re.compile(
-    r"^([ \t]*Authorization[ \t]*:[ \t]*)[^ \t\r\n](?:[^\r\n]*[^ \t\r\n])?",
-    re.IGNORECASE | re.MULTILINE,
-)
-
-
-def redact_authorization_headers(text: str) -> str:
-    return _AUTHORIZATION_HEADER.sub(r"\1[redacted]", text)
-
-
-def native_credential_line(text: str) -> bool:
-    return bool(
-        re.match(
-            rf"[ \t]*(?:[{{,][ \t]*)?(?:{_NATIVE_CREDENTIAL_FIELD}|{_NATIVE_AUTH_VALUE})",
-            text,
-            re.IGNORECASE,
-        )
-    )
-
-
-def redact_native_detail(text: str) -> str:
-    text = redact_authorization_headers(text)
-    text = re.sub(rf"(?i)\b{_NATIVE_AUTH_VALUE}", "[redacted authorization]", text)
-    text = re.sub(
-        rf"""(?i)({_NATIVE_CREDENTIAL_FIELD})(?:"[^"]*"|'[^']*'|[^\s,;}}]+)""",
-        r"\1[redacted]",
-        text,
-    )
-    return re.sub(r"\b(?:sk-[\w-]{8,}|AIza[\w-]{20,})\b", "[redacted]", text)
 
 
 def native_error_text(value: object) -> str | None:

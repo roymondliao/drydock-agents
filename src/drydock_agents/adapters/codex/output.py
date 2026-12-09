@@ -2,15 +2,30 @@ import json
 from uuid import UUID
 
 from drydock_agents.adapters.codex.error_handler import native_error
+from drydock_agents.adapters.codex.usage import native_usage
 from drydock_agents.core.adapter import Output, WorkerResult
 from drydock_agents.core.error_rules import NativeError
 from drydock_agents.core.errors import (
     Diagnostic,
     diagnostic,
     native_error_text,
+    sandbox_failure_warning,
     tool_denied_warning,
 )
 from drydock_agents.core.schemas import TaskResult
+
+# Codex has no marker for a command its sandbox stopped. A failed command whose
+# output has one of these phrases is reported as a possible sandbox failure.
+_SANDBOX_EVIDENCE = ("operation not permitted", "permission denied", "sandbox denied")
+_SANDBOX_LINES = 5
+_SANDBOX_LINE_CHARS = 300
+# Codex 0.174.0 emits a failed command with no exit code and no output when the
+# worker asks to run it outside the sandbox: a headless run rejects the request.
+_NOT_STARTED = (
+    "Codex did not start this command and reported no exit code or output. "
+    "Codex reports a command this way when the worker asks to run it outside "
+    "the sandbox and the headless run cannot approve the request."
+)
 
 
 def _thread_id(value: object) -> str | None:
@@ -27,6 +42,32 @@ def _message(payload: object) -> str | None:
     if isinstance(payload, dict):
         payload = payload.get("message")
     return payload if isinstance(payload, str) and payload.strip() else None
+
+
+def _command_warning(item: dict) -> Diagnostic | None:
+    command = item.get("command")
+    heading = (
+        command if isinstance(command, str) and command.strip() else "command_execution"
+    )
+    exit_code = item.get("exit_code")
+    output = item.get("aggregated_output")
+    if not isinstance(output, str):
+        output = ""
+    if item.get("status") == "failed" and exit_code is None and not output.strip():
+        return tool_denied_warning(
+            "codex", "command_execution", f"{heading}\n{_NOT_STARTED}"
+        )
+    if not isinstance(exit_code, int) or isinstance(exit_code, bool) or not exit_code:
+        return None
+    evidence = [
+        line.strip()[:_SANDBOX_LINE_CHARS]
+        for line in output.splitlines()
+        if any(word in line.lower() for word in _SANDBOX_EVIDENCE)
+    ]
+    if not evidence:
+        return None
+    detail = "\n".join((heading, *list(dict.fromkeys(evidence))[:_SANDBOX_LINES]))
+    return sandbox_failure_warning("codex", "command_execution", detail)
 
 
 def parse_jsonl_result(output: Output, task: TaskResult) -> WorkerResult:
@@ -56,8 +97,7 @@ def parse_jsonl_result(output: Output, task: TaskResult) -> WorkerResult:
                 session = _thread_id(event.get("thread_id"))
             case "turn.completed":
                 terminal = "completed"
-                if isinstance(event.get("usage"), dict):
-                    usage = event["usage"]
+                usage = native_usage(event.get("usage"))
             case "turn.failed" | "error":
                 if event["type"] == "turn.failed":
                     terminal = "failed"
@@ -105,19 +145,13 @@ def parse_jsonl_result(output: Output, task: TaskResult) -> WorkerResult:
                             detail=detail,
                         )
                     )
-                elif item.get("type") == "command_execution" and item.get("exit_code"):
-                    detail = str(item.get("aggregated_output", ""))
-                    if any(
-                        phrase in detail.lower()
-                        for phrase in (
-                            "operation not permitted",
-                            "permission denied",
-                            "sandbox denied",
-                        )
-                    ):
-                        warnings.append(
-                            tool_denied_warning("codex", "command_execution", detail)
-                        )
+                elif (
+                    event["type"] == "item.completed"
+                    and item.get("type") == "command_execution"
+                    and (warning := _command_warning(item)) is not None
+                    and warning not in warnings
+                ):
+                    warnings.append(warning)
         if isinstance(event.get("model"), str):
             model = event["model"]
 

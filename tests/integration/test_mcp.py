@@ -42,8 +42,8 @@ async def test_required_tasks_handshake_handle_and_result(
         assert terminal["status"] == "completed"
         result = terminal["result"]["structuredContent"]
         assert "task_id" not in result
-        assert result["response"] == RESPONSE
-        assert result["exit_code"] == 0
+        assert result["response"]["answer"] == RESPONSE
+        assert result["metadata"]["exit_code"] == 0
         workspace = Path(result["workspace"])
         assert list(workspace.parent.rglob("*")) == [
             workspace,
@@ -114,7 +114,11 @@ async def test_agent_diagnostics_match_across_interfaces(
     async with mcp_stdio(fixture_entry, fixture_env) as mcp:
         handle = await mcp.start(task=PROMPT, backend="claude")
         mcp_result = (await mcp.terminal(handle))["result"]["structuredContent"]
-        assert mcp_result["response"] == cli_result["response"] == RESPONSE
+        assert (
+            mcp_result["response"]["answer"]
+            == cli_result["response"]["answer"]
+            == RESPONSE
+        )
         assert mcp_result["error"] is cli_result["error"] is None
         assert mcp_result["warnings"] == cli_result["warnings"]
         warning, fetch_command, other_command = cli_result["warnings"]
@@ -232,17 +236,21 @@ async def test_sigkill_exit_is_independent_of_native_stdout(
         terminal = await mcp.terminal(handle)
         result = terminal["result"]["structuredContent"]
         assert result["status"] == "failed"
-        assert result["exit_code"] is None and result["exit_signal"] == signal.SIGKILL
+        assert (
+            result["metadata"]["exit_code"] is None
+            and result["metadata"]["exit_signal"] == signal.SIGKILL
+        )
         assert result["error"]["code"] == error
         workspace = Path(result["workspace"])
         assert set(workspace.iterdir()) == {workspace / "received.txt"}
+        assert result["response"] is None
         if mode == "empty":
-            assert result["response"] is None
+            assert result["error"]["raw_output"] is None
             assert result["error"]["detail"] == "fixture stderr"
         elif mode == "truncated":
-            assert result["response"] == '{"type":"result","result":"片段'
+            assert result["error"]["raw_output"] == '{"type":"result","result":"片段'
         else:
-            assert result["response"] == "部分回答\n"
+            assert result["error"]["raw_output"] == "部分回答\n"
             assert result["session_id"] == "e231118b-c849-483f-a935-d1bd612b5333"
             assert result["error"]["detail"] == "fixture native failure"
         assert launch_log.read_text(encoding="utf-8") == "started\n"
@@ -329,9 +337,11 @@ async def test_scoped_cli_and_mcp_use_same_argv_and_preserve_binding(
     assert binding(first) == binding(second)
     assert binding(third) == binding(fourth)
     assert first["workspace"] != third["workspace"]
-    assert first["permissions"] == third["permissions"]
-    assert second["permissions"] == fourth["permissions"]
-    assert first["permissions"]["workspace_access"]["runtime_dirs"] == [str(runtime)]
+    assert first["request"]["permissions"] == third["request"]["permissions"]
+    assert second["request"]["permissions"] == fourth["request"]["permissions"]
+    assert first["request"]["permissions"]["workspace_access"]["runtime_dirs"] == [
+        str(runtime)
+    ]
     assert [json.loads(line) for line in wire.read_text().splitlines()] == [
         {"task": PROMPT}
     ] * 4

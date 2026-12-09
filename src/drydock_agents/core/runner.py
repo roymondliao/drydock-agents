@@ -19,11 +19,13 @@ from drydock_agents.core.errors import (
     WorkerError,
     diagnostic,
     field_path,
-    redact_authorization_headers,
-    redact_native_detail,
 )
 from drydock_agents.core.execution import _await_cleanup, run_process
 from drydock_agents.core.profiles import profile_diagnostic, select_profile
+from drydock_agents.core.redaction import (
+    redact_authorization_headers,
+    redact_native_detail,
+)
 from drydock_agents.core.schemas import (
     BrowserTestResult,
     ResumeRequest,
@@ -313,7 +315,23 @@ class Runner:
                 self._collect_browser(result, browser_round)
             if result.error is not None:
                 result.structured_response = None
+                raw_detail = result.error.detail
+                redacted_detail = (
+                    redact_native_detail(raw_detail) if raw_detail is not None else None
+                )
+                result.error.detail = redacted_detail
                 if result.response is not None:
+                    if raw_detail is not None and redacted_detail is not None:
+                        raw_trimmed = raw_detail.strip()
+                        redacted_trimmed = redacted_detail.strip()
+                        if (
+                            raw_trimmed
+                            and redacted_trimmed != raw_trimmed
+                            and raw_trimmed in result.response
+                        ):
+                            result.response = result.response.replace(
+                                raw_trimmed, redacted_trimmed
+                            )
                     result.response = redact_authorization_headers(result.response)
                 incomplete = result.error.code in (
                     "response_schema_invalid",
@@ -328,8 +346,6 @@ class Runner:
                 result.error.category = (
                     "incomplete" if incomplete else "execution_failed"
                 )
-                if result.error.detail is not None:
-                    result.error.detail = redact_native_detail(result.error.detail)
             for warning in result.warnings:
                 if warning.detail is not None:
                     warning.detail = redact_native_detail(warning.detail)
@@ -384,7 +400,7 @@ class Runner:
         )
         result.response = _raw_response(raw) if raw is not None else None
         result.session_id = native_session_id(outcome.session_id)
-        result.model = outcome.model or result.model
+        result.reported_model = outcome.model
         result.usage = outcome.usage
         result.error = outcome.error
         if outcome.error and outcome.error.code == "authentication_failed":

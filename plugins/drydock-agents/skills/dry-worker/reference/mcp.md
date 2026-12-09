@@ -58,13 +58,132 @@ When Tasks support is unknown, try the call once. A returned handle means the ro
 
 ## Read the result
 
-Check `structuredContent.status` and `error` in the terminal result for the outcome.
+Read the terminal result’s `structuredContent`. For a round, check its `status` and `error`.
 
-- **Answer:** `structured_response.answer` holds the complete answer, and `structured_response.artifacts` lists the paths the worker declared.
-- **Binding:** `backend`, `session_id`, and `workspace` are the values to pass to `resume`. Artifacts are in `workspace`, or in the checkout for worktree tasks.
-- **Access:** `permissions.workspace_access` echoes the requested paths. The access that actually took effect shows in the worker's native tool results.
-- **Exit code:** the top-level `exit_code` describes the native harness round, not any test the worker ran. Take test exit codes from the worker's tool output or a test artifact.
-- **Errors:** read `error.category`, `error.code`, `error.field`, `error.detail`, and `error.remedy` when present, plus any raw or partial text in `response`. Codes mean the same as on the CLI: [Errors](cli.md#errors).
+### Result schema
+
+A validation or runner error can return an object containing only `error`. When the runner returns a round result, `structuredContent` has this shape:
+
+```text
+{
+  "status": "completed" | "failed" | "timed_out",
+  "response": { "answer": string, "artifacts": string[] } | null,
+  "error": Error | null,
+  "warnings": Diagnostic[],
+  "browser_test"?: BrowserTest,
+  "backend": string,
+  "session_id": string | null,
+  "workspace": string | null,
+  "request": {
+    "model": string | null,
+    "effort": string,
+    "timeout_s": integer,
+    "permissions": object | null
+  },
+  "metadata": {
+    "host": "cli" | "mcp",
+    "executable": string,
+    "version": string | null,
+    "config_dir": string | null,
+    "model": string | null,
+    "elapsed_s": number | null,
+    "exit_code": integer | null,
+    "exit_signal": integer | null,
+    "usage": { "round": Counts | null, "session": Counts | null } | null
+  }
+}
+
+Counts = { "input_tokens": integer, "cached_input_tokens": integer, "output_tokens": integer, "cost_usd"?: number }
+
+Diagnostic = {
+  "code": string,
+  "severity": "error" | "warning",
+  "message": string,
+  "remedy": string,
+  "detail": string | null,
+  "backend": string | null,
+  "field": string | null,
+  "value": string | integer | boolean | null,
+  "model": string | null,
+  "supported": string[] | null,
+  "host": string | null,
+  "layer": string | null,
+  "category": "incomplete" | "execution_failed" | null
+}
+
+Error = Diagnostic plus { "raw_output": string | null }
+
+BrowserTest = { "status": string, "attempts": Attempt[] }
+
+Attempt = { "number": integer, "status": string, "exit_code": integer | null, "log_path": string | null, "artifacts": string[] }
+```
+
+In this notation, `?` marks an optional key. A browser test round includes `browser_test`. A valid Claude session total includes `cost_usd` when a usable cost is available.
+
+### Result fields
+
+The outcome and the reply:
+
+| Field | What it tells you |
+| --- | --- |
+| `status` | How the round ended: `completed`, `failed`, or `timed_out`. |
+| `response` | On a completed round, `answer` holds the format-validated reply and `artifacts` lists paths declared by the worker. Verify each requested file in the workspace or checkout. On a failed or timed-out round, `response` is `null`, including when a browser test failed after a valid reply. |
+| `error` | Why the round did not complete. `null` when it completed. |
+| `warnings` | Conditions observed during the round. Read them even when the round completed. |
+| `browser_test` | The test runs of a browser test round. [Browser test results](cli.md#browser-test-results) |
+
+The session binding:
+
+| Field | What it tells you |
+| --- | --- |
+| `backend`, `session_id`, `workspace` | The values to pass to `resume` to continue with the same worker. `session_id` is `null` when the native harness returned no usable session. |
+
+`request` is what Drydock asked the native harness for. It does not confirm what the harness enforced.
+
+| Field | What it tells you |
+| --- | --- |
+| `request.model` | The model asked for: this round's option, or the saved worker preference. `null` leaves the choice to the native harness. |
+| `request.effort` | The effort asked for, chosen the same way. `backend_default` leaves the choice to the native harness. |
+| `request.timeout_s` | The time limit of the round, in seconds. |
+| `request.permissions` | The settings Drydock prepared for the harness. This is `null` if preparation failed before the settings were recorded. `web` is the web setting. `workspace_access` echoes the requested paths. The other keys depend on the backend. A path or command the harness refused appears in `warnings` when the harness reports it. |
+
+`metadata` is how the round ran.
+
+| Field | What it tells you |
+| --- | --- |
+| `metadata.host` | The entry that ran the round: `cli` or `mcp`. |
+| `metadata.executable`, `metadata.version` | The native harness that ran the round, and its version. |
+| `metadata.config_dir` | The dedicated profile directory the harness used. |
+| `metadata.model` | The model the harness reported for the round. `null` when it reported none. |
+| `metadata.elapsed_s` | How long the round took, in seconds. |
+| `metadata.exit_code`, `metadata.exit_signal` | How the native harness process ended. For a runner-managed browser test, read `browser_test.attempts[].exit_code`. For worker-run tests, consult the answer or a declared test artifact. |
+| `metadata.usage` | Token counts normalized from the harness output. Each scope needs complete integer counts. If neither scope is usable, `usage` is `null`. |
+
+`metadata.usage` has two scopes with the same field names:
+
+| Field | What it tells you |
+| --- | --- |
+| `round` | The counts of this round. `null` when the harness does not report them. Drydock maps Codex and agy counts to `session` only. The agy scope is inferred from observed sessions. |
+| `session` | The running total of the session up to this round. Do not add the `session` of several rounds together. |
+| `input_tokens` | All input the model processed, including cached input. |
+| `cached_input_tokens` | The part of `input_tokens` that was read from the cache. |
+| `output_tokens` | Output tokens reported by the harness. For agy, whether this includes thinking tokens is unverified. |
+| `cost_usd` | The cost the harness reported, in US dollars. |
+
+`error` and each entry of `warnings` are diagnostics:
+
+| Field | What it tells you |
+| --- | --- |
+| `code` | The stable code of the condition. [Errors](cli.md#errors) |
+| `severity` | `error` or `warning`. |
+| `message`, `remedy` | What was observed, and what the caller can safely do next. |
+| `detail` | Additional diagnostic context from the harness or runner, such as a native error message or browser test log path. |
+| `field`, `value`, `supported` | The input the diagnostic is about, when there is one: its name, the value it had, and the supported values. |
+| `backend`, `model`, `host`, `layer` | Where the condition was observed. |
+| `category` | Set only in `error`: `incomplete` or `execution_failed`. |
+| `raw_output` | Only in `error`: the raw text of the failed round when there is any, such as an unfinished answer or an answer in the wrong format. It is not a verified answer. `null` when the round left no text, or the text only repeats `detail`. |
+
+Codes mean the same as on the CLI: [Errors](cli.md#errors).
 
 ## Web access
 
@@ -78,7 +197,7 @@ When to use it: [Optional features](../SKILL.md#optional-features). Send `web: t
 }
 ```
 
-`web` changes only the worker's tools. The native harness policy still decides which requests are allowed. The terminal result's `web` and `permissions.web` fields report the setting for the round. Check the worker's tool results to see whether a fetch or search actually ran.
+`web` changes only the worker's tools. The native harness policy still decides which requests are allowed. The terminal result's `request.permissions.web` reports the setting for the round. The result does not record whether a fetch or search actually ran. When that matters, ask the worker to cite its sources in the answer.
 
 ## Browser tests
 
@@ -107,4 +226,4 @@ On `resume`, send the same browser options again for the new round. Read `browse
 - A server without `get_worker_selection` and `configure_workers` publishes only `list_backends`, `start`, and `resume`. Use its `list_backends` directly.
 - A tool schema without `context` and `requirements` takes that information inside `task`.
 - A tool schema without `workspace_access` or `browser` does not support those options.
-- `response` alone carries the answer when `structured_response` is absent.
+- A round result with `status` and without `request` and `metadata` comes from a server before 0.6.0. On success, its answer is in `structured_response.answer`, or in `response` as text when `structured_response` is absent. Its flat `model` holds the reported model when available, otherwise the requested model. Other settings and execution details are at its top level, and its `usage` is the native harness's own object.

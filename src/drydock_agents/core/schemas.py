@@ -205,12 +205,83 @@ class BrowserTestResult(BaseModel):
     attempts: list[BrowserTestAttempt] = Field(default_factory=list)
 
 
+class UsageCounts(BaseModel):
+    """Token counts and optional harness-reported cost for one usage scope."""
+
+    input_tokens: int
+    cached_input_tokens: int
+    output_tokens: int
+    cost_usd: float | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class Usage(BaseModel):
+    """Normalized usage split into per-round and cumulative session scopes."""
+
+    round: UsageCounts | None = None
+    session: UsageCounts | None = None
+
+
+class RoundError(Diagnostic):
+    """Terminal error for a round, including unvalidated raw output when distinct."""
+
+    raw_output: str | None = None
+
+
+class RoundRequest(BaseModel):
+    """Options and settings Drydock requested from the native harness."""
+
+    model: str | None = None
+    effort: str
+    timeout_s: int
+    permissions: dict | None = None
+
+
+class RoundMetadata(BaseModel):
+    """Observed execution metadata reported for one worker round."""
+
+    host: str
+    executable: str
+    version: str | None = None
+    config_dir: str | None = None
+    model: str | None = None
+    elapsed_s: float | None = None
+    exit_code: int | None = None
+    exit_signal: int | None = None
+    usage: Usage | None = None
+
+
+class RoundResult(BaseModel):
+    """Grouped external result returned by the CLI and MCP."""
+
+    status: Status
+    response: WorkerResponse | None = None
+    error: RoundError | None = None
+    warnings: list[Diagnostic] = Field(default_factory=list)
+    browser_test: BrowserTestResult | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    backend: str
+    session_id: str | None = None
+    workspace: str | None = None
+    request: RoundRequest
+    metadata: RoundMetadata
+
+
+def _raw_output(response: str | None, detail: str | None) -> str | None:
+    """Return raw output only when non-blank and distinct from error.detail."""
+    trimmed = (response or "").strip()
+    if not trimmed or trimmed == (detail or "").strip():
+        return None
+    return response
+
+
 class TaskResult(BaseModel):
     status: Status
     backend: str
     executable: str
     version: str | None = None
     model: str | None = None
+    reported_model: str | None = None
     effort: str
     web: bool
     timeout_s: int
@@ -222,7 +293,7 @@ class TaskResult(BaseModel):
     elapsed_s: float | None = None
     exit_code: int | None = None
     exit_signal: int | None = None
-    usage: dict | None = None
+    usage: Usage | None = None
     response: str | None = None
     structured_response: WorkerResponse | None = None
     error: Diagnostic | None = None
@@ -230,3 +301,41 @@ class TaskResult(BaseModel):
     browser_test: BrowserTestResult | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+
+    def result(self) -> RoundResult:
+        """Convert this task record into the grouped external RoundResult."""
+        error = (
+            RoundError(
+                **self.error.model_dump(),
+                raw_output=_raw_output(self.response, self.error.detail),
+            )
+            if self.error is not None
+            else None
+        )
+        return RoundResult(
+            status=self.status,
+            response=self.structured_response if error is None else None,
+            error=error,
+            warnings=list(self.warnings),
+            browser_test=self.browser_test,
+            backend=self.backend,
+            session_id=self.session_id,
+            workspace=self.workspace,
+            request=RoundRequest(
+                model=self.model,
+                effort=self.effort,
+                timeout_s=self.timeout_s,
+                permissions=self.permissions,
+            ),
+            metadata=RoundMetadata(
+                host=self.host,
+                executable=self.executable,
+                version=self.version,
+                config_dir=self.config_dir,
+                model=self.reported_model,
+                elapsed_s=self.elapsed_s,
+                exit_code=self.exit_code,
+                exit_signal=self.exit_signal,
+                usage=self.usage,
+            ),
+        )

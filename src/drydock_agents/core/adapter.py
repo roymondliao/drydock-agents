@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from drydock_agents.core.errors import Diagnostic, WorkerError, diagnostic
-from drydock_agents.core.schemas import TaskResult, WorkspaceAccess
+from drydock_agents.core.schemas import TaskResult, Usage, WorkspaceAccess
 
 if TYPE_CHECKING:
     from drydock_agents.core.browser import BrowserBinding
@@ -38,7 +38,7 @@ class WorkerResult:
     response: str | None = None
     session_id: str | None = None
     model: str | None = None
-    usage: dict | None = None
+    usage: Usage | None = None
     error: Diagnostic | None = None
     warnings: tuple[Diagnostic, ...] = ()
     candidate_response: object = None

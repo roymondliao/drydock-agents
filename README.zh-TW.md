@@ -39,7 +39,7 @@ npx skills add roymondliao/drydock-agents --skill dry-worker
 | 背景 CLI | 透過 Vercel Skills 或 host 的原生 plugin 安裝派工指引。主代理可在背景執行 `dry-worker start` 或 `resume`，期間繼續其他工作，並以 stdout 和退出碼取得結果。[Plugin 安裝與更新](plugins/README.md) · [CLI 使用方式](plugins/drydock-agents/skills/dry-worker/reference/cli.md) |
 | MCP | 在 host 註冊本機的 `dry-worker mcp`。支援 MCP Tasks 的 host 可以用 `start` 或 `resume` 取得 handle 並跟進結果。支援 Skills over MCP 的 Claude Code 還可從同一個 server 載入派工指引；其他 host 可沿用原生 plugin。[MCP 派工流程](plugins/drydock-agents/skills/dry-worker/reference/mcp.md) |
 
-兩個入口都接受本輪任務，以及選填的背景和要求。CLI 預設從 stdin 讀取 UTF-8 任務文字，可用 `--input-format json` 傳入物件。成功的 JSON 或 MCP 結果會在 `structured_response` 附上全文及 worker 聲明的產物路徑。主代理判斷答案並核對產物，需要補答時可明確續接同一個原生對話。[Worker I/O 驗收](changes/20261201_worker_io_contract/ACCEPTANCE.md)
+兩個入口都接受本輪任務，以及選填的背景和要求。CLI 預設從 stdin 讀取 UTF-8 任務文字，可用 `--input-format json` 傳入物件。成功的 JSON 或 MCP 結果會在 `response` 附上全文及 worker 聲明的產物路徑。主代理判斷答案並核對產物，需要補答時可明確續接同一個原生對話。[Worker I/O 驗收](changes/20261201_worker_io_contract/ACCEPTANCE.md)
 
 ### 在派工中執行瀏覽器測試
 

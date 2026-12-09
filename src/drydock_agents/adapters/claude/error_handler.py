@@ -24,7 +24,8 @@ RULES: tuple[ErrorRule, ...] = (
             field_in("error_statuses", 401),
         ),
         source="Claude Code 2.1.337 JSON result: api_error no_credential "
-        "(evidence/claude/not-logged-in.stdout); error records with status 401 "
+        "(tests/fixtures/native/claude/not-logged-in.stdout); error records with "
+        "status 401 "
         "(errors[] items and the error object)",
         layer="model_service",
     ),

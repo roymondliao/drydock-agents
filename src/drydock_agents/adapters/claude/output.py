@@ -2,15 +2,18 @@ import json
 import re
 
 from drydock_agents.adapters.claude.error_handler import native_error
+from drydock_agents.adapters.claude.usage import native_usage
 from drydock_agents.core.adapter import Output, WorkerResult
 from drydock_agents.core.error_rules import NativeError
 from drydock_agents.core.errors import (
     Diagnostic,
     diagnostic,
-    native_credential_line,
     native_error_text,
-    redact_native_detail,
     tool_denied_warning,
+)
+from drydock_agents.core.redaction import (
+    native_credential_line,
+    redact_native_detail,
 )
 from drydock_agents.core.schemas import TaskResult, native_session_id
 
@@ -122,12 +125,7 @@ def parse_result(
     session = native_session_id(data.get("session_id"))
     if not isinstance(response, str):
         response = None
-    usage = {
-        key: data[key]
-        for key in ("usage", "modelUsage", "total_cost_usd")
-        if key in data
-    }
-    model_usage = usage.get("modelUsage")
+    model_usage = data.get("modelUsage")
     model = (
         next(iter(model_usage))
         if isinstance(model_usage, dict) and len(model_usage) == 1
@@ -173,7 +171,7 @@ def parse_result(
         response=response,
         session_id=session,
         model=model,
-        usage=usage or None,
+        usage=native_usage(data),
         error=error,
         candidate_response=data.get("structured_output"),
     )

@@ -3,7 +3,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from drydock_agents.core.errors import validation_error
+from drydock_agents.core.errors import diagnostic, validation_error
 from drydock_agents.core.runner import Runner
 from drydock_agents.core.schemas import (
     BrowserTestAttempt,
@@ -11,7 +11,10 @@ from drydock_agents.core.schemas import (
     StartRequest,
     Status,
     TaskResult,
+    Usage,
+    UsageCounts,
     WorkerRequest,
+    WorkerResponse,
     WorkspaceAccess,
     response_schema,
 )
@@ -50,7 +53,7 @@ def test_browser_result_serializes_independently_of_worker_exit():
         host="fixture",
         browser_test=BrowserTestResult(),
     )
-    assert result.model_dump(mode="json")["browser_test"] == {
+    assert result.result().model_dump(mode="json")["browser_test"] == {
         "status": "not_run",
         "attempts": [],
     }
@@ -63,8 +66,8 @@ def test_browser_result_serializes_independently_of_worker_exit():
         ],
     )
     result.exit_code = 0
-    payload = json.loads(result.model_dump_json())
-    assert payload["exit_code"] == 0
+    payload = json.loads(result.result().model_dump_json())
+    assert payload["metadata"]["exit_code"] == 0
     assert payload["browser_test"] == {
         "status": "cancelled",
         "attempts": [
@@ -167,3 +170,110 @@ def test_fixed_response_schema_validates_shape_only(candidate, field):
         )
         assert task.response is not None
         task.response.encode("utf-8")
+
+
+def test_task_result_converts_completed_record_to_grouped_result():
+    task = TaskResult(
+        status=Status.COMPLETED,
+        backend="codex",
+        executable="/usr/local/bin/codex",
+        version="0.174.0",
+        model="requested-model",
+        reported_model="reported-model",
+        effort="high",
+        web=True,
+        timeout_s=1200,
+        host="mcp",
+        workspace="/workspaces/round-1",
+        config_dir="/profiles/codex",
+        session_id="01a220a1-015e-79e1-a074-359fc76acf21",
+        permissions={"policy": "native", "web": True},
+        elapsed_s=12.5,
+        exit_code=0,
+        exit_signal=None,
+        usage=Usage(
+            session=UsageCounts(
+                input_tokens=32736,
+                cached_input_tokens=21504,
+                output_tokens=88,
+            )
+        ),
+        response="done",
+        structured_response=WorkerResponse(answer="done", artifacts=["report.md"]),
+    )
+    payload = task.result().model_dump(mode="json")
+    assert payload == {
+        "status": "completed",
+        "response": {"answer": "done", "artifacts": ["report.md"]},
+        "error": None,
+        "warnings": [],
+        "backend": "codex",
+        "session_id": "01a220a1-015e-79e1-a074-359fc76acf21",
+        "workspace": "/workspaces/round-1",
+        "request": {
+            "model": "requested-model",
+            "effort": "high",
+            "timeout_s": 1200,
+            "permissions": {"policy": "native", "web": True},
+        },
+        "metadata": {
+            "host": "mcp",
+            "executable": "/usr/local/bin/codex",
+            "version": "0.174.0",
+            "config_dir": "/profiles/codex",
+            "model": "reported-model",
+            "elapsed_s": 12.5,
+            "exit_code": 0,
+            "exit_signal": None,
+            "usage": {
+                "round": None,
+                "session": {
+                    "input_tokens": 32736,
+                    "cached_input_tokens": 21504,
+                    "output_tokens": 88,
+                },
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("raw_response", "detail", "expected_raw_output"),
+    [
+        ("partial text", "native error", "partial text"),
+        ("partial text\n", None, "partial text\n"),
+        ("native error\n", "native error", None),
+        ("   \n\t ", "native error", None),
+        (None, "native error", None),
+    ],
+)
+def test_task_result_error_raw_output_and_warnings(
+    raw_response, detail, expected_raw_output
+):
+    error = diagnostic("worker_failed", detail=detail, backend="codex")
+    warning = diagnostic(
+        "worker_warning",
+        backend="codex",
+        severity="warning",
+        detail="native warning",
+    )
+    task = TaskResult(
+        status=Status.FAILED,
+        backend="codex",
+        executable="/usr/local/bin/codex",
+        effort="backend_default",
+        web=False,
+        timeout_s=900,
+        host="cli",
+        response=raw_response,
+        error=error,
+        warnings=[warning],
+    )
+    payload = task.result().model_dump(mode="json")
+    assert payload["response"] is None
+    assert payload["error"] == {
+        **error.model_dump(mode="json"),
+        "raw_output": expected_raw_output,
+    }
+    assert payload["warnings"] == [warning.model_dump(mode="json")]
+    assert "raw_output" not in payload["warnings"][0]

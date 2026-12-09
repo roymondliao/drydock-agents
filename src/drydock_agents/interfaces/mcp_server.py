@@ -301,7 +301,7 @@ def make_server(runner: Runner) -> FastMCP:
         Omit model or effort to use the saved worker preference for that field,
         or the native harness default when no preference is saved.
         Context and requirements apply only to this round. A completed worker
-        result includes a format-validated structured_response and its answer text.
+        result has a format-validated response with the answer and its artifacts.
         Use workspace_access for this round's authorized absolute directories.
         Set browser=true with a worktree and test_argv to run the fixed test command
         in that worktree with the runner's host permissions.
@@ -350,7 +350,7 @@ def make_server(runner: Runner) -> FastMCP:
             result = await runner.run(
                 request, defaults=defaults, on_backend_selected=report_backend
             )
-            return result.model_dump(mode="json")
+            return result.result().model_dump(mode="json")
         except ValidationError as exc:
             return {
                 "error": validation_error(exc).error.model_dump(

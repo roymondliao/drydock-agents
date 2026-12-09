@@ -6,7 +6,13 @@ import pytest
 from drydock_agents.adapters.claude import ClaudeAdapter
 from drydock_agents.core.adapter import Output
 from drydock_agents.core.errors import WorkerError
-from drydock_agents.core.schemas import Status, TaskResult, WorkspaceAccess
+from drydock_agents.core.schemas import (
+    Status,
+    TaskResult,
+    Usage,
+    UsageCounts,
+    WorkspaceAccess,
+)
 
 
 @pytest.fixture
@@ -67,13 +73,17 @@ def test_native_json_preserves_full_response_and_session_errors(task):
         "session_id": session.upper(),
         "usage": {
             "input_tokens": 2,
+            "cache_creation_input_tokens": 3,
+            "cache_read_input_tokens": 5,
+            "output_tokens": 7,
         },
     }
     outcome = adapter.parse(output(payload), task)
     assert outcome.response == response
     assert outcome.session_id == session
-    assert outcome.usage is not None
-    assert outcome.usage["usage"]["input_tokens"] == 2
+    assert outcome.usage == Usage(
+        round=UsageCounts(input_tokens=10, cached_input_tokens=5, output_tokens=7)
+    )
     absent = adapter.parse(output({**payload, "session_id": None}), task)
     assert absent.response == response
     assert absent.error is not None
@@ -259,3 +269,71 @@ def test_truncated_json_quoting_api_error_is_partial_output(task):
     assert result.error is not None
     assert result.error.code == "worker_output_invalid"
     assert result.response == partial
+
+
+@pytest.mark.parametrize("newline", ("\n", "\r\n"), ids=("lf", "crlf"))
+def test_mixed_failure_redacts_diagnostic_block_only_until_narrative(task, newline):
+    detail = "API Error: 401 Error response"
+    lines = [
+        "Lead-in with --password keep-before-diagnostic",
+        f"Failed to authenticate. {detail}",
+        "  X-API-Key: EXAMPLE_KEY",
+        "  MYTOKEN=EXAMPLE_ENV",
+        '{"client_secret": "EXAMPLE_JSON"}',
+        "Narrative line ends the diagnostic block.",
+        'client --password "EXAMPLE LITERAL" --max-tokens 100',
+    ]
+    payload = {
+        "type": "result",
+        "subtype": "error_during_execution",
+        "errors": [detail],
+        "result": newline.join(lines),
+    }
+    outcome = ClaudeAdapter().parse(Output(json.dumps(payload).encode(), b"", 1), task)
+    assert outcome.error is not None
+    assert outcome.response == newline.join(
+        [
+            "Lead-in with --password keep-before-diagnostic",
+            f"Failed to authenticate. {detail}",
+            "  X-API-Key: [redacted]",
+            "  MYTOKEN=[redacted]",
+            '{"client_secret": [redacted]}',
+            "Narrative line ends the diagnostic block.",
+            'client --password "EXAMPLE LITERAL" --max-tokens 100',
+        ]
+    )
+
+
+def test_failure_without_independent_diagnostic_falls_back_to_full_redaction(task):
+    raw = (
+        'curl -u demo:EXAMPLE_ONE "https://demo:EXAMPLE_TWO@svc.test/a?page=2&access_token=EXAMPLE_THREE" '
+        '--password "EXAMPLE FOUR" --max-tokens 100'
+    )
+    payload = {
+        "type": "result",
+        "subtype": "error_during_execution",
+        "result": raw,
+    }
+    outcome = ClaudeAdapter().parse(Output(json.dumps(payload).encode(), b"", 1), task)
+    assert outcome.error is not None
+    assert outcome.response == (
+        'curl -u [redacted] "https://[redacted]@svc.test/a?page=2&access_token=[redacted]" '
+        "--password [redacted] --max-tokens 100"
+    )
+
+
+def test_unparseable_output_redacts_matching_diagnostic_and_preserves_partial(task):
+    diagnostic_line = 'client --password "EXAMPLE TWO" --max-tokens 100'
+    matched = ClaudeAdapter().parse(
+        Output(diagnostic_line.encode(), diagnostic_line.encode(), 1), task
+    )
+    assert matched.error is not None
+    assert matched.response == "client --password [redacted] --max-tokens 100"
+
+    partial = 'Partial unparseable output --password "EXAMPLE TWO"'
+    unmatched = ClaudeAdapter().parse(
+        Output(partial.encode(), b"Different stderr failure", 1), task
+    )
+    assert unmatched.error is not None
+    assert unmatched.error.code == "worker_output_invalid"
+    assert unmatched.response == partial
