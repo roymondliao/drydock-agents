@@ -1,10 +1,13 @@
 import json
+import os
 import signal
 import stat
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+import pytest
 
 from drydock_agents.core import profiles
 from drydock_agents.core.issue_logs import create_report
@@ -238,3 +241,164 @@ def test_sigkill_before_publish_preserves_report_and_releases_lock(
     assert followup_note in final_text
     assert "THIS INTERRUPTED UPDATE MUST NEVER BE PUBLISHED" not in final_text
     assert stat.S_IMODE(report_path.lstat().st_mode) == 0o600
+
+
+def test_cli_report_issue_create_and_add_without_native_workers(
+    fixture_entry, tmp_path: Path
+):
+    account = tmp_path / "empty-account"
+    account.mkdir(mode=0o700)
+    env = {
+        **os.environ,
+        "FIXTURE_ACCOUNT_HOME": str(account),
+        "PATH": "",
+        "DRY_WORKER_BACKENDS": "nonexistent-backend",
+    }
+    create_payload = {
+        "what_happened": "呼叫 start 時原生程序無法啟動。\n\n# 細節",
+        "impact": "原定的測試未執行。",
+        "action_taken": "已保留 CLI 回覆，等待查證。",
+        "evidence_location": {
+            "backend": "codex",
+            "session_id": None,
+            "reference": "尚未取得 session；沒有安裝原生 worker。",
+        },
+    }
+    created = subprocess.run(
+        [*fixture_entry, "report-issue"],
+        cwd=tmp_path,
+        env=env,
+        input=json.dumps(create_payload, ensure_ascii=False).encode("utf-8"),
+        capture_output=True,
+        timeout=15,
+        check=False,
+    )
+    assert created.returncode == 0, created.stderr
+    assert created.stderr == b""
+    create_receipt = json.loads(created.stdout)
+    report_path = Path(create_receipt["path"])
+    assert report_path.is_absolute()
+    assert report_path.is_relative_to(account / ".drydock-agents" / "bug-reports")
+    assert stat.S_IMODE(report_path.lstat().st_mode) == 0o600
+    initial_bytes = report_path.read_bytes()
+
+    update_payload = {
+        "report_id": create_receipt["report_id"],
+        "action_taken": "重新執行同一個測試後通過，已將失敗範圍縮小到 worker 的執行環境。",
+    }
+    updated = subprocess.run(
+        [*fixture_entry, "report-issue", "add"],
+        cwd=tmp_path,
+        env=env,
+        input=json.dumps(update_payload, ensure_ascii=False).encode("utf-8"),
+        capture_output=True,
+        timeout=15,
+        check=False,
+    )
+    assert updated.returncode == 0, updated.stderr
+    assert updated.stderr == b""
+    assert json.loads(updated.stdout) == create_receipt
+
+    final_bytes = report_path.read_bytes()
+    assert final_bytes.startswith(initial_bytes)
+    final_text = final_bytes.decode("utf-8")
+    assert (
+        "## 1. 發生了什麼？\n> 呼叫 start 時原生程序無法啟動。\n>\n> # 細節\n"
+        in final_text
+    )
+    assert "## 補充 " in final_text
+    assert (
+        "### 3. main agent 如何處理？\n"
+        "> 重新執行同一個測試後通過，已將失敗範圍縮小到 worker 的執行環境。\n"
+    ) in final_text
+
+
+@pytest.mark.parametrize("subcommand", [(), ("add",)], ids=("create", "add"))
+@pytest.mark.parametrize(
+    "raw_stdin",
+    [
+        pytest.param(b"\xff\xfe", id="invalid_utf8"),
+        pytest.param(b"", id="empty"),
+        pytest.param(b'{"what_happened":', id="truncated_json"),
+        pytest.param(b"{}{}", id="trailing_json"),
+        pytest.param(b'{"what_happened": NaN}', id="nan_constant"),
+        pytest.param(b"[" * 200_000, id="deeply_nested_json"),
+    ],
+)
+def test_cli_report_issue_rejects_invalid_utf8_and_json(
+    worker_cli, fixture_env: Path, subcommand: tuple[str, ...], raw_stdin: bytes
+):
+    result = worker_cli("report-issue", *subcommand, prompt=raw_stdin)
+    assert result.returncode == 2
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == "invalid_report_input"
+    assert error["fields"] == []
+    assert b"invalid_report_input" in result.stderr
+    assert not (fixture_env / "account" / ".drydock-agents" / "bug-reports").exists()
+
+
+def test_cli_report_issue_multi_field_error_not_found_and_corrected_resubmit(
+    worker_cli, fixture_env: Path
+):
+    bug_reports_dir = fixture_env / "account" / ".drydock-agents" / "bug-reports"
+
+    # Multi-field invalid payload (including surrogate unknown key) must preserve all fields.
+    invalid = worker_cli(
+        "report-issue",
+        prompt=(
+            b'{"what_happened":"ok","action_taken":"ok",'
+            b'"bad_\\uD800_key":"x",'
+            b'"evidence_location":{"backend":"codex"}}'
+        ),
+    )
+    assert invalid.returncode == 2
+    invalid_error = json.loads(invalid.stdout)["error"]
+    assert invalid_error["code"] == "invalid_report"
+    assert {(item["path"], item["reason"]) for item in invalid_error["fields"]} == {
+        ("impact", "required"),
+        ("evidence_location.session_id", "required"),
+        ("bad_?_key", "unknown_field"),
+    }
+    assert b"invalid_report" in invalid.stderr
+    assert not bug_reports_dir.exists()
+
+    # Valid report_id that does not exist yet must exit 1 with report_not_found.
+    missing = worker_cli(
+        "report-issue",
+        "add",
+        prompt=json.dumps(
+            {
+                "report_id": "20261210T081530Z-4bc9a27e12af",
+                "impact": "嘗試追加不存在的報告。",
+            },
+            ensure_ascii=False,
+        ).encode("utf-8"),
+    )
+    assert missing.returncode == 1
+    missing_error = json.loads(missing.stdout)["error"]
+    assert missing_error["code"] == "report_not_found"
+    assert missing_error["fields"] == []
+    assert b"report_not_found" in missing.stderr
+    assert not bug_reports_dir.exists()
+
+    # Correcting the fields and resubmitting succeeds.
+    corrected = worker_cli(
+        "report-issue",
+        prompt=json.dumps(
+            {
+                "what_happened": "已修正缺漏欄位。",
+                "impact": "驗證補正重送。",
+                "action_taken": "補齊 impact 與 session_id 後重送。",
+                "evidence_location": {
+                    "backend": "codex",
+                    "session_id": "7bd743e7-c4a3-425c-9d0d-87cf5f6737a0",
+                },
+            },
+            ensure_ascii=False,
+        ).encode("utf-8"),
+    )
+    assert corrected.returncode == 0, corrected.stderr
+    assert corrected.stderr == b""
+    receipt = json.loads(corrected.stdout)
+    assert Path(receipt["path"]).is_file()
+    assert Path(receipt["path"]).is_relative_to(bug_reports_dir)

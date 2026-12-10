@@ -1,7 +1,7 @@
 ---
 id: TASK-003
 title: CLI 建立與追加入口
-status: todo
+status: done
 depends_on: [TASK-002]
 ---
 
@@ -14,6 +14,6 @@ depends_on: [TASK-002]
 
 ## 驗收
 
-- [ ] 在 `tests/integration/test_issue_log_entries.py` 經 CLI subprocess 建立後追加，核對 JSON 收據、同一檔案與內容；測試不使用真實帳號資料。
-- [ ] 測無效 UTF-8、損壞 JSON、多欄錯誤、合法 ID 但原檔不存在，以及補正重送。沒有原生 worker 時仍可填報。
-- [ ] 執行 `uv run pytest -q tests/integration/test_issue_log_entries.py tests/integration/test_cli.py`。
+- [x] 在 `tests/integration/test_issue_log_entries.py` 經 CLI subprocess 建立後追加，核對 JSON 收據、同一檔案與內容；測試不使用真實帳號資料。
+- [x] 測無效 UTF-8、損壞 JSON、多欄錯誤、合法 ID 但原檔不存在，以及補正重送。沒有原生 worker 時仍可填報。
+- [x] 執行 `uv run pytest -q tests/integration/test_issue_log_entries.py tests/integration/test_cli.py`。
