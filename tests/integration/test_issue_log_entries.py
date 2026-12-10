@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import pytest
+from tasks_stdio import mcp_stdio
 
 from drydock_agents.core import profiles
 from drydock_agents.core.issue_logs import create_report
@@ -402,3 +403,212 @@ def test_cli_report_issue_multi_field_error_not_found_and_corrected_resubmit(
     receipt = json.loads(corrected.stdout)
     assert Path(receipt["path"]).is_file()
     assert Path(receipt["path"]).is_relative_to(bug_reports_dir)
+
+
+@pytest.mark.asyncio
+async def test_mcp_issue_tools_schema_foreground_calls_and_cross_entry_interoperability(
+    fixture_env: Path, fixture_entry, worker_cli
+):
+    bug_reports_dir = fixture_env / "account" / ".drydock-agents" / "bug-reports"
+
+    async with mcp_stdio(fixture_entry, fixture_env) as mcp:
+        listing = (await mcp.request("tools/list", {}))["result"]["tools"]
+        tools = {tool["name"]: tool for tool in listing}
+
+        create_schema = tools["report_issue"]["inputSchema"]
+        assert create_schema["additionalProperties"] is False
+        assert set(create_schema["required"]) == {
+            "what_happened",
+            "impact",
+            "action_taken",
+            "evidence_location",
+        }
+        assert "payload" not in create_schema["properties"]
+        ev_schema = create_schema["properties"]["evidence_location"]
+        assert ev_schema["type"] == "object"
+        assert ev_schema["additionalProperties"] is False
+        assert set(ev_schema["required"]) == {"backend", "session_id"}
+        assert {"type": "null"} in ev_schema["properties"]["session_id"]["anyOf"]
+        assert ev_schema["properties"]["reference"]["type"] == "string"
+
+        add_schema = tools["add_issue_update"]["inputSchema"]
+        assert add_schema["additionalProperties"] is False
+        assert add_schema["required"] == ["report_id"]
+        assert "payload" not in add_schema["properties"]
+        for field in ("what_happened", "impact", "action_taken"):
+            assert add_schema["properties"][field]["type"] == "string"
+            assert "anyOf" not in add_schema["properties"][field]
+        add_ev_schema = add_schema["properties"]["evidence_location"]
+        assert add_ev_schema["type"] == "object"
+        assert "anyOf" not in add_ev_schema
+        assert set(add_ev_schema["required"]) == {"backend", "session_id"}
+
+        # Direction 1: MCP create (without Tasks capability) -> CLI add.
+        mcp_create_reply = await mcp.request(
+            "tools/call",
+            {
+                "name": "report_issue",
+                "arguments": {
+                    "what_happened": "透過 MCP 建立的問題描述。",
+                    "impact": "無法完成自動化驗收。",
+                    "action_taken": "先記錄初始觀察。",
+                    "evidence_location": {
+                        "backend": "claude",
+                        "session_id": "7bd743e7-c4a3-425c-9d0d-87cf5f6737a0",
+                        "reference": "第一輪驗收缺少測試證據。",
+                    },
+                },
+            },
+            modern=False,
+        )
+        mcp_create_result = mcp_create_reply["result"]
+        assert mcp_create_result.get("isError", False) is False
+        assert "taskId" not in mcp_create_result
+        receipt_one = mcp_create_result["structuredContent"]
+        path_one = Path(receipt_one["path"])
+        assert path_one.is_file()
+        assert path_one.is_relative_to(bug_reports_dir)
+        before_one = path_one.read_bytes()
+
+        cli_add = worker_cli(
+            "report-issue",
+            "add",
+            prompt=json.dumps(
+                {
+                    "report_id": receipt_one["report_id"],
+                    "action_taken": "重新執行同一個測試後通過，已將失敗範圍縮小到 worker 的執行環境。",
+                },
+                ensure_ascii=False,
+            ).encode("utf-8"),
+        )
+        assert cli_add.returncode == 0, cli_add.stderr
+        assert json.loads(cli_add.stdout) == receipt_one
+        after_one = path_one.read_bytes()
+        assert after_one.startswith(before_one)
+        text_one = after_one.decode("utf-8")
+        assert "## 1. 發生了什麼？\n> 透過 MCP 建立的問題描述。\n" in text_one
+        assert "## 補充 " in text_one
+        assert (
+            "### 3. main agent 如何處理？\n"
+            "> 重新執行同一個測試後通過，已將失敗範圍縮小到 worker 的執行環境。\n"
+        ) in text_one
+
+        # Direction 2: CLI create -> MCP add (without Tasks capability).
+        cli_create = worker_cli(
+            "report-issue",
+            prompt=json.dumps(
+                {
+                    "what_happened": "透過 CLI 建立的問題描述。",
+                    "impact": "需要人工複檢。",
+                    "action_taken": "尚未處理。",
+                    "evidence_location": {
+                        "backend": "codex",
+                        "session_id": None,
+                        "reference": "派工前即失敗，尚未取得 session。",
+                    },
+                },
+                ensure_ascii=False,
+            ).encode("utf-8"),
+        )
+        assert cli_create.returncode == 0, cli_create.stderr
+        receipt_two = json.loads(cli_create.stdout)
+        path_two = Path(receipt_two["path"])
+        before_two = path_two.read_bytes()
+
+        mcp_add_reply = await mcp.request(
+            "tools/call",
+            {
+                "name": "add_issue_update",
+                "arguments": {
+                    "report_id": receipt_two["report_id"],
+                    "impact": "確認只影響單一專案的設定。",
+                },
+            },
+            modern=False,
+        )
+        mcp_add_result = mcp_add_reply["result"]
+        assert mcp_add_result.get("isError", False) is False
+        assert "taskId" not in mcp_add_result
+        assert mcp_add_result["structuredContent"] == receipt_two
+        after_two = path_two.read_bytes()
+        assert after_two.startswith(before_two)
+        text_two = after_two.decode("utf-8")
+        assert "## 1. 發生了什麼？\n> 透過 CLI 建立的問題描述。\n" in text_two
+        assert "### 2. 造成什麼影響？\n> 確認只影響單一專案的設定。\n" in text_two
+
+        # Exactly two reports created across both round-trips.
+        assert {p.name for p in bug_reports_dir.rglob("*.md")} == {
+            path_one.name,
+            path_two.name,
+        }
+
+
+@pytest.mark.asyncio
+async def test_mcp_and_cli_return_identical_multi_field_and_not_found_errors(
+    fixture_env: Path, fixture_entry, worker_cli
+):
+    bug_reports_dir = fixture_env / "account" / ".drydock-agents" / "bug-reports"
+    invalid_create = {
+        "what_happened": "ok",
+        "action_taken": "ok",
+        "extra_field": "unexpected",
+        "evidence_location": {"backend": "codex"},
+    }
+    invalid_add = {
+        "report_id": "20261210T081530Z-4bc9a27e12af",
+    }
+    missing_add = {
+        "report_id": "20261210T081530Z-4bc9a27e12af",
+        "impact": "嘗試追加不存在的報告。",
+    }
+
+    async with mcp_stdio(fixture_entry, fixture_env) as mcp:
+        for tool_name, cli_args, payload, expected_code, expected_exit, modern in (
+            (
+                "report_issue",
+                ("report-issue",),
+                invalid_create,
+                "invalid_report",
+                2,
+                False,
+            ),
+            (
+                "add_issue_update",
+                ("report-issue", "add"),
+                invalid_add,
+                "invalid_report",
+                2,
+                False,
+            ),
+            (
+                "add_issue_update",
+                ("report-issue", "add"),
+                missing_add,
+                "report_not_found",
+                1,
+                True,
+            ),
+        ):
+            cli_res = worker_cli(
+                *cli_args,
+                prompt=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            )
+            assert cli_res.returncode == expected_exit
+            cli_error = json.loads(cli_res.stdout)["error"]
+
+            mcp_reply = await mcp.request(
+                "tools/call",
+                {"name": tool_name, "arguments": payload},
+                modern=modern,
+            )
+            mcp_result = mcp_reply["result"]
+            assert "taskId" not in mcp_result
+            assert mcp_result["isError"] is True
+            mcp_error = mcp_result["structuredContent"]["error"]
+
+            assert cli_error["code"] == mcp_error["code"] == expected_code
+            assert {(f["path"], f["reason"]) for f in cli_error["fields"]} == {
+                (f["path"], f["reason"]) for f in mcp_error["fields"]
+            }
+
+    assert not bug_reports_dir.exists()

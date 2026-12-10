@@ -1,12 +1,13 @@
+import asyncio
 import json
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.extensions import ToolCallContinuation, ToolCallOutcome
-from fastmcp.tools import Tool
+from fastmcp.tools import Tool, ToolResult
 from fastmcp.utilities.tasks import TASKS_EXTENSION_ID, TaskConfig
 from fastmcp_tasks import TasksExtension
 from mcp.shared.exceptions import MCPError
@@ -20,13 +21,21 @@ from mcp_types import (
     InputRequiredResult,
 )
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from drydock_agents.core.errors import (
     Diagnostic,
     mcp_tasks_required_message,
     WorkerError,
     validation_error,
+)
+from drydock_agents.core.issue_logs import (
+    AddReportUpdate,
+    CreateReport,
+    ReportError,
+    ReportReceipt,
+    add_report_update,
+    create_report,
 )
 from drydock_agents.core.settings import BackendDefaults, load_backend_defaults
 from drydock_agents.core.runner import Runner
@@ -66,6 +75,17 @@ class WorkerConfiguration(BaseModel):
 class _AccountDefaults(BaseModel):
     values: BackendDefaults = BackendDefaults()
     error: Diagnostic | None = None
+
+
+class _IssueLogTool(Tool):
+    operation: Callable[[object], ReportReceipt] = Field(exclude=True)
+
+    async def run(self, arguments: dict[str, Any]) -> ToolResult:
+        try:
+            receipt = await asyncio.to_thread(self.operation, arguments)
+        except ReportError as exc:
+            return ToolResult(structured_content=exc.payload(), is_error=True)
+        return ToolResult(structured_content=receipt.model_dump(mode="json"))
 
 
 def _supports_form(ctx: Context) -> bool:
@@ -364,6 +384,35 @@ def make_server(runner: Runner) -> FastMCP:
         tool = Tool.from_function(operation, task=TaskConfig(mode="required"))
         tool.parameters = request_type.model_json_schema()
         server.add_tool(tool)
+
+    server.add_tool(
+        _IssueLogTool(
+            name="report_issue",
+            description=(
+                "Create a local Drydock bug report under this OS account's bug-reports "
+                "directory. Answer all four fields: what_happened, impact, action_taken, "
+                "and evidence_location (backend, native session_id or explicit null with "
+                "reference). Returns report_id and path for later follow-ups."
+            ),
+            parameters=CreateReport.model_json_schema(),
+            task_config=TaskConfig(mode="forbidden"),
+            operation=create_report,
+        )
+    )
+    server.add_tool(
+        _IssueLogTool(
+            name="add_issue_update",
+            description=(
+                "Append a timestamped follow-up to an existing local Drydock bug report. "
+                "Provide report_id and at least one of what_happened, impact, "
+                "action_taken, or evidence_location. Omit unchanged questions instead of "
+                "passing null."
+            ),
+            parameters=AddReportUpdate.model_json_schema(),
+            task_config=TaskConfig(mode="forbidden"),
+            operation=add_report_update,
+        )
+    )
     return server
 
 

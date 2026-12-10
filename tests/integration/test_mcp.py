@@ -24,6 +24,8 @@ async def test_required_tasks_handshake_handle_and_result(
             "list_backends",
             "get_worker_selection",
             "configure_workers",
+            "report_issue",
+            "add_issue_update",
         }
         call = {"name": "start", "arguments": {"task": PROMPT, "backend": "claude"}}
         refused = await mcp.request("tools/call", call, modern=False)
