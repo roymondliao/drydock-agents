@@ -4,14 +4,17 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import stat
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 from uuid import uuid4
 
 from drydock_agents.core import profiles
+from drydock_agents.core.browser import retention
 from drydock_agents.core.browser.files import (
     READ_FILE,
     artifact_paths,
@@ -95,6 +98,10 @@ def _reply_summary(log: Path) -> bytes:
     return tail
 
 
+def _remove_channel(channel: Path) -> None:
+    shutil.rmtree(channel)
+
+
 class BrowserRound:
     def __init__(
         self,
@@ -118,10 +125,14 @@ class BrowserRound:
             ),
         )
         self._deadline = deadline
-        self._name = f"drydock-browser-{uuid4().hex}"
+        self._round_id = uuid4().hex
+        self._name = retention.round_dir_name(self._round_id)
         self._attempts: list[BrowserTestAttempt] = []
+        self._attempt_confirmed: dict[int, bool] = {}
         self._inbox: int | None = None
-        self._control: tempfile.TemporaryDirectory[str] | None = None
+        self._channel: Path | None = None
+        self._browser_root: Path | None = None
+        self._retention: retention.RoundHandle | None = None
         self._broker: asyncio.Task[None] | None = None
         self._active: asyncio.Task[None] | None = None
         self._active_attempt: BrowserTestAttempt | None = None
@@ -129,6 +140,7 @@ class BrowserRound:
         self._binding: BrowserBinding | None = None
         self.cleanup_error: str | None = None
         self._entered = False
+        self._prepared = False
         self._closing = False
 
     @property
@@ -136,6 +148,12 @@ class BrowserRound:
         if self._binding is None:
             raise RuntimeError("Browser round has no active channel")
         return self._binding
+
+    @property
+    def browser_root(self) -> Path:
+        if self._browser_root is None:
+            raise RuntimeError("Browser round has no verified browser root")
+        return self._browser_root
 
     def result(self) -> BrowserTestResult:
         attempts = self._attempts
@@ -194,12 +212,30 @@ class BrowserRound:
         profiles.private_directory(root, create=True)
         root = resolved
 
-        results = root / "results"
+        results = root / retention.RESULTS_DIR_NAME
         profiles.private_directory(results, create=True)
         self._results = results / self._name
-        self._results.mkdir(mode=0o700)
-        self._control = tempfile.TemporaryDirectory(prefix="channel-", dir=root)
-        channel = Path(self._control.name)
+        try:
+            with (
+                retention.closing_fd(retention.open_browser_root(root)) as root_fd,
+                retention.closing_fd(
+                    retention.open_private_dir(
+                        root_fd, retention.RESULTS_DIR_NAME, create=False
+                    )
+                ) as results_fd,
+            ):
+                self._retention = retention.publish_round(results_fd, self._round_id)
+        except OSError:
+            # The marker may already have been replaced before fsync failed.
+            # Leave that UUID alone once its publication lock has unwound.
+            self._round_id = uuid4().hex
+            self._name = retention.round_dir_name(self._round_id)
+            self._results = results / self._name
+            self._results.mkdir(mode=0o700)
+
+        channel = root / retention.channel_dir_name(self._round_id)
+        channel.mkdir(mode=0o700)
+        self._channel = channel
         binding = BrowserBinding(
             channel / "request.sh", channel / "inbox", channel / "replies"
         )
@@ -211,7 +247,25 @@ class BrowserRound:
         binding.launcher.chmod(0o400)
         self._binding = binding
         self._inbox = open_directory(binding.inbox)
+        self._browser_root = root
+        self._prepared = True
         self._broker = asyncio.create_task(self._serve())
+
+    def _make_attempt_recorder(
+        self, number: int
+    ) -> Callable[[retention.ProcessState], None]:
+        def record(state: retention.ProcessState) -> None:
+            handle = self._retention
+            if handle is None:
+                return
+            try:
+                handle.write_attempt_state(number, state)
+            except OSError:
+                return
+            if state.state == "stopped":
+                self._attempt_confirmed[number] = True
+
+        return record
 
     async def _serve(self) -> None:
         inbox = self._inbox
@@ -245,8 +299,9 @@ class BrowserRound:
                 if self._active is not None:
                     self._active.result()
                 number = len(self._attempts) + 1
-                durable = self._results / f"attempt-{number}"
+                durable = self._results / retention.attempt_dir_name(number)
                 durable.mkdir(mode=0o700)
+                self._attempt_confirmed[number] = False
                 log = durable / "output.log"
                 log.touch(mode=0o600, exist_ok=False)
                 attempt = BrowserTestAttempt(
@@ -275,7 +330,12 @@ class BrowserRound:
         try:
             artifacts.mkdir(mode=0o700)
             code = await run_test(
-                self._executable, self._argv, self._worktree, log, artifacts
+                self._executable,
+                self._argv,
+                self._worktree,
+                log,
+                artifacts,
+                record_state=self._make_attempt_recorder(attempt.number),
             )
             if code < 0:
                 code = 128 - code
@@ -311,6 +371,9 @@ class BrowserRound:
         await _await_cleanup(asyncio.create_task(close()))
 
     async def _close(self, status: BrowserAttemptStatus) -> None:
+        channel_error: Exception | None = None
+        attempt_error: Exception | None = None
+        channel_cleaned = True
         try:
             self._closing = True
             if self._broker is not None:
@@ -321,6 +384,8 @@ class BrowserRound:
                     self._binding.inbox.rename(
                         self._binding.inbox.with_name("closed-inbox")
                     )
+            except (OSError, ValueError) as exc:
+                channel_error = exc
             finally:
                 self._stop_status = status
                 if self._active is not None:
@@ -337,14 +402,44 @@ class BrowserRound:
                     assert self._active_attempt is not None
                     self._active_attempt.status = status
                 for outcome in settled:
-                    if isinstance(outcome, Exception):
-                        raise outcome
+                    if isinstance(outcome, Exception) and attempt_error is None:
+                        attempt_error = outcome
         finally:
             self._binding = None
             if self._inbox is not None:
-                os.close(self._inbox)
-            if self._control is not None:
-                self._control.cleanup()
+                inbox_fd = self._inbox
+                self._inbox = None
+                os.close(inbox_fd)
+            if self._channel is not None:
+                channel = self._channel
+                self._channel = None
+                try:
+                    _remove_channel(channel)
+                except OSError as exc:
+                    channel_cleaned = False
+                    if channel_error is None:
+                        channel_error = exc
+            handle = self._retention
+            self._retention = None
+            if handle is not None:
+                try:
+                    if (
+                        self._prepared
+                        and channel_cleaned
+                        and channel_error is None
+                        and attempt_error is None
+                        and all(self._attempt_confirmed.values())
+                    ):
+                        try:
+                            handle.mark_finished()
+                        except OSError, ValueError:
+                            pass
+                finally:
+                    handle.release()
+        if attempt_error is not None:
+            raise attempt_error
+        if channel_error is not None:
+            raise channel_error
 
     async def __aexit__(self, exc_type, exc, traceback) -> None:
         timed_out = exc_type is TimeoutError or (
