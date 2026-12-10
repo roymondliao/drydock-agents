@@ -1,7 +1,7 @@
 ---
 id: TASK-001
 title: 通報資料契約與 Markdown
-status: todo
+status: done
 depends_on: []
 ---
 
@@ -15,6 +15,6 @@ depends_on: []
 
 ## 驗收
 
-- [ ] 在 `tests/unit/test_issue_logs.py` 比對建立與追加的 Markdown 全文，包括空行、帶標題的輸入與多行證據。
-- [ ] 分別驗證缺 session_id、合法 UUID、null 加說明、null 未附說明、未知鍵、型別錯誤及空追加。一份含多處錯誤的輸入須傳回完整的欄位集合。
-- [ ] 執行 `uv run pytest -q tests/unit/test_issue_logs.py`。
+- [x] 在 `tests/unit/test_issue_logs.py` 比對建立與追加的 Markdown 全文，包括空行、帶標題的輸入與多行證據。
+- [x] 分別驗證缺 session_id、合法 UUID、null 加說明、null 未附說明、未知鍵、型別錯誤及空追加。一份含多處錯誤的輸入須傳回完整的欄位集合。
+- [x] 執行 `uv run pytest -q tests/unit/test_issue_logs.py`。
