@@ -5,15 +5,19 @@ from __future__ import annotations
 import errno
 import fcntl
 import json
+import logging
+import math
 import os
 import re
 import stat
-from collections.abc import Generator, Mapping
-from contextlib import contextmanager
+import threading
+import time
+from collections.abc import Callable, Generator, Mapping
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, TypeGuard
+from typing import Literal, Protocol, TypeGuard
 from uuid import uuid4
 
 from drydock_agents.core.browser.files import (
@@ -26,6 +30,11 @@ from drydock_agents.core.browser.files import (
 SCHEMA_VERSION = 1
 SCAN_INTERVAL_SECONDS = 7 * 24 * 60 * 60
 RETENTION_PERIOD_SECONDS = 14 * 24 * 60 * 60
+SCAN_BATCH_SIZE = 32
+SCAN_BUDGET_SECONDS = 5.0
+
+_DIAGNOSTIC_LOGGER = logging.getLogger("drydock_agents.core.browser.retention")
+_DIAGNOSTIC_LOGGER.propagate = False
 
 MAINTENANCE_DIR_NAME = ".retention"
 SCAN_LOCK_NAME = "scan.lock"
@@ -1023,3 +1032,1027 @@ def open_locked_round(results_fd: int, name: str) -> RoundHandle | None:
         finally:
             if round_fd is not None:
                 os.close(round_fd)
+
+
+ScanOutcome = Literal[
+    "completed",
+    "not_due",
+    "lock_busy",
+    "stopped",
+    "budget_exhausted",
+    "traversal_error",
+    "init_failed",
+]
+
+
+def is_scan_due(state: ScanState | None, now: int) -> bool:
+    """Return True when a scan is due: missing/corrupt/future record or >= 7 days elapsed."""
+    _validate_utc_seconds(now, field="now")
+    if state is None:
+        return True
+    if state.last_scan_finished_at > now:
+        return True
+    return (now - state.last_scan_finished_at) >= SCAN_INTERVAL_SECONDS
+
+
+def _default_group_is_absent(pgid: int) -> bool:
+    """Return True only when os.killpg(pgid, 0) raises ESRCH (ProcessLookupError)."""
+    if type(pgid) is not int or pgid <= 0:
+        return False
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def _record_diagnostic(
+    retention_fd: int | None, *, now: int, item: str, exc: OSError
+) -> None:
+    """Silently record the latest local retention error without console propagation."""
+    err_no = exc.errno if type(exc.errno) is int and exc.errno > 0 else None
+    try:
+        rel_item = _validate_relative_item(item)
+    except ValueError:
+        rel_item = "."
+    _DIAGNOSTIC_LOGGER.debug(
+        "retention error item=%s errno=%s", rel_item, err_no, exc_info=False
+    )
+    if retention_fd is None:
+        return
+    try:
+        write_last_error(
+            retention_fd,
+            LastErrorRecord(recorded_at=now, item=rel_item, errno=err_no),
+        )
+    except OSError, ValueError:
+        pass
+
+
+@dataclass(slots=True)
+class _BatchBudget:
+    remaining: int
+    processed: int = 0
+
+    def consume(self) -> None:
+        self.remaining -= 1
+        self.processed += 1
+
+
+class _Scandir(Protocol):
+    def __next__(self) -> os.DirEntry[str]: ...
+    def close(self) -> None: ...
+
+
+@dataclass(slots=True)
+class _TreeFrame:
+    parent_fd: int
+    name: str
+    rel_path: str
+    fd: int | None
+    ino: int
+    dev: int
+    mount: int
+    scanner: _Scandir | None = None
+    preserved: bool = False
+
+
+class _SafeTreeDeleter:
+    """Incremental, fd-relative directory tree remover with mount and symlink boundaries."""
+
+    def __init__(
+        self,
+        parent_fd: int,
+        name: str,
+        rel_path: str,
+        parent_mount: int,
+        *,
+        on_error: Callable[[str, OSError], None],
+    ) -> None:
+        self._parent_fd = parent_fd
+        self._name = name
+        self._rel_path = rel_path
+        self._parent_mount = parent_mount
+        self._on_error = on_error
+        self._started = False
+        self._stack: list[_TreeFrame] = []
+        self.had_error = False
+
+    def _start(self) -> None:
+        self._started = True
+        try:
+            info = os.lstat(self._name, dir_fd=self._parent_fd)
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            self.had_error = True
+            self._on_error(self._rel_path, exc)
+            return
+
+        if stat.S_ISLNK(info.st_mode):
+            self.had_error = True
+            self._on_error(
+                self._rel_path,
+                OSError(errno.ELOOP, "Refusing to traverse symlink directory"),
+            )
+            return
+        if not stat.S_ISDIR(info.st_mode):
+            self.had_error = True
+            self._on_error(
+                self._rel_path,
+                OSError(errno.ENOTDIR, "Expected directory for removal"),
+            )
+            return
+
+        fd: int | None = None
+        try:
+            fd = os.open(self._name, _OPEN_DIR_FLAGS, dir_fd=self._parent_fd)
+            _ensure_non_inheritable(fd)
+            if not verify_same_entry(self._parent_fd, self._name, fd):
+                self.had_error = True
+                self._on_error(
+                    self._rel_path,
+                    OSError(errno.ESTALE, "Directory changed during open"),
+                )
+                return
+            if mount_identity(fd) != self._parent_mount:
+                self.had_error = True
+                self._on_error(
+                    self._rel_path,
+                    OSError(errno.EXDEV, "Directory crosses mount boundary"),
+                )
+                return
+            open_info = os.fstat(fd)
+            frame = _TreeFrame(
+                parent_fd=self._parent_fd,
+                name=self._name,
+                rel_path=self._rel_path,
+                fd=fd,
+                ino=open_info.st_ino,
+                dev=open_info.st_dev,
+                mount=self._parent_mount,
+            )
+            fd = None
+            self._stack.append(frame)
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            self.had_error = True
+            self._on_error(self._rel_path, exc)
+        finally:
+            if fd is not None:
+                os.close(fd)
+
+    @staticmethod
+    def _close_frame(frame: _TreeFrame) -> None:
+        scanner = frame.scanner
+        frame.scanner = None
+        if scanner is not None:
+            scanner.close()
+        fd = frame.fd
+        frame.fd = None
+        if fd is not None:
+            os.close(fd)
+
+    def _finish_frame(self, frame: _TreeFrame) -> None:
+        assert frame.fd is not None
+        same_entry = verify_same_entry(frame.parent_fd, frame.name, frame.fd)
+        self._close_frame(frame)
+        self._stack.pop()
+        preserved = frame.preserved
+        if not preserved:
+            if not same_entry:
+                preserved = True
+                self.had_error = True
+                self._on_error(
+                    frame.rel_path,
+                    OSError(errno.ESTALE, "Directory changed before removal"),
+                )
+            else:
+                try:
+                    info = os.lstat(frame.name, dir_fd=frame.parent_fd)
+                    if (
+                        info.st_ino == frame.ino
+                        and info.st_dev == frame.dev
+                        and stat.S_ISDIR(info.st_mode)
+                    ):
+                        os.rmdir(frame.name, dir_fd=frame.parent_fd)
+                    else:
+                        preserved = True
+                        self.had_error = True
+                        self._on_error(
+                            frame.rel_path,
+                            OSError(errno.ESTALE, "Directory replaced before rmdir"),
+                        )
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:
+                    preserved = True
+                    self.had_error = True
+                    self._on_error(frame.rel_path, exc)
+        if preserved and self._stack:
+            self._stack[-1].preserved = True
+
+    def step(
+        self, budget: _BatchBudget, should_stop: Callable[[], bool]
+    ) -> Literal["done", "paused"]:
+        if not self._started:
+            if should_stop():
+                return "paused"
+            self._start()
+        while self._stack and budget.remaining > 0:
+            if should_stop():
+                return "paused"
+            frame = self._stack[-1]
+            assert frame.fd is not None
+            if frame.scanner is None:
+                try:
+                    frame.scanner = os.scandir(frame.fd)
+                except OSError as exc:
+                    frame.preserved = True
+                    self.had_error = True
+                    self._on_error(frame.rel_path, exc)
+                    self._finish_frame(frame)
+                    budget.consume()
+                    continue
+
+            try:
+                entry = next(frame.scanner)
+            except StopIteration:
+                self._finish_frame(frame)
+                budget.consume()
+                continue
+            except OSError as exc:
+                frame.preserved = True
+                self.had_error = True
+                self._on_error(frame.rel_path, exc)
+                self._finish_frame(frame)
+                budget.consume()
+                continue
+
+            budget.consume()
+            child_rel = f"{frame.rel_path}/{entry.name}"
+            try:
+                info = os.lstat(entry.name, dir_fd=frame.fd)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                frame.preserved = True
+                self.had_error = True
+                self._on_error(child_rel, exc)
+                continue
+
+            if stat.S_ISLNK(info.st_mode):
+                # Inside a deletion tree, unlink symlinks without ever descending.
+                try:
+                    os.unlink(entry.name, dir_fd=frame.fd)
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:
+                    frame.preserved = True
+                    self.had_error = True
+                    self._on_error(child_rel, exc)
+                continue
+
+            if stat.S_ISDIR(info.st_mode):
+                child_fd: int | None = None
+                try:
+                    child_fd = os.open(entry.name, _OPEN_DIR_FLAGS, dir_fd=frame.fd)
+                    _ensure_non_inheritable(child_fd)
+                    if not verify_same_entry(frame.fd, entry.name, child_fd):
+                        frame.preserved = True
+                        self.had_error = True
+                        self._on_error(
+                            child_rel,
+                            OSError(
+                                errno.ESTALE, "Child directory changed during open"
+                            ),
+                        )
+                        continue
+                    if mount_identity(child_fd) != frame.mount:
+                        frame.preserved = True
+                        self.had_error = True
+                        self._on_error(
+                            child_rel,
+                            OSError(errno.EXDEV, "Child crosses mount boundary"),
+                        )
+                        continue
+                    child_info = os.fstat(child_fd)
+                    child_frame = _TreeFrame(
+                        parent_fd=frame.fd,
+                        name=entry.name,
+                        rel_path=child_rel,
+                        fd=child_fd,
+                        ino=child_info.st_ino,
+                        dev=child_info.st_dev,
+                        mount=frame.mount,
+                    )
+                    child_fd = None
+                    self._stack.append(child_frame)
+                except FileNotFoundError:
+                    continue
+                except OSError as exc:
+                    frame.preserved = True
+                    self.had_error = True
+                    self._on_error(child_rel, exc)
+                finally:
+                    if child_fd is not None:
+                        os.close(child_fd)
+                continue
+
+            try:
+                os.unlink(entry.name, dir_fd=frame.fd)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                frame.preserved = True
+                self.had_error = True
+                self._on_error(child_rel, exc)
+
+        return "done" if not self._stack else "paused"
+
+    def close(self) -> None:
+        while self._stack:
+            self._close_frame(self._stack.pop())
+
+
+class _RoundEvaluation:
+    """Stateful, incremental per-UUID round evaluation shared by results and channel entries."""
+
+    def __init__(self, session: RetentionScanSession, round_id: str) -> None:
+        self._session = session
+        self._round_id = round_id
+        self._stage: Literal[
+            "open",
+            "check_attempts",
+            "clean_channel",
+            "check_expiry",
+            "delete_moved",
+            "done",
+        ] = "open"
+        self._handle: RoundHandle | None = None
+        self._attempt_scanner: _Scandir | None = None
+        self._deleter: _SafeTreeDeleter | None = None
+
+    def _release_handle(self) -> None:
+        scanner = self._attempt_scanner
+        self._attempt_scanner = None
+        if scanner is not None:
+            scanner.close()
+        handle = self._handle
+        self._handle = None
+        if handle is not None:
+            handle.release()
+
+    def _finish(self) -> None:
+        deleter = self._deleter
+        self._deleter = None
+        if deleter is not None:
+            deleter.close()
+        self._release_handle()
+        self._stage = "done"
+
+    def step(
+        self, budget: _BatchBudget, should_stop: Callable[[], bool]
+    ) -> Literal["done", "paused"]:
+        while self._stage != "done" and budget.remaining > 0:
+            if should_stop():
+                return "paused"
+
+            if self._stage == "open":
+                results_fd = self._session._get_results_fd()
+                if results_fd is None:
+                    self._finish()
+                    return "done"
+                r_name = round_dir_name(self._round_id)
+                rel_round = f"{RESULTS_DIR_NAME}/{r_name}"
+                try:
+                    handle = open_locked_round(results_fd, r_name)
+                except OSError as exc:
+                    self._session._record_error(rel_round, exc)
+                    self._finish()
+                    return "done"
+                if handle is None or handle.state is None:
+                    if handle is not None:
+                        handle.release()
+                    self._finish()
+                    return "done"
+                self._handle = handle
+                if handle.state.finished_at is not None:
+                    self._stage = "clean_channel"
+                else:
+                    self._stage = "check_attempts"
+                continue
+
+            if self._stage == "check_attempts":
+                assert self._handle is not None
+                r_name = round_dir_name(self._round_id)
+                rel_round = f"{RESULTS_DIR_NAME}/{r_name}"
+                if self._attempt_scanner is None:
+                    try:
+                        self._attempt_scanner = os.scandir(self._handle.round_fd)
+                    except OSError as exc:
+                        self._session._record_error(rel_round, exc)
+                        self._finish()
+                        return "done"
+
+                try:
+                    entry = next(self._attempt_scanner)
+                except StopIteration:
+                    self._attempt_scanner.close()
+                    self._attempt_scanner = None
+                    # All attempts confirmed stopped; persist abandoned_observed_at first time only.
+                    try:
+                        self._handle.mark_abandoned_observed(self._session._now_fn())
+                    except (OSError, ValueError) as exc:
+                        if isinstance(exc, OSError):
+                            self._session._record_error(
+                                f"{rel_round}/{ROUND_STATE_NAME}", exc
+                            )
+                        self._finish()
+                        return "done"
+                    self._stage = "clean_channel"
+                    continue
+                except OSError as exc:
+                    self._session._record_error(rel_round, exc)
+                    self._finish()
+                    return "done"
+
+                budget.consume()
+                if parse_attempt_dir_name(entry.name) is None:
+                    continue
+
+                attempt_rel = f"{rel_round}/{entry.name}"
+                attempt_fd: int | None = None
+                try:
+                    attempt_fd = open_existing_dir(
+                        self._handle.round_fd, entry.name, require_same_mount=True
+                    )
+                    if not verify_same_entry(
+                        self._handle.round_fd, entry.name, attempt_fd
+                    ):
+                        self._finish()
+                        return "done"
+                    proc_state = read_process_state(attempt_fd)
+                except OSError as exc:
+                    self._session._record_error(attempt_rel, exc)
+                    self._finish()
+                    return "done"
+                finally:
+                    if attempt_fd is not None:
+                        os.close(attempt_fd)
+
+                if proc_state is None or proc_state.state == "starting":
+                    self._finish()
+                    return "done"
+                if proc_state.state == "running":
+                    assert proc_state.pgid is not None
+                    if not self._session._group_is_absent_fn(proc_state.pgid):
+                        self._finish()
+                        return "done"
+                continue
+
+            if self._stage == "clean_channel":
+                assert self._session._root_fd is not None
+                assert self._session._root_mount is not None
+                ch_name = channel_dir_name(self._round_id)
+                if self._deleter is None:
+                    try:
+                        os.lstat(ch_name, dir_fd=self._session._root_fd)
+                    except FileNotFoundError:
+                        self._stage = "check_expiry"
+                        continue
+                    except OSError as exc:
+                        self._session._record_error(ch_name, exc)
+                        self._finish()
+                        return "done"
+                    self._deleter = _SafeTreeDeleter(
+                        self._session._root_fd,
+                        ch_name,
+                        ch_name,
+                        self._session._root_mount,
+                        on_error=self._session._record_error,
+                    )
+                status = self._deleter.step(budget, should_stop)
+                if status == "paused":
+                    return "paused"
+                channel_failed = self._deleter.had_error
+                self._deleter.close()
+                self._deleter = None
+                if channel_failed:
+                    # Preserve paired result when channel cleanup fails.
+                    self._finish()
+                    return "done"
+                self._stage = "check_expiry"
+                continue
+
+            if self._stage == "check_expiry":
+                assert self._handle is not None and self._handle.state is not None
+                ended_at = self._handle.state.effective_ended_at
+                now = self._session._now_fn()
+                if (
+                    ended_at is None
+                    or ended_at > now
+                    or (now - ended_at) < RETENTION_PERIOD_SECONDS
+                ):
+                    self._finish()
+                    return "done"
+
+                results_fd = self._session._get_results_fd()
+                deleting_fd = self._session._ensure_deleting_fd()
+                r_name = round_dir_name(self._round_id)
+                rel_round = f"{RESULTS_DIR_NAME}/{r_name}"
+                if results_fd is None or deleting_fd is None:
+                    self._finish()
+                    return "done"
+
+                try:
+                    if mount_identity(results_fd) != mount_identity(deleting_fd):
+                        raise OSError(
+                            errno.EXDEV,
+                            "Deleting zone is on a different mount",
+                            rel_round,
+                        )
+                    try:
+                        os.lstat(self._round_id, dir_fd=deleting_fd)
+                    except FileNotFoundError:
+                        pass
+                    else:
+                        raise OSError(
+                            errno.EEXIST,
+                            "Deleting destination already exists",
+                            rel_round,
+                        )
+                    if not verify_same_entry(results_fd, r_name, self._handle.round_fd):
+                        self._finish()
+                        return "done"
+                    os.rename(
+                        r_name,
+                        self._round_id,
+                        src_dir_fd=results_fd,
+                        dst_dir_fd=deleting_fd,
+                    )
+                except OSError as exc:
+                    self._session._record_error(rel_round, exc)
+                    self._finish()
+                    return "done"
+
+                try:
+                    _fsync_dir(deleting_fd)
+                    _fsync_dir(results_fd)
+                except OSError:
+                    pass
+
+                # Release round.lock only after the round is atomically moved to deleting/.
+                self._release_handle()
+                assert self._session._deleting_mount is not None
+                self._deleter = _SafeTreeDeleter(
+                    deleting_fd,
+                    self._round_id,
+                    f"{MAINTENANCE_DIR_NAME}/{DELETING_DIR_NAME}/{self._round_id}",
+                    self._session._deleting_mount,
+                    on_error=self._session._record_error,
+                )
+                self._stage = "delete_moved"
+                budget.consume()
+                continue
+
+            if self._stage == "delete_moved":
+                assert self._deleter is not None
+                status = self._deleter.step(budget, should_stop)
+                if status == "paused":
+                    return "paused"
+                self._finish()
+                return "done"
+
+        return "done" if self._stage == "done" else "paused"
+
+    def close(self) -> None:
+        self._finish()
+
+
+class RetentionScanSession:
+    """Single-trigger, cross-batch resumable retention scan over a verified browser root."""
+
+    def __init__(
+        self,
+        root: Path,
+        *,
+        stop_event: threading.Event | None = None,
+        batch_size: int = SCAN_BATCH_SIZE,
+        budget_seconds: float = SCAN_BUDGET_SECONDS,
+        now_fn: Callable[[], int] = utc_now_seconds,
+        monotonic_fn: Callable[[], float] = time.monotonic,
+        group_is_absent_fn: Callable[[int], bool] | None = None,
+    ) -> None:
+        if type(batch_size) is not int or batch_size < 1:
+            raise ValueError("batch_size must be a positive integer")
+        if not math.isfinite(budget_seconds) or budget_seconds < 0:
+            raise ValueError("budget_seconds must be non-negative")
+        self._root = root
+        self._stop_event = stop_event if stop_event is not None else threading.Event()
+        self._batch_size = batch_size
+        self._budget_seconds = budget_seconds
+        self._now_fn = now_fn
+        self._monotonic_fn = monotonic_fn
+        self._group_is_absent_fn = (
+            group_is_absent_fn
+            if group_is_absent_fn is not None
+            else _default_group_is_absent
+        )
+
+        self._deadline: float | None = None
+        self._phase: Literal[
+            "init", "deleting_zone", "root_scan", "results_scan", "commit", "done"
+        ] = "init"
+        self._outcome: ScanOutcome | None = None
+        self._traversal_error = False
+        self._closed = False
+        self._batches_run = 0
+        self._entries_processed = 0
+
+        self._root_fd: int | None = None
+        self._root_mount: int | None = None
+        self._retention_fd: int | None = None
+        self._scan_lock: FileLock | None = None
+        self._deleting_fd: int | None = None
+        self._deleting_mount: int | None = None
+        self._results_fd: int | None = None
+        self._results_missing = False
+        self._results_unreadable = False
+
+        self._deleting_scanner: _Scandir | None = None
+        self._root_scanner: _Scandir | None = None
+        self._results_scanner: _Scandir | None = None
+        self._active_deleter: _SafeTreeDeleter | None = None
+        self._active_round: _RoundEvaluation | None = None
+
+    @property
+    def done(self) -> bool:
+        return self._phase == "done"
+
+    @property
+    def outcome(self) -> ScanOutcome | None:
+        return self._outcome
+
+    @property
+    def batches_run(self) -> int:
+        return self._batches_run
+
+    @property
+    def entries_processed(self) -> int:
+        return self._entries_processed
+
+    def _should_stop(self) -> bool:
+        if self._stop_event.is_set():
+            return True
+        return self._deadline is not None and self._monotonic_fn() >= self._deadline
+
+    def _stop_outcome(self) -> ScanOutcome:
+        return "stopped" if self._stop_event.is_set() else "budget_exhausted"
+
+    def _record_error(self, item: str, exc: OSError) -> None:
+        _record_diagnostic(self._retention_fd, now=self._now_fn(), item=item, exc=exc)
+
+    def _get_results_fd(self) -> int | None:
+        if self._results_fd is not None:
+            return self._results_fd
+        if self._results_missing or self._results_unreadable or self._root_fd is None:
+            return None
+        try:
+            self._results_fd = open_private_dir(
+                self._root_fd, RESULTS_DIR_NAME, create=False
+            )
+            return self._results_fd
+        except FileNotFoundError:
+            self._results_missing = True
+            return None
+        except OSError as exc:
+            self._results_unreadable = True
+            self._traversal_error = True
+            self._record_error(RESULTS_DIR_NAME, exc)
+            return None
+
+    def _ensure_deleting_fd(self) -> int | None:
+        if self._deleting_fd is not None:
+            return self._deleting_fd
+        if self._retention_fd is None:
+            return None
+        try:
+            self._deleting_fd = open_private_dir(
+                self._retention_fd, DELETING_DIR_NAME, create=True
+            )
+            self._deleting_mount = mount_identity(self._deleting_fd)
+            return self._deleting_fd
+        except OSError as exc:
+            self._record_error(f"{MAINTENANCE_DIR_NAME}/{DELETING_DIR_NAME}", exc)
+            return None
+
+    def _finish_session(self, outcome: ScanOutcome) -> bool:
+        self._outcome = outcome
+        self._phase = "done"
+        return False
+
+    def _init_phase(self) -> bool:
+        if self._should_stop():
+            return self._finish_session(self._stop_outcome())
+        try:
+            self._root_fd = open_browser_root(self._root)
+            self._root_mount = mount_identity(self._root_fd)
+        except OSError, ValueError:
+            return self._finish_session("init_failed")
+
+        try:
+            self._retention_fd = open_private_dir(
+                self._root_fd, MAINTENANCE_DIR_NAME, create=True
+            )
+        except OSError:
+            return self._finish_session("init_failed")
+
+        try:
+            self._scan_lock = acquire_scan_lock(self._retention_fd)
+        except OSError as exc:
+            self._record_error(f"{MAINTENANCE_DIR_NAME}/{SCAN_LOCK_NAME}", exc)
+            return self._finish_session("init_failed")
+        if self._scan_lock is None:
+            return self._finish_session("lock_busy")
+
+        try:
+            scan_state = read_scan_state(self._retention_fd)
+        except OSError as exc:
+            self._record_error(f"{MAINTENANCE_DIR_NAME}/{SCAN_STATE_NAME}", exc)
+            return self._finish_session("init_failed")
+
+        if not is_scan_due(scan_state, self._now_fn()):
+            return self._finish_session("not_due")
+
+        self._phase = "deleting_zone"
+        return True
+
+    def _step_deleting_zone(self, budget: _BatchBudget) -> bool:
+        assert self._retention_fd is not None
+        if self._active_deleter is not None:
+            status = self._active_deleter.step(budget, self._should_stop)
+            if status == "paused":
+                return True
+            self._active_deleter.close()
+            self._active_deleter = None
+
+        if self._deleting_scanner is None:
+            if self._deleting_fd is None:
+                try:
+                    self._deleting_fd = open_private_dir(
+                        self._retention_fd, DELETING_DIR_NAME, create=False
+                    )
+                    self._deleting_mount = mount_identity(self._deleting_fd)
+                except FileNotFoundError:
+                    self._phase = "root_scan"
+                    return True
+                except OSError as exc:
+                    self._traversal_error = True
+                    self._record_error(
+                        f"{MAINTENANCE_DIR_NAME}/{DELETING_DIR_NAME}", exc
+                    )
+                    self._phase = "root_scan"
+                    return True
+            try:
+                self._deleting_scanner = os.scandir(self._deleting_fd)
+            except OSError as exc:
+                self._traversal_error = True
+                self._record_error(f"{MAINTENANCE_DIR_NAME}/{DELETING_DIR_NAME}", exc)
+                self._phase = "root_scan"
+                return True
+
+        while budget.remaining > 0:
+            if self._should_stop():
+                return True
+            try:
+                entry = next(self._deleting_scanner)
+            except StopIteration:
+                self._deleting_scanner.close()
+                self._deleting_scanner = None
+                self._phase = "root_scan"
+                return True
+            except OSError as exc:
+                self._deleting_scanner.close()
+                self._deleting_scanner = None
+                self._traversal_error = True
+                self._record_error(f"{MAINTENANCE_DIR_NAME}/{DELETING_DIR_NAME}", exc)
+                self._phase = "root_scan"
+                return True
+
+            budget.consume()
+            if not is_valid_round_id(entry.name):
+                continue
+            assert self._deleting_fd is not None and self._deleting_mount is not None
+            self._active_deleter = _SafeTreeDeleter(
+                self._deleting_fd,
+                entry.name,
+                f"{MAINTENANCE_DIR_NAME}/{DELETING_DIR_NAME}/{entry.name}",
+                self._deleting_mount,
+                on_error=self._record_error,
+            )
+            status = self._active_deleter.step(budget, self._should_stop)
+            if status == "paused":
+                return True
+            self._active_deleter.close()
+            self._active_deleter = None
+        return True
+
+    def _step_active_round(self, budget: _BatchBudget) -> bool:
+        assert self._active_round is not None
+        status = self._active_round.step(budget, self._should_stop)
+        if status == "paused":
+            return False
+        self._active_round.close()
+        self._active_round = None
+        return True
+
+    def _step_root_scan(self, budget: _BatchBudget) -> bool:
+        assert self._root_fd is not None
+        if self._active_round is not None and not self._step_active_round(budget):
+            return True
+
+        if self._root_scanner is None:
+            try:
+                self._root_scanner = os.scandir(self._root_fd)
+            except OSError as exc:
+                self._traversal_error = True
+                self._record_error(".", exc)
+                self._phase = "commit"
+                return True
+
+        while budget.remaining > 0:
+            if self._should_stop():
+                return True
+            try:
+                entry = next(self._root_scanner)
+            except StopIteration:
+                self._root_scanner.close()
+                self._root_scanner = None
+                self._phase = "results_scan"
+                return True
+            except OSError as exc:
+                self._root_scanner.close()
+                self._root_scanner = None
+                self._traversal_error = True
+                self._record_error(".", exc)
+                self._phase = "commit"
+                return True
+
+            budget.consume()
+            round_id = parse_channel_dir_name(entry.name)
+            if round_id is None:
+                continue
+            try:
+                info = os.lstat(entry.name, dir_fd=self._root_fd)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                self._record_error(entry.name, exc)
+                continue
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+                continue
+            self._active_round = _RoundEvaluation(self, round_id)
+            if not self._step_active_round(budget):
+                return True
+        return True
+
+    def _step_results_scan(self, budget: _BatchBudget) -> bool:
+        if self._active_round is not None and not self._step_active_round(budget):
+            return True
+
+        if self._results_scanner is None:
+            results_fd = self._get_results_fd()
+            if results_fd is None:
+                self._phase = "commit"
+                return True
+            try:
+                self._results_scanner = os.scandir(results_fd)
+            except OSError as exc:
+                self._traversal_error = True
+                self._record_error(RESULTS_DIR_NAME, exc)
+                self._phase = "commit"
+                return True
+
+        while budget.remaining > 0:
+            if self._should_stop():
+                return True
+            try:
+                entry = next(self._results_scanner)
+            except StopIteration:
+                self._results_scanner.close()
+                self._results_scanner = None
+                self._phase = "commit"
+                return True
+            except OSError as exc:
+                self._results_scanner.close()
+                self._results_scanner = None
+                self._traversal_error = True
+                self._record_error(RESULTS_DIR_NAME, exc)
+                self._phase = "commit"
+                return True
+
+            budget.consume()
+            round_id = parse_round_dir_name(entry.name)
+            if round_id is None:
+                continue
+            self._active_round = _RoundEvaluation(self, round_id)
+            if not self._step_active_round(budget):
+                return True
+        return True
+
+    def _commit_phase(self) -> bool:
+        if self._should_stop():
+            return self._finish_session(self._stop_outcome())
+        if self._traversal_error:
+            return self._finish_session("traversal_error")
+        assert self._retention_fd is not None
+        try:
+            write_scan_state(
+                self._retention_fd,
+                ScanState(last_scan_finished_at=self._now_fn()),
+            )
+        except OSError as exc:
+            self._record_error(f"{MAINTENANCE_DIR_NAME}/{SCAN_STATE_NAME}", exc)
+            return self._finish_session("traversal_error")
+        return self._finish_session("completed")
+
+    def step_batch(self) -> bool:
+        """Advance the scan by at most batch_size directory entries.
+
+        Returns True while more batches remain, or False once the scan is finished,
+        stopped, budget-exhausted, skipped, or failed. Caller must call close()
+        after the final batch returns to release iterators, fds, and locks.
+        """
+        if self._closed:
+            raise ValueError("Scan session has already been closed")
+        if self._phase == "done":
+            return False
+        if self._deadline is None:
+            self._deadline = self._monotonic_fn() + self._budget_seconds
+
+        self._batches_run += 1
+        budget = _BatchBudget(remaining=self._batch_size)
+
+        while self._phase != "done":
+            if self._should_stop():
+                self._entries_processed += budget.processed
+                return self._finish_session(self._stop_outcome())
+            if self._phase == "init":
+                if not self._init_phase():
+                    self._entries_processed += budget.processed
+                    return False
+                continue
+            if self._phase == "commit":
+                self._entries_processed += budget.processed
+                return self._commit_phase()
+            if budget.remaining <= 0:
+                self._entries_processed += budget.processed
+                return True
+            if self._phase == "deleting_zone":
+                self._step_deleting_zone(budget)
+            elif self._phase == "root_scan":
+                self._step_root_scan(budget)
+            elif self._phase == "results_scan":
+                self._step_results_scan(budget)
+
+        self._entries_processed += budget.processed
+        return False
+
+    def close(self) -> None:
+        """Release all iterators, directory fds, and locks in reverse dependency order."""
+        if self._closed:
+            return
+        self._closed = True
+        # ExitStack runs every release even if an earlier close reports an error.
+        with ExitStack() as resources:
+            for fd in (self._root_fd, self._retention_fd):
+                if fd is not None:
+                    resources.callback(os.close, fd)
+            if self._scan_lock is not None:
+                resources.callback(self._scan_lock.release)
+            for fd in (self._results_fd, self._deleting_fd):
+                if fd is not None:
+                    resources.callback(os.close, fd)
+            for scanner in (
+                self._root_scanner,
+                self._results_scanner,
+                self._deleting_scanner,
+            ):
+                if scanner is not None:
+                    resources.callback(scanner.close)
+            if self._active_round is not None:
+                resources.callback(self._active_round.close)
+            if self._active_deleter is not None:
+                resources.callback(self._active_deleter.close)
+
+    def __enter__(self) -> RetentionScanSession:
+        if self._closed:
+            raise ValueError("Cannot enter a closed scan session")
+        return self
+
+    def __exit__(self, exc_type, exc, traceback) -> None:
+        self.close()
