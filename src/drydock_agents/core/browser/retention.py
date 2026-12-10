@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import errno
 import fcntl
 import json
@@ -26,6 +27,7 @@ from drydock_agents.core.browser.files import (
     mount_identity,
     open_directory,
 )
+from drydock_agents.core.execution import _await_cleanup
 
 SCHEMA_VERSION = 1
 SCAN_INTERVAL_SECONDS = 7 * 24 * 60 * 60
@@ -2056,3 +2058,123 @@ class RetentionScanSession:
 
     def __exit__(self, exc_type, exc, traceback) -> None:
         self.close()
+
+
+class _ScanSession(Protocol):
+    def step_batch(self) -> bool: ...
+    def close(self) -> None: ...
+
+
+class RetentionCoordinator:
+    """Per-runner coordinator scheduling single-in-flight batched scans per browser root."""
+
+    def __init__(
+        self,
+        *,
+        session_factory: Callable[[Path, threading.Event], _ScanSession] | None = None,
+    ) -> None:
+        self._session_factory: Callable[[Path, threading.Event], _ScanSession] = (
+            session_factory
+            or (
+                lambda root, stop_event: RetentionScanSession(
+                    root, stop_event=stop_event
+                )
+            )
+        )
+        self._tasks: dict[Path, asyncio.Task[None]] = {}
+        self._stop_events: dict[Path, threading.Event] = {}
+        self._stopped = False
+
+    def active_roots(self) -> tuple[Path, ...]:
+        return tuple(root for root, task in self._tasks.items() if not task.done())
+
+    def schedule(self, root: Path) -> asyncio.Task[None] | None:
+        """Schedule one batched scan task for root without performing disk I/O."""
+        if self._stopped:
+            return None
+        existing = self._tasks.get(root)
+        if existing is not None and not existing.done():
+            return existing
+        stop_event = threading.Event()
+        task = asyncio.create_task(self._run(root, stop_event))
+        self._stop_events[root] = stop_event
+        self._tasks[root] = task
+
+        def on_done(finished: asyncio.Task[None]) -> None:
+            if self._tasks.get(root) is finished:
+                self._tasks.pop(root, None)
+                self._stop_events.pop(root, None)
+            if finished.cancelled():
+                return
+            exc = finished.exception()
+            if exc is not None:
+                _DIAGNOSTIC_LOGGER.debug(
+                    "retention task failed: %s", type(exc).__name__, exc_info=False
+                )
+
+        task.add_done_callback(on_done)
+        return task
+
+    async def _run(self, root: Path, stop_event: threading.Event) -> None:
+        session: _ScanSession | None = None
+        in_flight: asyncio.Task[bool] | None = None
+        try:
+            if stop_event.is_set():
+                return
+            session = self._session_factory(root, stop_event)
+            while not stop_event.is_set():
+                in_flight = asyncio.create_task(asyncio.to_thread(session.step_batch))
+                has_more = await asyncio.shield(in_flight)
+                in_flight = None
+                if not has_more:
+                    break
+        except asyncio.CancelledError:
+            stop_event.set()
+            raise
+        except Exception as exc:
+            stop_event.set()
+            _DIAGNOSTIC_LOGGER.debug(
+                "retention scan raised %s", type(exc).__name__, exc_info=False
+            )
+        finally:
+            stop_event.set()
+
+            async def teardown() -> None:
+                if in_flight is not None:
+                    try:
+                        await in_flight
+                    except Exception as exc:
+                        _DIAGNOSTIC_LOGGER.debug(
+                            "retention batch failed: %s",
+                            type(exc).__name__,
+                            exc_info=False,
+                        )
+                if session is not None:
+                    try:
+                        await asyncio.to_thread(session.close)
+                    except Exception as exc:
+                        _DIAGNOSTIC_LOGGER.debug(
+                            "retention close failed: %s",
+                            type(exc).__name__,
+                            exc_info=False,
+                        )
+
+            await _await_cleanup(asyncio.create_task(teardown()))
+
+    async def stop(self) -> None:
+        """Forbid new scans, signal in-flight batches to stop, and wait for clean teardown.
+
+        Shields in-flight teardown from caller cancellation so resources are always
+        released after background threads return, then propagates caller cancellation.
+        """
+        self._stopped = True
+        for event in tuple(self._stop_events.values()):
+            event.set()
+        tasks = tuple(self._tasks.values())
+        if not tasks:
+            return
+
+        async def wait_all() -> None:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+        await _await_cleanup(asyncio.create_task(wait_all()))

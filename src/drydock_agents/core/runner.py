@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from drydock_agents.core.adapter import Adapter, Output, WorkerResult
 from drydock_agents.core.browser import BrowserRound
+from drydock_agents.core.browser.retention import RetentionCoordinator
 from drydock_agents.core.discovery import Backend, Discovery
 from drydock_agents.core.errors import (
     WorkerError,
@@ -71,6 +72,7 @@ class Runner:
         self._enabled_override = os.environ.get(BACKENDS_ENV)
         self.host = host
         self._active: set[asyncio.Task[None]] = set()
+        self._retention = RetentionCoordinator()
         self.closing = False
 
     @property
@@ -136,12 +138,19 @@ class Runner:
         finally:
             self._active.discard(worker)
 
+    async def stop_retention(self) -> None:
+        await self._retention.stop()
+
     async def shutdown(self) -> None:
         self.closing = True
         workers = tuple(self._active)
         for worker in workers:
             worker.cancel()
-        await asyncio.gather(*workers, return_exceptions=True)
+        stop_retention = asyncio.create_task(self._retention.stop())
+        try:
+            await asyncio.gather(*workers, return_exceptions=True)
+        finally:
+            await _await_cleanup(stop_retention)
 
     async def _perform(
         self,
@@ -210,6 +219,7 @@ class Runner:
                     # Unwind the channel while the cancelled harness is reaped.
                     cleanup.push_async_callback(settle_browser_worker)
                     await cleanup.enter_async_context(browser_round)
+                    self._retention.schedule(browser_round.browser_root)
                     check_deadline()
                 command, permissions = await adapter.prepare_command(
                     result,
