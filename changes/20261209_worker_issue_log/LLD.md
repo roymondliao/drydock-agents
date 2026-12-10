@@ -2,7 +2,7 @@
 
 [需求與 workflow](README.md) · [系統設計](SYSTEM_DESIGN.md)
 
-本設計指定建立與追加兩條可實作的路徑。檔案定位以下採系統設計提出的 UTC 月份目錄；分層與保存期限仍待確認。兩者集中在儲存層，呼叫端只保存建立時取得的 `report_id`。本版沒有週期性清理工作。
+本設計指定建立與追加兩條可實作的路徑。檔案按 UTC 建檔月份定位，報告保留至使用者手動刪除。兩者集中在儲存層，呼叫端只保存建立時取得的 `report_id`。本版沒有週期性清理工作。
 
 ## 模組與操作
 
@@ -112,9 +112,9 @@ render 時固定使用需求的四題順序與編號，追加僅排出收到的�
 | 同上 | session 建立失敗、reference 指向已消失的暫存檔 | 明確 null 且有說明可成功；正常 UUID 可在沒有 backend 執行檔時通報。 |
 | 同上 | 固定時鐘、強制首個短碼撞名、跨月追加 | 原檔保留，新收據的 ID 與內文一致；追加只更新原月份的報告。 |
 | 同上 | 符號連結、不安全權限、無效 ID、合法 ID 未建檔、發布前注入 I/O 錯誤 | 回報對應錯誤；不讀寫根外檔案，無半份報告，先前內容完整。 |
-| `tests/integration/test_issue_logs.py` | MCP 建立 → CLI add，以及 CLI 建立 → MCP add，兩程序共用 fixture 帳號 | 兩個入口取得同一收據；只新增一份報告。MCP 可直接 tools/call，不需 task handle。 |
+| `tests/integration/test_issue_log_entries.py` | MCP 建立 → CLI add，以及 CLI 建立 → MCP add，兩程序共用 fixture 帳號 | 兩個入口取得同一收據；只新增一份報告。MCP 可直接 tools/call，不需 task handle。 |
 | 同上 | 兩入口送出相同無效輸入；CLI 額外測無效 UTF-8 與 JSON | 比對 errors 的欄位集合、CLI 結束碼及 MCP 工具失敗旗標；驗證錯誤後更正重送成功。 |
 | 同上 | 以屏障同步啟動兩個獨立程序追加不同內容；發布前中斷寫入者 | 兩個成功補充各出現一次；中斷後下一個程序可取得鎖，原報告完整。 |
 | 現有 `tests/integration/test_mcp.py` 與 skill 參考文件 | 核對新工具清單、schema、文件命令，再跑既有派工案例 | 新工具可發現；start／resume 仍按原協定執行。 |
 
-以現有 `fixture_env`、CLI subprocess 與 stdio MCP fixture 驗證對外契約。整合完成後執行全庫 pytest 與 pre-commit。若目錄提案更動，須同步調整儲存定位與路徑測試；欄位驗證、Markdown 與跨入口契約仍可獨立驗收。
+以現有 `fixture_env`、CLI subprocess 與 stdio MCP fixture 驗證對外契約。整合完成後執行全庫 pytest 與 pre-commit。欄位驗證、Markdown 與跨入口契約仍可獨立驗收。

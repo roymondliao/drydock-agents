@@ -15,6 +15,6 @@ depends_on: [TASK-003]
 ## 驗收
 
 - [ ] 經 stdio MCP 的 tools/list 核對 schema，tools/call 驗證無 Tasks 協商仍可建立與追加。
-- [ ] 在 `tests/integration/test_issue_logs.py` 測 MCP 建立 → CLI 追加與反向操作；收據、原始四題及補充時間均正確。
+- [ ] 在 `tests/integration/test_issue_log_entries.py` 測 MCP 建立 → CLI 追加與反向操作；收據、原始四題及補充時間均正確。
 - [ ] 同一個多欄無效請求從兩端送出，檢查欄位錯誤集合相同、MCP 工具失敗旗標正確，且無寫入副作用。
-- [ ] 執行 `uv run pytest -q tests/integration/test_mcp.py tests/integration/test_issue_logs.py`。
+- [ ] 執行 `uv run pytest -q tests/integration/test_mcp.py tests/integration/test_issue_log_entries.py`。

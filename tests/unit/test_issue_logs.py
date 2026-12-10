@@ -1,13 +1,20 @@
+import fcntl
 import json
+import os
+import stat
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
+from drydock_agents.core import issue_logs, profiles
 from drydock_agents.core.issue_logs import (
     AddReportUpdate,
     CreateReport,
     ReportError,
     ReportReceipt,
+    add_report_update,
+    create_report,
     format_report_id,
     parse_report_id,
     render_report,
@@ -487,3 +494,340 @@ def test_format_report_id_receipt_error_codes_and_schemas():
     assert add_schema["properties"]["evidence_location"] == {
         "$ref": "#/$defs/EvidenceLocation"
     }
+
+
+@pytest.fixture
+def isolated_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    account = tmp_path / "account"
+    account.mkdir(mode=0o700)
+    monkeypatch.setattr(profiles, "account_home", lambda: account)
+    return account
+
+
+def test_create_and_append_each_question_preserves_prefix_and_permissions(
+    isolated_account: Path, monkeypatch: pytest.MonkeyPatch
+):
+    timestamps = iter(
+        [
+            datetime(2026, 12, 10, 8, 15, 30, tzinfo=UTC),
+            datetime(2026, 12, 10, 8, 20, 0, tzinfo=UTC),
+            datetime(2026, 12, 10, 8, 25, 0, tzinfo=UTC),
+            datetime(2026, 12, 10, 8, 30, 0, tzinfo=UTC),
+            datetime(2026, 12, 10, 8, 35, 0, tzinfo=UTC),
+        ]
+    )
+    monkeypatch.setattr(issue_logs, "_utc_now", lambda: next(timestamps))
+    monkeypatch.setattr(issue_logs, "_next_short_id", lambda: "4bc9a27e12af")
+
+    receipt = create_report(
+        {
+            "what_happened": "第一步 🌱\n\n# 標題",
+            "impact": "需要人工核對。",
+            "action_taken": "先記錄問題。",
+            "evidence_location": {
+                "backend": "disabled-backend",
+                "session_id": VALID_SESSION_ID,
+                "reference": "/tmp/already-deleted-artifact.log",
+            },
+        }
+    )
+    report_path = Path(receipt.path)
+    assert receipt.report_id == VALID_REPORT_ID
+    assert report_path.is_absolute()
+    assert report_path == (
+        isolated_account
+        / ".drydock-agents"
+        / "bug-reports"
+        / "2026-12"
+        / f"{VALID_REPORT_ID}.md"
+    )
+    assert stat.S_IMODE((isolated_account / ".drydock-agents").lstat().st_mode) == 0o700
+    assert (
+        stat.S_IMODE(
+            (isolated_account / ".drydock-agents" / "bug-reports").lstat().st_mode
+        )
+        == 0o700
+    )
+    assert stat.S_IMODE(report_path.parent.lstat().st_mode) == 0o700
+    assert stat.S_IMODE(report_path.lstat().st_mode) == 0o600
+
+    updates = [
+        {"report_id": receipt.report_id, "what_happened": "補充第一題。"},
+        {"report_id": receipt.report_id, "impact": "補充第二題。"},
+        {"report_id": receipt.report_id, "action_taken": "補充第三題。"},
+        {
+            "report_id": receipt.report_id,
+            "evidence_location": {
+                "backend": "claude",
+                "session_id": None,
+                "reference": "補充第四題線索。",
+            },
+        },
+    ]
+    for payload in updates:
+        before = report_path.read_bytes()
+        updated_receipt = add_report_update(payload)
+        assert updated_receipt == receipt
+        after = report_path.read_bytes()
+        assert after.startswith(before)
+        assert len(after) > len(before)
+
+    final_text = report_path.read_text(encoding="utf-8")
+    assert "### 1. 發生了什麼？\n> 補充第一題。" in final_text
+    assert "### 2. 造成什麼影響？\n> 補充第二題。" in final_text
+    assert "### 3. main agent 如何處理？\n> 補充第三題。" in final_text
+    assert (
+        "### 4. 這個問題的原始紀錄在哪？\n- backend: claude\n- session_id: null"
+        in final_text
+    )
+    assert list(report_path.parent.glob(".tmp-*")) == []
+
+
+def test_same_second_id_collision_and_publish_race_retry(
+    isolated_account: Path, monkeypatch: pytest.MonkeyPatch
+):
+    fixed_time = datetime(2026, 12, 10, 8, 15, 30, tzinfo=UTC)
+    monkeypatch.setattr(issue_logs, "_utc_now", lambda: fixed_time)
+    short_ids = iter(["aaaaaaaaaaaa", "aaaaaaaaaaaa", "bbbbbbbbbbbb"])
+    monkeypatch.setattr(issue_logs, "_next_short_id", lambda: next(short_ids))
+
+    first = create_report(_valid_create_payload())
+    first_bytes = Path(first.path).read_bytes()
+
+    second = create_report({**_valid_create_payload(), "impact": "第二份報告影響。"})
+    assert first.report_id == "20261210T081530Z-aaaaaaaaaaaa"
+    assert second.report_id == "20261210T081530Z-bbbbbbbbbbbb"
+    assert Path(first.path).read_bytes() == first_bytes
+    assert (
+        Path(second.path)
+        .read_text(encoding="utf-8")
+        .startswith(f"# Bug report {second.report_id}\n")
+    )
+
+    race_ids = iter(["cccccccccccc", "dddddddddddd"])
+    monkeypatch.setattr(issue_logs, "_next_short_id", lambda: next(race_ids))
+    real_link = os.link
+    fail_once = {"done": False}
+
+    def flaky_link(src, dst, *, src_dir_fd=None, dst_dir_fd=None):
+        if not fail_once["done"]:
+            fail_once["done"] = True
+            raise FileExistsError("simulated concurrent link collision")
+        return real_link(src, dst, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+
+    monkeypatch.setattr(os, "link", flaky_link)
+    third = create_report({**_valid_create_payload(), "impact": "發布碰撞重試。"})
+    assert third.report_id == "20261210T081530Z-dddddddddddd"
+    assert (
+        Path(third.path)
+        .read_text(encoding="utf-8")
+        .startswith(f"# Bug report {third.report_id}\n")
+    )
+    assert list(Path(third.path).parent.glob(".tmp-*")) == []
+
+
+def test_cross_month_append_updates_original_month_file(
+    isolated_account: Path, monkeypatch: pytest.MonkeyPatch
+):
+    current_time = {"now": datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC)}
+    monkeypatch.setattr(issue_logs, "_utc_now", lambda: current_time["now"])
+    monkeypatch.setattr(issue_logs, "_next_short_id", lambda: "4bc9a27e12af")
+
+    created = create_report(_valid_create_payload())
+    assert "/2026-12/" in created.path
+
+    current_time["now"] = datetime(2027, 1, 5, 10, 0, 0, tzinfo=UTC)
+    updated = add_report_update(
+        {"report_id": created.report_id, "action_taken": "隔月追加查證結果。"}
+    )
+    assert updated == created
+    assert not (
+        isolated_account / ".drydock-agents" / "bug-reports" / "2027-01"
+    ).exists()
+    text = Path(created.path).read_text(encoding="utf-8")
+    assert (
+        "## 補充 2027-01-05T10:00:00Z\n\n### 3. main agent 如何處理？\n> 隔月追加查證結果。\n"
+        in text
+    )
+
+
+def test_invalid_inputs_do_not_create_root_or_modify_existing(isolated_account: Path):
+    with pytest.raises(ReportError) as create_err:
+        create_report({"what_happened": "missing rest"})
+    assert create_err.value.code == "invalid_report"
+    assert not (isolated_account / ".drydock-agents").exists()
+
+    created = create_report(_valid_create_payload())
+    before = Path(created.path).read_bytes()
+    with pytest.raises(ReportError) as add_err:
+        add_report_update({"report_id": created.report_id})
+    assert add_err.value.code == "invalid_report"
+    assert Path(created.path).read_bytes() == before
+
+
+def test_add_missing_root_month_or_file_returns_report_not_found(
+    isolated_account: Path,
+):
+    with pytest.raises(ReportError) as missing_root:
+        add_report_update({"report_id": VALID_REPORT_ID, "impact": "x"})
+    assert missing_root.value.code == "report_not_found"
+    assert missing_root.value.exit_code == 1
+    assert missing_root.value.fields == []
+    assert not (isolated_account / ".drydock-agents").exists()
+
+    created = create_report(_valid_create_payload())
+    with pytest.raises(ReportError) as missing_month:
+        add_report_update({"report_id": "20250101T000000Z-4bc9a27e12af", "impact": "x"})
+    assert missing_month.value.code == "report_not_found"
+
+    Path(created.path).unlink()
+    with pytest.raises(ReportError) as missing_file:
+        add_report_update({"report_id": created.report_id, "impact": "x"})
+    assert missing_file.value.code == "report_not_found"
+
+
+def test_symlinks_rejected_without_touching_outside_files(
+    isolated_account: Path, tmp_path: Path
+):
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir(mode=0o700)
+    outside_file = outside_dir / "target.md"
+    outside_file.write_text("outside content\n", encoding="utf-8")
+    outside_file.chmod(0o600)
+
+    profile_dir = isolated_account / ".drydock-agents"
+    profile_dir.symlink_to(outside_dir)
+    with pytest.raises(ReportError) as profile_link:
+        create_report(_valid_create_payload())
+    assert profile_link.value.code == "report_storage_failed"
+    profile_dir.unlink()
+
+    profile_dir.mkdir(mode=0o700)
+    reports_dir = profile_dir / "bug-reports"
+    reports_dir.symlink_to(outside_dir)
+    with pytest.raises(ReportError) as reports_link:
+        create_report(_valid_create_payload())
+    assert reports_link.value.code == "report_storage_failed"
+    reports_dir.unlink()
+
+    created = create_report(_valid_create_payload())
+    report_path = Path(created.path)
+    month_dir = report_path.parent
+    report_path.unlink()
+    report_path.symlink_to(outside_file)
+    with pytest.raises(ReportError) as file_link:
+        add_report_update({"report_id": created.report_id, "impact": "blocked"})
+    assert file_link.value.code == "report_storage_failed"
+    assert outside_file.read_text(encoding="utf-8") == "outside content\n"
+
+    report_path.unlink()
+    report_path.symlink_to(outside_dir / "missing.md")
+    with pytest.raises(ReportError) as dangling_link:
+        add_report_update({"report_id": created.report_id, "impact": "blocked"})
+    assert dangling_link.value.code == "report_storage_failed"
+    report_path.unlink()
+
+    month_dir.rmdir()
+    month_dir.symlink_to(outside_dir)
+    with pytest.raises(ReportError) as month_link:
+        add_report_update({"report_id": created.report_id, "impact": "blocked"})
+    assert month_link.value.code == "report_storage_failed"
+
+
+def test_insecure_permissions_wrong_type_owner_and_lock_errors(
+    isolated_account: Path, monkeypatch: pytest.MonkeyPatch
+):
+    created = create_report(_valid_create_payload())
+    report_path = Path(created.path)
+    month_dir = report_path.parent
+    reports_dir = month_dir.parent
+
+    for bad_mode in (0o644, 0o400, 0o700):
+        report_path.chmod(bad_mode)
+        with pytest.raises(ReportError) as bad_file_mode:
+            add_report_update({"report_id": created.report_id, "impact": "blocked"})
+        assert bad_file_mode.value.code == "report_storage_failed"
+    report_path.chmod(0o600)
+
+    month_dir.chmod(0o755)
+    with pytest.raises(ReportError) as bad_month_mode:
+        add_report_update({"report_id": created.report_id, "impact": "blocked"})
+    assert bad_month_mode.value.code == "report_storage_failed"
+    month_dir.chmod(0o700)
+
+    reports_dir.chmod(0o755)
+    with pytest.raises(ReportError) as bad_root_mode:
+        create_report(_valid_create_payload())
+    assert bad_root_mode.value.code == "report_storage_failed"
+    reports_dir.chmod(0o700)
+
+    report_path.unlink()
+    report_path.mkdir(mode=0o700)
+    with pytest.raises(ReportError) as dir_as_report:
+        add_report_update({"report_id": created.report_id, "impact": "blocked"})
+    assert dir_as_report.value.code == "report_storage_failed"
+    report_path.rmdir()
+
+    created_again = create_report(_valid_create_payload())
+    real_fstat = os.fstat
+
+    def foreign_owner(fd: int):
+        info = real_fstat(fd)
+        return os.stat_result(
+            (
+                info.st_mode,
+                info.st_ino,
+                info.st_dev,
+                info.st_nlink,
+                info.st_uid + 1,
+                info.st_gid,
+                info.st_size,
+                info.st_atime,
+                info.st_mtime,
+                info.st_ctime,
+            )
+        )
+
+    monkeypatch.setattr(os, "fstat", foreign_owner)
+    with pytest.raises(ReportError) as wrong_owner:
+        add_report_update({"report_id": created_again.report_id, "impact": "blocked"})
+    assert wrong_owner.value.code == "report_storage_failed"
+    monkeypatch.setattr(os, "fstat", real_fstat)
+
+    def broken_flock(*_args):
+        raise OSError("lock unavailable")
+
+    monkeypatch.setattr(fcntl, "flock", broken_flock)
+    with pytest.raises(ReportError) as lock_failed:
+        add_report_update({"report_id": created_again.report_id, "impact": "blocked"})
+    assert lock_failed.value.code == "report_storage_failed"
+
+
+def test_pre_publish_io_failure_leaves_original_intact_and_cleans_temp(
+    isolated_account: Path, monkeypatch: pytest.MonkeyPatch
+):
+    created = create_report(_valid_create_payload())
+    report_path = Path(created.path)
+    before = report_path.read_bytes()
+
+    def failing_fsync(_fd: int) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "fsync", failing_fsync)
+    with pytest.raises(ReportError) as create_io_err:
+        create_report({**_valid_create_payload(), "impact": "should not publish"})
+    assert create_io_err.value.code == "report_storage_failed"
+    assert list(report_path.parent.iterdir()) == [report_path]
+
+    monkeypatch.undo()
+    monkeypatch.setattr(profiles, "account_home", lambda: isolated_account)
+
+    def failing_replace(*_args, **_kwargs) -> None:
+        raise OSError("replace failed")
+
+    monkeypatch.setattr(os, "replace", failing_replace)
+    with pytest.raises(ReportError) as add_io_err:
+        add_report_update({"report_id": created.report_id, "impact": "must not apply"})
+    assert add_io_err.value.code == "report_storage_failed"
+    assert report_path.read_bytes() == before
+    assert list(report_path.parent.iterdir()) == [report_path]

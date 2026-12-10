@@ -1,6 +1,6 @@
 # Feature request：供 main agent 通報 Drydock 使用問題的 bug report
 
-狀態：建立與追加的填報流程已確認；目錄分層與保存期限仍待討論。
+狀態：建立與追加的填報流程已確認；報告按 UTC 建檔月份分目錄，保留至使用者手動刪除。
 
 [系統設計](SYSTEM_DESIGN.md) · [低階設計（LLD）](LLD.md)
 
@@ -83,7 +83,7 @@ flowchart TD
 
 ### 目錄與檔名
 
-已確認的檔名是 `YYYYMMDDTHHMMSSZ-<id>.md`，由共用 logs 模組產生。建議依 UTC 建檔月份分目錄，形成相對路徑 `YYYY-MM/YYYYMMDDTHHMMSSZ-<id>.md`。根目錄沿用 Drydock 依本機帳號決定的 `~/.drydock-agents/`，在其下建立 `bug-reports/`。例如：
+已確認的檔名是 `YYYYMMDDTHHMMSSZ-<id>.md`，由共用 logs 模組產生。依 UTC 建檔月份分目錄，形成相對路徑 `YYYY-MM/YYYYMMDDTHHMMSSZ-<id>.md`。根目錄沿用 Drydock 依本機帳號決定的 `~/.drydock-agents/`，在其下建立 `bug-reports/`。例如：
 
 ```text
 ~/.drydock-agents/bug-reports/
@@ -98,7 +98,7 @@ flowchart TD
 
 ### 保存與證據
 
-建議首版採使用者管理的保存期限：報告持續保留至使用者明確刪除。維護者可能隔幾個版本才回頭比對問題，建立新報告、更新 Drydock 或標記問題已修正都不觸發清理。按月分目錄，方便使用者按期檢閱、備份或刪除。這項預設也意味著內容會持續占用磁碟並留在本機，適合只保存必要的通報文字。
+首版採使用者管理的保存期限：報告持續保留至使用者明確刪除。維護者可能隔幾個版本才回頭比對問題，建立新報告、更新 Drydock 或標記問題已修正都不觸發清理。按月分目錄，方便使用者按期檢閱、備份或刪除。這項預設也意味著內容會持續占用磁碟並留在本機，適合只保存必要的通報文字。
 
 第四題的 backend 對應本機帳號的專用 profile `~/.drydock-agents/<backend>/`，維護者可依原生 session ID 回查該 harness 的紀錄。實際檔案布局由各 harness 管理。[Worker profiles](../../docs/Worker-Profiles.md)
 
@@ -122,5 +122,4 @@ CLI 與 MCP 共用同一個根目錄與命名邏輯。按需建立使用者專�
 
 ## 待討論
 
-- 是否按 UTC 建檔月份分目錄，並保留至使用者明確刪除。
 - 在 dry-worker skill 中如何說明 main agent 主動填報的時機。介面與欄位名稱見上方提案。

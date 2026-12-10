@@ -1,6 +1,12 @@
+import errno
+import fcntl
+import os
 import re
-from collections.abc import Mapping, Sequence
+import stat
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 from uuid import uuid4
 
@@ -15,6 +21,7 @@ from pydantic import (
 )
 from pydantic_core import ErrorDetails, PydanticCustomError
 
+from drydock_agents.core import profiles
 from drydock_agents.core.schemas import native_session_id
 
 ReportErrorCode = Literal[
@@ -34,6 +41,9 @@ ReportFieldReason = Literal[
 ]
 
 _INVALID_REPORT_MESSAGE = "Check the report fields and submit again."
+_REPORT_NOT_FOUND_MESSAGE = "The requested issue report does not exist."
+_REPORT_STORAGE_FAILED_MESSAGE = "Could not access or save the local issue report."
+_MAX_ID_ATTEMPTS = 64
 _REPORT_ID_PATTERN = re.compile(
     r"\A([0-9]{8}T[0-9]{6}Z)-([0-9a-f]{12})\Z",
     re.ASCII,
@@ -467,3 +477,260 @@ def render_report_update(update: AddReportUpdate, updated_at: datetime) -> str:
     if len(sections) == 1:
         raise ValueError("update must include at least one question")
     return "\n" + "\n\n".join(sections) + "\n"
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _next_short_id() -> str:
+    return uuid4().hex[:12]
+
+
+def _month_dir_name(created_at: datetime) -> str:
+    return f"{_require_utc(created_at):%Y-%m}"
+
+
+def _require_private_dir_stat(info: os.stat_result) -> None:
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.getuid()
+        or (info.st_mode & 0o077) != 0
+        or (info.st_mode & 0o700) != 0o700
+    ):
+        raise OSError("Expected an accessible owner-only directory")
+
+
+def _require_private_file_stat(info: os.stat_result) -> None:
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != os.getuid()
+        or stat.S_IMODE(info.st_mode) != 0o600
+    ):
+        raise OSError("Expected an owner-only regular file with mode 0600")
+
+
+@contextmanager
+def _private_dir_fd(
+    name: str | Path,
+    *,
+    dir_fd: int | None = None,
+    create: bool,
+) -> Generator[int]:
+    if create:
+        try:
+            if dir_fd is None:
+                os.mkdir(name, 0o700)
+            else:
+                os.mkdir(name, 0o700, dir_fd=dir_fd)
+        except FileExistsError:
+            pass
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(name, flags) if dir_fd is None else os.open(name, flags, dir_fd=dir_fd)
+    try:
+        _require_private_dir_stat(os.fstat(fd))
+        yield fd
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def _private_report_fd(filename: str, *, dir_fd: int) -> Generator[int]:
+    fd = os.open(
+        filename,
+        os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+        dir_fd=dir_fd,
+    )
+    try:
+        _require_private_file_stat(os.fstat(fd))
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    written = 0
+    while written < len(view):
+        written += os.write(fd, view[written:])
+
+
+def _read_all(fd: int) -> bytes:
+    chunks: list[bytes] = []
+    while chunk := os.read(fd, 65536):
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _fsync_dir(dir_fd: int) -> None:
+    try:
+        os.fsync(dir_fd)
+    except OSError as exc:
+        if exc.errno not in (errno.EINVAL, errno.EBADF, errno.EROFS):
+            raise
+
+
+def _unlink_quietly(dir_fd: int, name: str) -> None:
+    try:
+        os.unlink(name, dir_fd=dir_fd)
+    except FileNotFoundError:
+        pass
+
+
+def _write_private_temp(dir_fd: int, data: bytes) -> str:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    temp_name = f".tmp-{uuid4().hex}.md"
+    fd = os.open(temp_name, flags, 0o600, dir_fd=dir_fd)
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+            _write_all(fd, data)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except BaseException:
+        try:
+            _unlink_quietly(dir_fd, temp_name)
+        except OSError:
+            pass
+        raise
+    return temp_name
+
+
+@contextmanager
+def _staged_temp_file(dir_fd: int, data: bytes) -> Generator[str]:
+    temp_name = _write_private_temp(dir_fd, data)
+    try:
+        yield temp_name
+    finally:
+        try:
+            _unlink_quietly(dir_fd, temp_name)
+        except OSError:
+            pass
+
+
+def _unlock_quietly(fd: int) -> None:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+@contextmanager
+def _locked_reports_root(*, create: bool) -> Generator[tuple[int, Path]]:
+    try:
+        profile_root = profiles.profile_root()
+        if not profile_root.is_absolute():
+            raise OSError("OS account home must be absolute")
+    except (KeyError, OSError) as exc:
+        raise ReportError(
+            "report_storage_failed", _REPORT_STORAGE_FAILED_MESSAGE
+        ) from exc
+
+    with ExitStack() as stack:
+        try:
+            with _private_dir_fd(profile_root, create=create) as profile_fd:
+                root_fd = stack.enter_context(
+                    _private_dir_fd("bug-reports", dir_fd=profile_fd, create=create)
+                )
+            fcntl.flock(root_fd, fcntl.LOCK_EX)
+            stack.callback(_unlock_quietly, root_fd)
+        except FileNotFoundError as exc:
+            if not create:
+                raise ReportError(
+                    "report_not_found", _REPORT_NOT_FOUND_MESSAGE
+                ) from exc
+            raise ReportError(
+                "report_storage_failed", _REPORT_STORAGE_FAILED_MESSAGE
+            ) from exc
+        except OSError as exc:
+            raise ReportError(
+                "report_storage_failed", _REPORT_STORAGE_FAILED_MESSAGE
+            ) from exc
+        yield root_fd, profile_root / "bug-reports"
+
+
+def create_report(payload: object) -> ReportReceipt:
+    """Validate and atomically create a new local bug report under bug-reports/YYYY-MM/."""
+    report = validate_create_report(payload)
+    with _locked_reports_root(create=True) as (root_fd, reports_root):
+        try:
+            created_at = _utc_now()
+            month_name = _month_dir_name(created_at)
+            with _private_dir_fd(month_name, dir_fd=root_fd, create=True) as month_fd:
+                for _ in range(_MAX_ID_ATTEMPTS):
+                    report_id = format_report_id(created_at, short_id=_next_short_id())
+                    filename = f"{report_id}.md"
+                    try:
+                        os.lstat(filename, dir_fd=month_fd)
+                        continue
+                    except FileNotFoundError:
+                        pass
+                    content = render_report(report_id, report).encode("utf-8")
+                    with _staged_temp_file(month_fd, content) as temp_name:
+                        try:
+                            os.link(
+                                temp_name,
+                                filename,
+                                src_dir_fd=month_fd,
+                                dst_dir_fd=month_fd,
+                            )
+                        except FileExistsError:
+                            continue
+                    _fsync_dir(month_fd)
+                    return ReportReceipt(
+                        report_id=report_id,
+                        path=str(reports_root / month_name / filename),
+                    )
+        except OSError as exc:
+            raise ReportError(
+                "report_storage_failed", _REPORT_STORAGE_FAILED_MESSAGE
+            ) from exc
+        raise ReportError("report_storage_failed", _REPORT_STORAGE_FAILED_MESSAGE)
+
+
+def add_report_update(payload: object) -> ReportReceipt:
+    """Validate and atomically append a timestamped update to an existing local bug report."""
+    update = validate_add_report_update(payload)
+    created_at = parse_report_id(update.report_id)
+    assert created_at is not None
+    month_name = _month_dir_name(created_at)
+    filename = f"{update.report_id}.md"
+
+    with (
+        _locked_reports_root(create=False) as (root_fd, reports_root),
+        ExitStack() as stack,
+    ):
+        try:
+            try:
+                month_fd = stack.enter_context(
+                    _private_dir_fd(month_name, dir_fd=root_fd, create=False)
+                )
+                with _private_report_fd(filename, dir_fd=month_fd) as report_fd:
+                    existing = _read_all(report_fd)
+            except FileNotFoundError as exc:
+                raise ReportError(
+                    "report_not_found", _REPORT_NOT_FOUND_MESSAGE
+                ) from exc
+
+            updated_at = _utc_now()
+            chunk = render_report_update(update, updated_at).encode("utf-8")
+            separator = b"\n" if existing and not existing.endswith(b"\n") else b""
+            with _staged_temp_file(month_fd, existing + separator + chunk) as temp_name:
+                os.replace(
+                    temp_name,
+                    filename,
+                    src_dir_fd=month_fd,
+                    dst_dir_fd=month_fd,
+                )
+            _fsync_dir(month_fd)
+            return ReportReceipt(
+                report_id=update.report_id,
+                path=str(reports_root / month_name / filename),
+            )
+        except ReportError:
+            raise
+        except OSError as exc:
+            raise ReportError(
+                "report_storage_failed", _REPORT_STORAGE_FAILED_MESSAGE
+            ) from exc
