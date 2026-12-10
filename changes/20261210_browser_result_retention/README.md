@@ -1,6 +1,6 @@
 # Feature request：自動清理過期的瀏覽器測試結果
 
-狀態：[系統設計](SYSTEM_DESIGN.md)已確認。[低階設計與任務拆解](LLD.md)供實作前審閱。
+狀態：五項任務已完成。[系統設計](SYSTEM_DESIGN.md) · [低階設計與任務索引](LLD.md) · [跨入口驗收紀錄](TASK-005-acceptance.md)
 
 ## 要解決的問題
 
@@ -46,7 +46,7 @@ runner 在自己的 process 內以 `asyncio.Task` 排程單次掃描。MCP 可�
 
 `last_scan_finished_at` 是共用掃描紀錄，只有完整走訪結束時才在掃描鎖內原子更新。個別輪次的 `finished_at` 只用於計算該輪結果的保留期限。掃描遭取消、超時或 runner 異常退出時保留原掃描紀錄，下一次符合條件的 browser 呼叫即可重試。重啟 MCP 或 CLI 本身不會觸發清理。
 
-## 首版提案
+## 首版行為
 
 | 決策 | 預期行為 |
 | --- | --- |
@@ -62,7 +62,7 @@ runner 在自己的 process 內以 `asyncio.Task` 排程單次掃描。MCP 可�
 
 使用者會自行清空目前本機 `~/.drydock-agents/browser/` 下的資料。首版清理器只管理能辨識為新版建立的結果與通道。若目錄中仍有無法辨識的舊資料，掃描時略過即可。首次啟動時即適用逐項判定的規則。
 
-## 異常中止處理提案（待 review）
+## 異常中止處理
 
 1. **配對與所有權。** 結果目錄和通道共用同一個 round UUID。runner 在發布結果目錄前建立版本標記並取得專屬的非繼承式 `flock`，之後才建立對應的通道。清理器僅以驗證過的 UUID 在固定父目錄下配對，遇到舊格式、歸屬不明或鎖被占用時略過。
 2. **記錄測試程序群組。** 現行測試各自建立 session，runner 被強制終止後，群組可能仍在寫入 log 或 artifacts。[測試啟動與回收](../../src/drydock_agents/core/browser/host.py) 建議在啟動每次 attempt 前原子寫入「啟動中」，啟動後記錄群組 ID，確認回收整組後清除此狀態。正常關閉依序回收測試群組、清通道、寫入 `finished_at`、釋放輪次鎖。
