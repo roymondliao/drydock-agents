@@ -21,8 +21,14 @@ from drydock_agents.core.errors import (
     diagnostic,
     validation_error,
 )
-from drydock_agents.core.runner import Runner
 from drydock_agents.core.initialization import initialize_backend
+from drydock_agents.core.issue_logs import (
+    ReportError,
+    ReportReceipt,
+    add_report_update,
+    create_report,
+)
+from drydock_agents.core.runner import Runner
 from drydock_agents.core.schemas import (
     TIMEOUT_SECONDS,
     ResumeRequest,
@@ -45,6 +51,11 @@ app = typer.Typer(
     help="Dispatch a dry-mode worker in a private workspace and read its response.",
     no_args_is_help=True,
 )
+report_issue_app = typer.Typer(
+    help="Create or append to a local Drydock bug report from stdin JSON.",
+    no_args_is_help=False,
+)
+app.add_typer(report_issue_app, name="report-issue")
 out = Console(highlight=False, markup=False, soft_wrap=True)
 err = Console(stderr=True, highlight=False, markup=False)
 
@@ -480,6 +491,52 @@ def _run_round(
         return 0 if result.status == Status.COMPLETED else 1
 
     _command(operation, as_json)
+
+
+def _reject_json_constant(token: str) -> None:
+    raise ValueError(f"Invalid JSON constant: {token}")
+
+
+def _read_report_json() -> object:
+    try:
+        raw_text = sys.stdin.buffer.read().decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ReportError(
+            "invalid_report_input",
+            "Report input on stdin must be valid UTF-8.",
+        ) from exc
+    try:
+        return json.loads(raw_text, parse_constant=_reject_json_constant)
+    except (ValueError, RecursionError) as exc:
+        raise ReportError(
+            "invalid_report_input",
+            "Report input on stdin must be valid JSON.",
+        ) from exc
+
+
+def _run_report_command(operation: Callable[[object], ReportReceipt]) -> None:
+    try:
+        payload = _read_report_json()
+        receipt = operation(payload)
+    except ReportError as exc:
+        _json(exc.payload())
+        err.print(f"error [{exc.code}] {exc.message}")
+        raise typer.Exit(exc.exit_code) from None
+    _json(receipt.model_dump(mode="json"))
+
+
+@report_issue_app.callback(invoke_without_command=True)
+def report_issue(ctx: typer.Context) -> None:
+    """Create a local bug report from a UTF-8 JSON object on stdin."""
+    if ctx.invoked_subcommand is not None:
+        return
+    _run_report_command(create_report)
+
+
+@report_issue_app.command("add")
+def report_issue_add() -> None:
+    """Append an update to an existing local bug report from stdin JSON."""
+    _run_report_command(add_report_update)
 
 
 @app.command()

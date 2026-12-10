@@ -221,8 +221,66 @@ The stdio server inherits the host application's permissions and environment. It
 
 On `resume`, send the same browser options again for the new round. Read `browser_test.attempts` for each attempt's exit code, log, and traces. A cancelled task can keep local artifacts from its completed attempts. Exit codes and failure diagnostics are the same as on the CLI: [Browser test results](cli.md#browser-test-results).
 
+## Report a Drydock issue
+
+Use the foreground tools `report_issue` (create) and `add_issue_update` (append). Both return directly without MCP Tasks negotiation or a task handle, accept top-level named fields (no wrapper object), and work even when no native worker is installed or enabled.
+
+Pass all four questions to `report_issue`:
+
+```json
+{
+  "what_happened": "Worker reported passing tests, but the result listed no test artifact.",
+  "impact": "Could not verify the test claim without re-running.",
+  "action_taken": "Recorded the gap before re-running tests on the host.",
+  "evidence_location": {
+    "backend": "claude",
+    "session_id": "7bd743e7-c4a3-425c-9d0d-87cf5f6737a0",
+    "reference": "Round 1 answer claimed pytest passed; no artifact path listed."
+  }
+}
+```
+
+When a round failed before obtaining a native session, pass this nested `evidence_location` object inside `report_issue` (explicit `null` for `session_id` with a required `reference`):
+
+```json
+{
+  "evidence_location": {
+    "backend": "codex",
+    "session_id": null,
+    "reference": "Dispatch failed before session creation; check the error detail."
+  }
+}
+```
+
+Append follow-up findings with `add_issue_update`, supplying the `report_id` returned in `structuredContent.report_id` and at least one updated question. Omit unchanged questions instead of passing `null`:
+
+```json
+{
+  "report_id": "<report_id from report_issue>",
+  "action_taken": "Re-ran the same test outside the worker and it passed, narrowing the issue to the worker environment."
+}
+```
+
+To append to an MCP-created report from the CLI on the same OS account, set `report_id` from the MCP receipt (either directly or by extracting it from the saved receipt JSON) and pipe the update to `dry-worker report-issue add`:
+
+```sh
+report_id="<report_id from report_issue structuredContent>"
+python3 -c 'import json, sys; print(json.dumps({"report_id": sys.argv[1], "action_taken": "Re-ran the same test outside the worker and it passed, narrowing the issue to the worker environment."}))' "$report_id" |
+  dry-worker report-issue add
+```
+
+If `report_issue` fails with `isError: true` and `error.code: "invalid_report"` (for example missing `impact` and `evidence_location.session_id`), fix every listed path in `error.fields` and call `report_issue` again with the complete arguments.
+
+### Report receipts and errors
+
+- **Success:** `isError` is `false` and `structuredContent` holds `{"report_id": "...", "path": "/abs/path/..."}`. `report_id` identifies the local report; `session_id` identifies the worker session in the native harness.
+- **Failure:** `isError` is `true` and `structuredContent` holds `{"error": {"code": "...", "message": "...", "fields": [...]}}` with the same codes (`invalid_report`, `report_not_found`, `report_storage_failed`) and field paths as [CLI report errors](cli.md#report-receipts-and-errors). When `invalid_report` returns multiple paths (for example `impact` and `evidence_location.session_id`), fix all of them and resubmit.
+
+Reports are stored under `~/.drydock-agents/bug-reports/YYYY-MM/<report_id>.md` (UTC creation month, owner-only `0700`/`0600`) and kept until the user manually deletes them. Include concise summaries and local evidence clues without pasting credentials; original log lifecycles belong to their sources. If a reply is lost after submission, check the local report before resubmitting to avoid duplicates.
+
 ## Older servers
 
+- A server without `report_issue` and `add_issue_update` does not support MCP issue reporting; use the CLI on a runner that includes `report-issue`.
 - A server without `get_worker_selection` and `configure_workers` publishes only `list_backends`, `start`, and `resume`. Use its `list_backends` directly.
 - A tool schema without `context` and `requirements` takes that information inside `task`.
 - A tool schema without `workspace_access` or `browser` does not support those options.

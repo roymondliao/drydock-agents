@@ -1,11 +1,11 @@
 ---
 name: dry-worker
-description: Delegates a task to a dry-mode worker, a fresh Claude Code, Codex, or agy (Antigravity) session started through Drydock with minimal custom context and tools, and resumes that worker for follow-ups. Use when the user asks to delegate through Drydock or dry-worker, send work to Codex, Claude Code, or agy as a separate worker, get an independent second opinion, or ask the same worker a follow-up question. Inside a worker, do not use this skill; complete the assigned task directly.
+description: Delegates a task to a dry-mode worker, a fresh Claude Code, Codex, or agy (Antigravity) session started through Drydock with minimal custom context and tools, resumes that worker for follow-ups, and records or updates local Drydock bug reports. Use when the user asks to delegate through Drydock or dry-worker, send work to Codex, Claude Code, or agy as a separate worker, get an independent second opinion, ask the same worker a follow-up question, or report or append to a Drydock issue. Inside a worker, do not use this skill; complete the assigned task directly.
 ---
 
 # Delegate a task with Drydock
 
-Run this workflow from the main agent. For a follow-up to an existing worker, go to [Resume a worker](#resume-a-worker).
+Run this workflow from the main agent. For a follow-up to an existing worker, go to [Resume a worker](#resume-a-worker). To file or update a local Drydock bug report without dispatching a worker, go to [Report a Drydock issue](#report-a-drydock-issue).
 
 This page covers the flow, the available features, and when to use them. The manual for the chosen dispatch path covers how to call each step, the details to get right, and how to read the result.
 
@@ -87,3 +87,17 @@ For a request such as "ask the same worker which design is easier to test", use 
 - this round's options and optional features. Earlier grants do not carry over, and omitted workspace access falls back to the backend's baseline permissions.
 
 When correcting an answer, name the specific gap and what would resolve it.
+
+## Report a Drydock issue
+
+When you observe a concrete Drydock problem during dispatch or evaluation (including after a `completed` round, or when a round fails before creating a session), you can record a local bug report and append follow-up findings to the same report.
+
+- **How to call:** [CLI](reference/cli.md#report-a-drydock-issue) · [MCP](reference/mcp.md#report-a-drydock-issue). Both paths write to the same account store and accept each other's `report_id`. Reporting works even when no native worker is installed or enabled.
+- **Four required questions:**
+  1. `what_happened`: observable symptoms, expected vs. actual behavior, and known trigger steps.
+  2. `impact`: which work was affected.
+  3. `action_taken`: what you did and observed, or note that no action has been taken yet.
+  4. `evidence_location`: the `backend`, the native `session_id` from the round result (or explicit `null` with a `reference` explaining why no session was obtained), and optional `reference` clues such as round number, timestamp, keywords, or local log/artifact paths.
+- **IDs and boundaries:** `report_id` identifies the bug report for later updates; `session_id` identifies the worker session in the native harness. Summarize symptoms and cite local paths instead of pasting credentials or full tool dumps, because free-form reports are not automatically redacted. Drydock stores paths as text only and does not copy or extend the retention of native logs or artifacts.
+- **Storage and retries:** reports are saved under `~/.drydock-agents/bug-reports/YYYY-MM/<report_id>.md` (by UTC creation month) and kept until the user manually deletes them. If a reply is lost after submission, check that directory before resubmitting to avoid duplicate reports or updates.
+- **When to file:** the create and update operations are ready whenever the user asks to report an issue or a concrete Drydock problem needs tracking; a fixed rule for when to proactively remind the user to file reports is not yet defined.
