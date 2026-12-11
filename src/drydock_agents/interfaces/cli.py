@@ -429,10 +429,15 @@ def _run_round(
 
         loop.add_signal_handler(signal.SIGTERM, on_terminate)
         try:
-            return await runner.run(
-                request,
-                on_backend_selected=report_backend if progress or not as_json else None,
-            )
+            try:
+                return await runner.run(
+                    request,
+                    on_backend_selected=report_backend
+                    if progress or not as_json
+                    else None,
+                )
+            finally:
+                await runner.stop_retention()
         except asyncio.CancelledError:
             if terminated:
                 raise typer.Exit(128 + signal.SIGTERM) from None

@@ -562,17 +562,17 @@ async def test_agy_prepare_command_web_false_preflight_blocks_before_permissions
         assert "1.5.x" in err.message and "1.5.x" in err.remedy
         assert "dry-worker init" not in err.remedy and "web=true" not in err.remedy
 
-    # 6. Unverified platform (linux) even with 1.5.28 and a valid hook -> rejected before permissions.
+    # 6. Unverified platform (freebsd) even with 1.5.28 and a valid hook -> rejected before permissions.
     target.unlink()
     install_web_hook(profile)
-    monkeypatch.setattr(agy_hooks, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(agy_hooks, "sys", SimpleNamespace(platform="freebsd"))
     with pytest.raises(WorkerError) as exc_info:
         await adapter.prepare_command(
             _task(version="1.5.28", config_dir=str(profile)), tmp_path
         )
     err = exc_info.value.error
     assert err.code == "configuration_invalid"
-    assert "linux" in err.message and "1.5.28" in err.message
+    assert "freebsd" in err.message and "1.5.28" in err.message
     assert "1.5.x" in err.remedy and "dry-worker init" not in err.remedy
 
     # 7. Explicit web=True succeeds on an old profile (no hook) and unverified version/platform.

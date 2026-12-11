@@ -16,9 +16,10 @@ from drydock_agents.core.schemas import Status, TaskResult, WorkspaceAccess
     ],
 )
 @pytest.mark.parametrize("feature", FEATURES)
-def test_supported_minors_accept_every_patch(backend, versions, feature):
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_supported_minors_accept_every_patch(backend, versions, feature, platform):
     for version in versions:
-        assert supports(backend, feature, version, platform="darwin")
+        assert supports(backend, feature, version, platform=platform)
 
 
 @pytest.mark.parametrize(
@@ -51,7 +52,7 @@ def test_unknown_version_cannot_bypass_gates(version, feature):
 @pytest.mark.parametrize(
     "backend,version", [("codex", "0.174.0"), ("agy", "1.5.24"), ("claude", "2.1.336")]
 )
-@pytest.mark.parametrize("platform", ["linux", "win32"])
+@pytest.mark.parametrize("platform", ["freebsd", "win32"])
 def test_browser_still_requires_supported_platform(backend, version, platform):
     assert not supports(backend, "browser", version, platform=platform)
     assert supports(backend, "workspace_access", version, platform=platform)

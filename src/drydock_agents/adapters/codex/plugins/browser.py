@@ -26,7 +26,7 @@ def require_browser_version(task: TaskResult) -> None:
             task,
             f"Codex {task.version or 'version unknown'} on {sys.platform} "
             f"is outside the browser support policy. "
-            f"Supported versions on macOS: {supported_versions('codex', 'browser')}.",
+            f"Supported versions on macOS and Linux: {supported_versions('codex', 'browser')}.",
         )
 
 

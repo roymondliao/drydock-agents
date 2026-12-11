@@ -1,10 +1,8 @@
 import json
 import re
 import shlex
-from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 
 import pytest
 
@@ -25,15 +23,7 @@ LOCAL_VERSIONS = {"codex": "0.174.0", "claude": "2.1.336", "agy": "1.5.24"}
 
 
 @pytest.fixture
-def browser_paths(monkeypatch):
-    for module in (
-        "drydock_agents.adapters.codex.plugins.browser",
-        "drydock_agents.adapters.claude.plugins.browser",
-        "drydock_agents.adapters.agy.plugins.browser",
-    ):
-        monkeypatch.setattr(
-            import_module(module), "sys", SimpleNamespace(platform="darwin")
-        )
+def browser_paths():
     with TemporaryDirectory(prefix=".browser-policy-", dir=Path.cwd()) as path:
         root = Path(path).resolve()
         cwd, worktree, zone, profile = (

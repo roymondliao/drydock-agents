@@ -87,7 +87,7 @@ def browser_settings(
             task,
             f"Claude Code {task.version or 'version unknown'} on {sys.platform} "
             f"is outside the browser support policy. "
-            f"Supported versions on macOS: {supported_versions('claude', 'browser')}.",
+            f"Supported versions on macOS and Linux: {supported_versions('claude', 'browser')}.",
         )
     path = str(binding.launcher)
     if any(not char.isprintable() or char in BASH_RULE_METACHARACTERS for char in path):

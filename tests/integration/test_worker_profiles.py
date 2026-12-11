@@ -16,13 +16,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import AsyncExitStack
 from importlib.resources import files
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from tasks_stdio import mcp_stdio
 
 from drydock_agents.adapters import BACKENDS
-from drydock_agents.adapters.agy import hooks as agy_hooks
 from drydock_agents.adapters.agy.hooks import install_web_hook
 from drydock_agents.core.runner import Runner
 from drydock_agents.core.schemas import StartRequest, Status
@@ -65,8 +63,6 @@ def profile_workers(fixture_env, account_profiles, monkeypatch):
         monkeypatch.setenv(key, "synthetic-ambient")
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid")
     monkeypatch.setenv("FIXTURE_TRACE", str(trace))
-    monkeypatch.setenv("FIXTURE_AGY_WEB_HOOK_PLATFORM", "darwin")
-    monkeypatch.setattr(agy_hooks, "sys", SimpleNamespace(platform="darwin"))
     return account_profiles
 
 
