@@ -16,6 +16,7 @@ import pytest
 
 from drydock_agents.adapters import BACKENDS
 from drydock_agents.adapters.agy import adapter, workspace_access
+from drydock_agents.adapters.agy.hooks import install_web_hook
 from drydock_agents.core import runner as runner_module
 from drydock_agents.core.runner import Runner
 from drydock_agents.core.schemas import (
@@ -156,6 +157,7 @@ async def test_agy_native_workspace_scope_replacement(account_profiles, monkeypa
         global_read.mkdir()
         (global_read / "evidence").write_text("PREEXISTING_GLOBAL_ALLOW")
         protected = a / "deny-file"
+        install_web_hook(account_profiles / "agy")
         config = account_profiles / "agy" / ".gemini/antigravity-cli/settings.json"
         config.parent.mkdir(parents=True)
         content = json.dumps(

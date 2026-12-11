@@ -16,11 +16,14 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import AsyncExitStack
 from importlib.resources import files
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from tasks_stdio import mcp_stdio
 
 from drydock_agents.adapters import BACKENDS
+from drydock_agents.adapters.agy import hooks as agy_hooks
+from drydock_agents.adapters.agy.hooks import install_web_hook
 from drydock_agents.core.runner import Runner
 from drydock_agents.core.schemas import StartRequest, Status
 from drydock_agents.core.settings import DefaultEdits, Settings, update_enabled_backends
@@ -62,16 +65,21 @@ def profile_workers(fixture_env, account_profiles, monkeypatch):
         monkeypatch.setenv(key, "synthetic-ambient")
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid")
     monkeypatch.setenv("FIXTURE_TRACE", str(trace))
+    monkeypatch.setenv("FIXTURE_AGY_WEB_HOOK_PLATFORM", "darwin")
+    monkeypatch.setattr(agy_hooks, "sys", SimpleNamespace(platform="darwin"))
     return account_profiles
 
 
 def run_cli(fixture_entry, cwd, operation, **request):
     prompt = request.pop("task")
-    args = (
-        item
-        for key, value in request.items()
-        for item in ("--" + key.replace("_", "-"), value)
-    )
+    args: list[str] = []
+    for key, value in request.items():
+        flag = "--" + key.replace("_", "-")
+        if isinstance(value, bool):
+            if value:
+                args.append(flag)
+        else:
+            args.extend((flag, value))
     output = subprocess.run(
         [*fixture_entry, operation, "--json", *args],
         cwd=cwd,
@@ -96,6 +104,8 @@ async def test_profiles_cross_entry_from_different_host_cwds(
     fixture_entry,
     backend,
 ):
+    if backend == "agy":
+        install_web_hook(profile_workers / "agy")
     first_cwd, second_cwd = fixture_env / "cli-cwd", fixture_env / "mcp-cwd"
     first_cwd.mkdir()
     second_cwd.mkdir()
@@ -146,6 +156,7 @@ async def test_profiles_cross_entry_from_different_host_cwds(
 async def test_parallel_backends_keep_separate_child_profiles(
     fixture_env, profile_workers, monkeypatch
 ):
+    install_web_hook(profile_workers / "agy")
     barrier = fixture_env / "barrier"
     barrier.mkdir()
     monkeypatch.setenv("FIXTURE_PROFILE_BARRIER", str(barrier))
@@ -188,6 +199,8 @@ async def test_profile_failure_agrees_across_cli_and_mcp(
     if condition == "inaccessible":
         profile.chmod(0o600)
     if condition == "expired":
+        if backend == "agy":
+            install_web_hook(profile)
         monkeypatch.setenv("FIXTURE_EXPIRED", "1")
     if condition == "plain_401":
         monkeypatch.setenv("FIXTURE_PLAIN_401", "1")
@@ -675,16 +688,25 @@ async def test_mcp_env_only_prepares_profile_without_interaction_or_writeback(
         listing = await mcp_backends(mcp)
         assert listing["agy"]["available"] and not listing["claude"]["enabled"]
         assert not profile.exists() and not path.exists()
-        failure = await mcp_round(mcp, "start", backend="agy", task="await setup")
+        failure = await mcp_round(
+            mcp, "start", backend="agy", task="await setup", web=True
+        )
         assert failure["error"]["code"] == "authentication_failed", failure
         assert "dry-worker init" in failure["error"]["remedy"]
         assert profile.stat().st_mode & 0o777 == 0o700
         assert not path.exists()
         (profile / "fixture-auth").touch()
-        result = await mcp_round(mcp, "start", backend="agy", task="authorized fixture")
+        result = await mcp_round(
+            mcp, "start", backend="agy", task="authorized fixture", web=True
+        )
         assert result["status"] == "completed", result
     code, resumed = run_cli(
-        fixture_entry, fixture_env, "resume", **binding(result), task="legacy CLI"
+        fixture_entry,
+        fixture_env,
+        "resume",
+        **binding(result),
+        task="legacy CLI",
+        web=True,
     )
     assert code == 0 and binding(resumed) == binding(result)
     assert not path.exists()
@@ -1014,6 +1036,8 @@ def test_concurrent_init_merges_independent_default_edits(
 async def test_round_defaults_use_native_argv_and_reload_after_manual_edit(
     backend, fixture_entry, fixture_env, profile_workers, monkeypatch
 ):
+    if backend == "agy":
+        install_web_hook(profile_workers / "agy")
     monkeypatch.setenv("FIXTURE_RECORD_ARGV", "1")
     monkeypatch.setenv("DRY_WORKER_BACKENDS", backend)
     path = profile_workers / "config.toml"
@@ -1148,8 +1172,11 @@ def progress_gate(fixture_env, profile_workers, monkeypatch):
 async def test_cli_backend_progress_while_workers_are_running(
     fixture_entry,
     fixture_env,
+    account_profiles,
     progress_gate,
 ):
+    install_web_hook(account_profiles / "agy")
+
     async def launch(stack, operation, backend, *args):
         child = await asyncio.create_subprocess_exec(
             *fixture_entry,
@@ -1204,9 +1231,9 @@ async def test_cli_backend_progress_while_workers_are_running(
             assert b"Backend:" not in text
             payload, errors = await agy.communicate()
             assert agy.returncode == 0
-            assert b"worker_warning" in errors and b"Backend:" not in errors
+            assert errors == b""
         initial = json.loads(payload)
-        assert initial["backend"] == "agy"
+        assert initial["backend"] == "agy" and initial["warnings"] == []
         for suffix in ("ready", "release"):
             (progress_gate / f"agy.{suffix}").unlink()
         resume = await launch(
@@ -1225,8 +1252,10 @@ async def test_cli_backend_progress_while_workers_are_running(
         async with asyncio.timeout(10):
             payload, errors = await resume.communicate()
         assert resume.returncode == 0
-        assert b"worker_warning" in errors and b"Backend:" not in errors
-        assert binding(json.loads(payload)) == binding(initial)
+        assert errors == b""
+        resumed_payload = json.loads(payload)
+        assert resumed_payload["warnings"] == []
+        assert binding(resumed_payload) == binding(initial)
 
 
 @pytest.mark.asyncio

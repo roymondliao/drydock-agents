@@ -1,12 +1,20 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from drydock_agents.adapters.agy import AgyAdapter, workspace_access
+from drydock_agents.adapters.agy import AgyAdapter, hooks as agy_hooks, workspace_access
+from drydock_agents.adapters.agy.hooks import (
+    HOOK_GROUP_NAME,
+    hooks_path,
+    install_web_hook,
+    load_packaged_web_hook,
+)
 from drydock_agents.adapters.agy.workspace_access import _global_rules
 from drydock_agents.core.adapter import Output
 from drydock_agents.core.errors import WorkerError
+from drydock_agents.core.execution import command_environment
 from drydock_agents.core.schemas import (
     Status,
     TaskResult,
@@ -65,8 +73,9 @@ def test_agy_native_command_options_and_input(web):
     adapter = AgyAdapter()
     cwd = Path("/test/work")
     first, info = adapter.command(_task(web=web, model="new-model", effort="high"), cwd)
+    expected_env = {"DRY_WORKER_DEPTH": "1", "DRY_WORKER_WEB": "1" if web else "0"}
     assert first.cwd == cwd
-    assert first.env_overrides == {"DRY_WORKER_DEPTH": "1"}
+    assert first.env_overrides == expected_env
     assert "--disable-slash-commands" in first.argv
     assert "--input-format" in first.argv and "--output-format" in first.argv
     assert "-p" not in first.argv and "--sandbox" not in first.argv
@@ -90,8 +99,10 @@ def test_agy_native_command_options_and_input(web):
         assert command.session_file_index is None
         assert json.loads(command.session_file[1]) == {"permissions": {"deny": deny}}
         assert command.cwd == cwd
-        assert command.env_overrides == {"DRY_WORKER_DEPTH": "1"}
-        assert summary["web"] is web and summary["web_search"] == "native"
+        assert command.env_overrides == expected_env
+        assert summary["web"] is web and summary["web_search"] == (
+            "native" if web else "deny_by_hook"
+        )
         assert summary["web_url_access"] == ("native" if web else "deny")
         assert summary["context_filter"] == "partial"
     assert resumed.argv[-2:] == ("--conversation", SESSION)
@@ -223,16 +234,10 @@ def test_agy_reports_explicit_denial_and_keeps_the_final_answer(web):
     assert result.model is None and result.usage == Usage(
         session=UsageCounts(input_tokens=120, cached_input_tokens=20, output_tokens=7)
     )
-    warning, *web_warnings = result.warnings
+    (warning,) = result.warnings
     assert warning.code == "tool_permission_denied"
     assert "write_file" in warning.message
     assert warning.detail == f"write_file {GIT_EXCLUDE}: {RULE_DENIAL}"
-    if web:
-        assert not web_warnings
-    else:
-        (search_warning,) = web_warnings
-        assert search_warning.code == "worker_warning"
-        assert "search_web" in search_warning.message
 
 
 def test_agy_reports_a_round_ended_by_a_headless_permission_ask():
@@ -269,17 +274,18 @@ def test_agy_reports_a_round_ended_by_a_headless_permission_ask():
     assert "circumvent" not in detail
     assert result.response == "Reading the note first."
     assert result.session_id == SESSION
-    (warning, _search) = result.warnings
+    (warning,) = result.warnings
     assert warning.code == "tool_permission_denied"
     assert warning.detail and OUTSIDE in warning.detail
 
 
-def test_agy_separates_sandbox_failures_from_permission_denials():
+@pytest.mark.parametrize("web", (False, True))
+def test_agy_separates_sandbox_failures_from_permission_denials(web):
     command = "git -C /test/checkout status"
     step = _tool_step(
         2, "run_command", "DONE", {"CommandLine": command}, output=SANDBOX_OUTPUT
     )
-    result = AgyAdapter().parse(_output(_init(), step, _result()), _task(web=True))
+    result = AgyAdapter().parse(_output(_init(), step, _result()), _task(web=web))
     assert result.error is None
     (warning,) = result.warnings
     assert warning.code == "sandbox_error"
@@ -410,16 +416,257 @@ async def test_agy_permissions_preserves_native_failure_evidence(monkeypatch, tm
     async def run_process(command):
         return next(outputs)
 
+    profile = (tmp_path / "agy-profile").resolve()
+    profile.mkdir(mode=0o700)
+    install_web_hook(profile)
+    monkeypatch.setattr(agy_hooks, "sys", SimpleNamespace(platform="darwin"))
     monkeypatch.setattr(workspace_access, "run_process", run_process)
     for code, detail in (
         ("authentication_failed", "Authentication required"),
         ("worker_start_failed", blocked),
     ):
         with pytest.raises(WorkerError) as rejected:
-            await AgyAdapter().prepare_command(_task(), tmp_path)
+            await AgyAdapter().prepare_command(
+                _task(version="1.5.28", config_dir=str(profile)), tmp_path
+            )
         assert rejected.value.error.code == code
         assert rejected.value.error.detail == detail
         assert (
             "permission to access the native agy profile"
             not in rejected.value.error.remedy
         )
+
+
+@pytest.mark.parametrize(
+    ("parent_env", "round_web", "expected"),
+    [
+        ("1", False, "0"),
+        ("0", True, "1"),
+        (None, False, "0"),
+        (None, True, "1"),
+    ],
+)
+def test_agy_command_environment_overrides_parent_web_env_on_start_and_resume(
+    monkeypatch, parent_env, round_web, expected
+):
+    if parent_env is None:
+        monkeypatch.delenv("DRY_WORKER_WEB", raising=False)
+    else:
+        monkeypatch.setenv("DRY_WORKER_WEB", parent_env)
+
+    adapter = AgyAdapter()
+    cwd = Path("/test/work")
+    for session_id in (None, SESSION):
+        command, summary = adapter.command(
+            _task(web=round_web), cwd, session_id=session_id
+        )
+        env = command_environment(command)
+        assert env is not None
+        assert env["DRY_WORKER_WEB"] == expected
+        assert env["DRY_WORKER_DEPTH"] == "1"
+        assert summary["web"] is round_web
+        assert summary["web_url_access"] == ("native" if round_web else "deny")
+        assert summary["web_search"] == ("native" if round_web else "deny_by_hook")
+        assert summary["context_filter"] == "partial"
+
+
+@pytest.mark.asyncio
+async def test_agy_prepare_command_web_false_preflight_blocks_before_permissions_query(
+    monkeypatch, tmp_path
+):
+    adapter = AgyAdapter()
+    profile = (tmp_path / "agy-profile").resolve()
+    profile.mkdir(mode=0o700)
+    target = hooks_path(profile)
+
+    async def fail_if_queried(_command):
+        raise AssertionError("existing_permissions must not run before preflight")
+
+    monkeypatch.setattr(workspace_access, "run_process", fail_if_queried)
+    monkeypatch.setattr(agy_hooks, "sys", SimpleNamespace(platform="darwin"))
+
+    # 1. Missing hooks.json on old profile -> configuration_invalid, read-only (no .gemini created).
+    with pytest.raises(WorkerError) as exc_info:
+        await adapter.prepare_command(
+            _task(version="1.5.28", config_dir=str(profile)), tmp_path
+        )
+    err = exc_info.value.error
+    assert err.code == "configuration_invalid" and err.field == "web"
+    assert str(target) in err.message
+    assert "dry-worker init" in err.remedy and "skip login" in err.remedy.lower()
+    assert "web=true" not in err.remedy
+    assert not (profile / ".gemini").exists()
+
+    # 2. hooks.json without managed group -> configuration_invalid, file untouched.
+    target.parent.mkdir(mode=0o700, parents=True)
+    other_only = b'{"user-hook": {"enabled": true}}\n'
+    target.write_bytes(other_only)
+    snap = (target.read_bytes(), target.lstat().st_ino, target.lstat().st_mtime_ns)
+    with pytest.raises(WorkerError) as exc_info:
+        await adapter.prepare_command(
+            _task(version="1.5.28", config_dir=str(profile)), tmp_path
+        )
+    assert exc_info.value.error.code == "configuration_invalid"
+    assert "dry-worker init" in exc_info.value.error.remedy
+    assert (
+        target.read_bytes(),
+        target.lstat().st_ino,
+        target.lstat().st_mtime_ns,
+    ) == snap
+
+    # 3. Disabled and modified managed hook group -> conflict diagnostic, file untouched.
+    group_name, group = load_packaged_web_hook()
+    for variant, expect_disabled in (
+        ({**group, "enabled": False}, True),
+        ({**group, "extra": True}, False),
+    ):
+        raw = json.dumps({group_name: variant}).encode("utf-8")
+        target.write_bytes(raw)
+        snap = (target.read_bytes(), target.lstat().st_ino, target.lstat().st_mtime_ns)
+        with pytest.raises(WorkerError) as exc_info:
+            await adapter.prepare_command(
+                _task(version="1.5.28", config_dir=str(profile)), tmp_path
+            )
+        err = exc_info.value.error
+        assert err.code == "configuration_invalid"
+        assert str(target) in err.message and "conflict" in err.remedy.lower()
+        if expect_disabled:
+            assert "disabled" in err.message.lower()
+        assert (
+            target.read_bytes(),
+            target.lstat().st_ino,
+            target.lstat().st_mtime_ns,
+        ) == snap
+
+    # 4. Corrupt JSON -> configuration_invalid without echoing file content.
+    secret = "DO_NOT_ECHO_PREFLIGHT_SECRET"
+    target.write_bytes(f'{{"broken": "{secret}"'.encode())
+    with pytest.raises(WorkerError) as exc_info:
+        await adapter.prepare_command(
+            _task(version="1.5.28", config_dir=str(profile)), tmp_path
+        )
+    err = exc_info.value.error
+    assert err.code == "configuration_invalid"
+    assert secret not in err.message and secret not in err.remedy
+    assert secret not in (err.detail or "")
+
+    # 5. Unsupported or unknown versions -> version diagnostic before disk.
+    for bad_version in ("1.4.27", "1.6.0", None):
+        with pytest.raises(WorkerError) as exc_info:
+            await adapter.prepare_command(
+                _task(version=bad_version, config_dir=str(profile)), tmp_path
+            )
+        err = exc_info.value.error
+        assert err.code == "configuration_invalid"
+        assert (bad_version or "version unknown") in err.message
+        assert "1.5.x" in err.message and "1.5.x" in err.remedy
+        assert "dry-worker init" not in err.remedy and "web=true" not in err.remedy
+
+    # 6. Unverified platform (linux) even with 1.5.28 and a valid hook -> rejected before permissions.
+    target.unlink()
+    install_web_hook(profile)
+    monkeypatch.setattr(agy_hooks, "sys", SimpleNamespace(platform="linux"))
+    with pytest.raises(WorkerError) as exc_info:
+        await adapter.prepare_command(
+            _task(version="1.5.28", config_dir=str(profile)), tmp_path
+        )
+    err = exc_info.value.error
+    assert err.code == "configuration_invalid"
+    assert "linux" in err.message and "1.5.28" in err.message
+    assert "1.5.x" in err.remedy and "dry-worker init" not in err.remedy
+
+    # 7. Explicit web=True succeeds on an old profile (no hook) and unverified version/platform.
+    old_profile = (tmp_path / "old-profile").resolve()
+    old_profile.mkdir(mode=0o700)
+    permissions_reply = json.dumps(
+        {
+            "status": "SUCCESS",
+            "command": {
+                "name": "permissions",
+                "data": {
+                    "permissions": [{"scope": "global", "deny": ["command(user-deny)"]}]
+                },
+            },
+        }
+    ).encode()
+
+    async def fake_permissions(_command):
+        return Output(permissions_reply, b"", 0)
+
+    monkeypatch.setattr(workspace_access, "run_process", fake_permissions)
+    command, summary = await adapter.prepare_command(
+        _task(web=True, version="1.5.24", config_dir=str(old_profile)), tmp_path
+    )
+    assert command.session_file is not None
+    assert json.loads(command.session_file[1]) == {
+        "permissions": {"deny": ["command(user-deny)", "mcp(*)"]}
+    }
+    assert command.env_overrides is not None
+    assert command.env_overrides["DRY_WORKER_WEB"] == "1"
+    assert summary["web"] is True and summary["web_search"] == "native"
+    assert summary["web_url_access"] == "native"
+    assert summary["context_filter"] == "partial"
+    assert not (old_profile / ".gemini").exists()
+
+
+@pytest.mark.asyncio
+async def test_agy_prepare_command_merges_denies_and_never_modifies_hook_or_lock(
+    monkeypatch, tmp_path
+):
+    profile = (tmp_path / "agy-profile").resolve()
+    profile.mkdir(mode=0o700)
+    target = install_web_hook(profile)
+    lock_file = profile / ".drydock-hooks.lock"
+    if lock_file.exists():
+        lock_file.unlink()
+    before = (target.read_bytes(), target.lstat().st_ino, target.lstat().st_mtime_ns)
+
+    permissions_reply = json.dumps(
+        {
+            "status": "SUCCESS",
+            "command": {
+                "name": "permissions",
+                "data": {
+                    "permissions": [
+                        {
+                            "scope": "global",
+                            "deny": ["command(user-deny)", "write_file(/secret)"],
+                        }
+                    ]
+                },
+            },
+        }
+    ).encode()
+
+    async def fake_permissions(_command):
+        return Output(permissions_reply, b"", 0)
+
+    monkeypatch.setattr(agy_hooks, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(workspace_access, "run_process", fake_permissions)
+    adapter = AgyAdapter()
+
+    for web in (False, True):
+        for session_id in (None, SESSION):
+            command, summary = await adapter.prepare_command(
+                _task(web=web, version="1.5.28", config_dir=str(profile)),
+                tmp_path,
+                session_id=session_id,
+            )
+            assert command.session_file is not None
+            expected_deny = ["command(user-deny)", "write_file(/secret)", "mcp(*)"]
+            if not web:
+                expected_deny += ["read_url(*)", "execute_url(*)"]
+            assert json.loads(command.session_file[1]) == {
+                "permissions": {"deny": expected_deny}
+            }
+            assert summary["context_filter"] == "partial"
+            assert summary["web_search"] == ("native" if web else "deny_by_hook")
+            assert summary["web_url_access"] == ("native" if web else "deny")
+
+    assert (
+        target.read_bytes(),
+        target.lstat().st_ino,
+        target.lstat().st_mtime_ns,
+    ) == before
+    assert not lock_file.exists()
+    assert HOOK_GROUP_NAME in json.loads(target.read_text(encoding="utf-8"))

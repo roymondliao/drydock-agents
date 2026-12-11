@@ -3,8 +3,10 @@
 import os
 from contextlib import ExitStack
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
+from drydock_agents.adapters.agy import hooks as agy_hooks
 from drydock_agents.core import profiles
 from drydock_agents.core.runner import Runner
 from drydock_agents.interfaces import init_ui
@@ -20,6 +22,10 @@ def main() -> None:
                 return_value=Path(os.environ["FIXTURE_ACCOUNT_HOME"]),
             )
         )
+        if agy_platform := os.environ.get("FIXTURE_AGY_WEB_HOOK_PLATFORM"):
+            hooks.enter_context(
+                patch.object(agy_hooks, "sys", SimpleNamespace(platform=agy_platform))
+            )
         if os.environ.get("FIXTURE_BROWSER_MODULES"):
             from browser_dispatch import install
 

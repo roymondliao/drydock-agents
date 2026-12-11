@@ -2,7 +2,6 @@ import re
 from dataclasses import dataclass
 
 from drydock_agents.adapters.agy.error_handler import failure_detail, native_error
-from drydock_agents.adapters.agy.plugins.web import search_warning
 from drydock_agents.adapters.agy.protocol import conversation_id, decode_event
 from drydock_agents.adapters.agy.usage import native_usage
 from drydock_agents.core.adapter import Output, WorkerResult
@@ -170,8 +169,6 @@ def parse_stream_result(output: Output, task: TaskResult) -> WorkerResult:
     elif not final_id or conflicting_ids:
         error = diagnostic("session_unavailable")
 
-    if session_id and (result or partial) and not task.web:
-        warnings.append(search_warning())
     model = result.get("model")
     return WorkerResult(
         response=response

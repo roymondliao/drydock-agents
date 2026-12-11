@@ -55,7 +55,9 @@ else:
     raise AssertionError("child has a controlling terminal")
 
 if args == ["--version"]:
-    print("1.2.3")
+    print(
+        os.environ.get("FIXTURE_AGY_VERSION", "1.5.28") if backend == "agy" else "1.2.3"
+    )
     raise SystemExit(0)
 with open(os.environ["FIXTURE_TRACE"], "a") as trace:
     trace.write(backend + " " + args[0] + "\n")
@@ -122,6 +124,10 @@ if not resume:
     saved.write_text(json.dumps([session, prompt]))
 if os.getenv("FIXTURE_RECORD_ARGV"):
     Path("worker-argv.json").write_text(json.dumps(args))
+if os.getenv("FIXTURE_RECORD_ENV"):
+    Path("worker-env.json").write_text(
+        json.dumps({"DRY_WORKER_WEB": os.environ.get("DRY_WORKER_WEB")})
+    )
 if prompt == "hold defaults" and (gate := os.environ.get("FIXTURE_DEFAULTS_GATE")):
     gate = Path(gate)
     (gate / "ready").touch()
@@ -131,10 +137,10 @@ if prompt == "hold defaults" and (gate := os.environ.get("FIXTURE_DEFAULTS_GATE"
         time.sleep(0.02)
 if barrier := os.environ.get("FIXTURE_PROFILE_BARRIER"):
     barrier = Path(barrier)
-    (barrier / backend).touch()
+    (barrier / str(os.getpid())).touch()
     deadline = time.monotonic() + 5
     while len(list(barrier.iterdir())) < 2:
-        assert time.monotonic() < deadline, "worker did not overlap the other backend"
+        assert time.monotonic() < deadline, "worker did not overlap its peer"
         time.sleep(0.02)
 if gate := os.environ.get("FIXTURE_PROGRESS_GATE"):
     gate = Path(gate)

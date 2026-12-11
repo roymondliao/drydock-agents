@@ -14,7 +14,7 @@ dev = [
 
 [project]
 name = "drydock-agents"
-version = "0.7.0"
+version = "0.7.1"
 description = "Dispatch local dry-mode workers in private workspaces from the CLI or MCP"
 readme = "README.md"
 authors = [
@@ -33,7 +33,6 @@ dependencies = [
 
 [project.scripts]
 dry-worker = "drydock_agents.interfaces.cli:main"
-drydock-agents = "drydock_agents.interfaces.cli:main"
 
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"
