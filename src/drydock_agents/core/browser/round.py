@@ -212,16 +212,14 @@ class BrowserRound:
         profiles.private_directory(root, create=True)
         root = resolved
 
-        results = root / retention.RESULTS_DIR_NAME
+        results = root / "results"
         profiles.private_directory(results, create=True)
         self._results = results / self._name
         try:
             with (
                 retention.closing_fd(retention.open_browser_root(root)) as root_fd,
                 retention.closing_fd(
-                    retention.open_private_dir(
-                        root_fd, retention.RESULTS_DIR_NAME, create=False
-                    )
+                    retention.open_private_dir(root_fd, "results", create=False)
                 ) as results_fd,
             ):
                 self._retention = retention.publish_round(results_fd, self._round_id)

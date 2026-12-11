@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -20,9 +20,6 @@ from tasks_stdio import mcp_stdio
 
 from drydock_agents.core.browser import retention
 from drydock_agents.core.browser.retention import (
-    DELETING_DIR_NAME,
-    MAINTENANCE_DIR_NAME,
-    RESULTS_DIR_NAME,
     RETENTION_PERIOD_SECONDS,
     SCAN_BATCH_SIZE,
     SCAN_INTERVAL_SECONDS,
@@ -44,209 +41,11 @@ from drydock_agents.core.browser.retention import (
 pytestmark = pytest.mark.asyncio
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
-
-# Thin wrapper around tests/fixtures/cli_entry.py that injects deterministic clock,
-# scan outcome logging, SIGTERM observation, and optional batch barriers via env vars.
-_ACCEPTANCE_ENTRY = """
-import asyncio
-import json
-import os
-import signal
-import sys
-import time
-from pathlib import Path
-
-fixtures = os.environ["FIXTURE_BROWSER_MODULES"]
-if fixtures not in sys.path:
-    sys.path.insert(0, fixtures)
-
-from drydock_agents.core.browser import retention
-
-if fake_now := os.environ.get("ACCEPTANCE_NOW"):
-    fixed_now = int(fake_now)
-    retention.utc_now_seconds = lambda now=None: fixed_now
-    orig_init = retention.RetentionScanSession.__init__
-
-    def patched_init(self, root, **kwargs):
-        kwargs["now_fn"] = lambda: fixed_now
-        if batch_env := os.environ.get("ACCEPTANCE_BATCH_SIZE"):
-            kwargs["batch_size"] = int(batch_env)
-        if budget_env := os.environ.get("ACCEPTANCE_BUDGET_SECONDS"):
-            kwargs["budget_seconds"] = float(budget_env)
-        orig_init(self, root, **kwargs)
-
-    retention.RetentionScanSession.__init__ = patched_init
-
-if gate_env := os.environ.get("ACCEPTANCE_PAUSE_DIR"):
-    gate = Path(gate_env)
-    pause_after = int(os.environ.get("ACCEPTANCE_PAUSE_AT_BATCH", "1"))
-    real_step = retention.RetentionScanSession.step_batch
-    calls = [0]
-
-    def gated_step(self):
-        calls[0] += 1
-        num = calls[0]
-        if num == pause_after:
-            (gate / "scan-entered").touch()
-            deadline = time.monotonic() + 20
-            while not (gate / "scan-release").exists() and time.monotonic() < deadline:
-                if self._stop_event.is_set() and not (gate / "stop-observed").exists():
-                    (gate / "stop-observed").touch()
-                time.sleep(0.01)
-        return real_step(self)
-
-    retention.RetentionScanSession.step_batch = gated_step
-
-if outcome_log_env := os.environ.get("ACCEPTANCE_OUTCOME_LOG"):
-    outcome_log = Path(outcome_log_env)
-    real_close = retention.RetentionScanSession.close
-
-    def logged_close(self):
-        was_closed = self._closed
-        try:
-            real_close(self)
-        finally:
-            if not was_closed:
-                record = {
-                    "outcome": self.outcome,
-                    "batches_run": self.batches_run,
-                    "entries_processed": self.entries_processed,
-                }
-                with outcome_log.open("a", encoding="utf-8") as stream:
-                    stream.write(json.dumps(record) + "\\n")
-                    stream.flush()
-
-                if marker := os.environ.get("ACCEPTANCE_CLOSED"):
-                    Path(marker).touch()
-
-    retention.RetentionScanSession.close = logged_close
-
-if sigterm_marker_env := os.environ.get("ACCEPTANCE_SIGTERM_MARKER"):
-    from drydock_agents.core.runner import Runner
-    original_stop = Runner.stop_retention
-
-    async def observed_stop(self):
-        dispatch = asyncio.current_task()
-
-        async def notify_cancellation():
-            while not dispatch.cancelling():
-                await asyncio.sleep(0.005)
-            Path(sigterm_marker_env).touch()
-
-        monitor = asyncio.create_task(notify_cancellation())
-        try:
-            await original_stop(self)
-        finally:
-            monitor.cancel()
-            await asyncio.gather(monitor, return_exceptions=True)
-
-    Runner.stop_retention = observed_stop
-
-import cli_entry
-cli_entry.main()
-"""
-
-# Redirected test group script: spawns a child in the same PGID whose stdio is
-# redirected to /dev/null and keeps writing to DRY_WORKER_BROWSER_ARTIFACTS.
-_LIVE_GROUP_TEST_SCRIPT = r"""
-import json
-import os
-import subprocess
-import sys
-import time
-from pathlib import Path
-
-info_path = Path(sys.argv[1])
-stop_path = Path(sys.argv[2])
-artifacts = Path(os.environ["DRY_WORKER_BROWSER_ARTIFACTS"])
-live_log = artifacts / "live.log"
-
-child_code = (
-    "import sys, time\n"
-    "from pathlib import Path\n"
-    "log = Path(sys.argv[1])\n"
-    "stop = Path(sys.argv[2])\n"
-    "i = 0\n"
-    "while not stop.exists():\n"
-    "    with log.open('a', encoding='utf-8') as stream:\n"
-    "        stream.write(f'tick-{i}\\n')\n"
-    "        stream.flush()\n"
-    "    i += 1\n"
-    "    time.sleep(0.05)\n"
-)
-with open(os.devnull, "rb+") as devnull:
-    child = subprocess.Popen(
-        [sys.executable, "-c", child_code, str(live_log), str(stop_path)],
-        stdin=devnull,
-        stdout=devnull,
-        stderr=devnull,
-    )
-
-info_path.write_text(
-    json.dumps(
-        {
-            "leader_pid": os.getpid(),
-            "child_pid": child.pid,
-            "pgid": os.getpgrp(),
-            "artifacts": str(artifacts),
-            "live_log": str(live_log),
-        }
-    )
-)
-while not stop_path.exists():
-    time.sleep(0.05)
-child.wait(timeout=5)
-"""
+RETENTION_FIXTURES = FIXTURES / "retention"
 
 
 def _entry_argv() -> list[str]:
-    return [sys.executable, "-c", _ACCEPTANCE_ENTRY]
-
-
-def _make_worker_script(executables: Path) -> Path:
-    """Create a fast fake claude binary that invokes the round's browser launcher."""
-    worker_py = executables / "acc_claude.py"
-    worker_py.write_text(
-        """
-import json, os, subprocess, sys, time
-from pathlib import Path
-
-if sys.argv[1:] == ["--version"]:
-    print("2.1.332 (Fixture)")
-    sys.exit(0)
-
-_ = sys.stdin.read()
-if launcher := os.environ.get("FIXTURE_BROWSER_LAUNCHER"):
-    res = subprocess.run(["/bin/sh", launcher], capture_output=True, timeout=30)
-    if res.returncode != 0:
-        sys.exit(res.returncode)
-if wait_for := os.environ.get("ACCEPTANCE_WAIT_BEFORE_WORKER_DONE"):
-    gate = Path(wait_for)
-    deadline = time.monotonic() + 15
-    while not gate.exists() and time.monotonic() < deadline:
-        time.sleep(0.005)
-if done_marker := os.environ.get("ACCEPTANCE_WORKER_DONE"):
-    Path(done_marker).write_text(f"{os.getpid()}\\n")
-payload = {
-    "type": "result",
-    "subtype": "success",
-    "is_error": False,
-    "permission_denials": [],
-    "session_id": "7bd743e7-c4a3-425c-9d0d-87cf5f6737a0",
-    "result": "acceptance ok",
-    "structured_output": {"answer": "acceptance ok", "artifacts": []},
-}
-print(json.dumps(payload), flush=True)
-""",
-        encoding="utf-8",
-    )
-    claude = executables / "claude"
-    claude.write_text(
-        f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(worker_py))} "$@"\n',
-        encoding="utf-8",
-    )
-    claude.chmod(0o700)
-    return claude
+    return [sys.executable, str(RETENTION_FIXTURES / "acceptance_cli.py")]
 
 
 @pytest.fixture
@@ -254,7 +53,10 @@ def acceptance_env(tmp_path: Path):
     """Isolated temporary profile (disjoint from /tmp), two worktrees, and fake claude."""
     executables = tmp_path / "bin"
     executables.mkdir()
-    _make_worker_script(executables)
+    (executables / "python3").symlink_to(sys.executable)
+    claude = executables / "claude"
+    shutil.copyfile(RETENTION_FIXTURES / "worker.py", claude)
+    claude.chmod(0o700)
     settings = tmp_path / "settings.toml"
     settings.write_text(
         "max_workers = 1\n"
@@ -306,13 +108,11 @@ def _seed_finished_round(
     rid = uuid4().hex
     with (
         closing_fd(open_browser_root(browser_root)) as root_fd,
-        closing_fd(
-            open_private_dir(root_fd, RESULTS_DIR_NAME, create=True)
-        ) as results_fd,
+        closing_fd(open_private_dir(root_fd, "results", create=True)) as results_fd,
         publish_round(results_fd, rid) as handle,
     ):
         handle.mark_finished(finished_at)
-    r_dir = browser_root / RESULTS_DIR_NAME / round_dir_name(rid)
+    r_dir = browser_root / "results" / round_dir_name(rid)
     for rel, data in (extra_files or {}).items():
         target = r_dir / rel
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -325,7 +125,7 @@ def _read_scan_ts(browser_root: Path) -> int | None:
         with (
             closing_fd(open_browser_root(browser_root)) as root_fd,
             closing_fd(
-                open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=False)
+                open_private_dir(root_fd, ".retention", create=False)
             ) as retention_fd,
         ):
             state = read_scan_state(retention_fd)
@@ -425,7 +225,7 @@ async def test_two_worktrees_concurrent_cli_and_stdio_mcp_only_one_scans_and_wor
         "ACCEPTANCE_NOW": str(t_now),
         "ACCEPTANCE_OUTCOME_LOG": str(cli_log),
     }
-    pass_argv = [sys.executable, "-c", "print('pass')"]
+    pass_argv = ["/bin/echo", "pass"]
 
     async with mcp_stdio(_entry_argv(), repo_a, env=mcp_env) as mcp:
         # 1. MCP browser start on repo_a returns WHILE its scan holds scan.lock at batch 2.
@@ -480,8 +280,7 @@ async def test_sigkill_runner_with_live_redirected_group_preserves_then_observes
     repo_a: Path = acceptance_env["repo_a"]
     info_path = acceptance_env["tmp"] / "live-group.json"
     stop_path = acceptance_env["tmp"] / "stop-group"
-    live_script = acceptance_env["tmp"] / "live_group.py"
-    live_script.write_text(_LIVE_GROUP_TEST_SCRIPT, encoding="utf-8")
+    live_script = RETENTION_FIXTURES / "live_group.py"
     outcomes_log = acceptance_env["tmp"] / "sigkill-outcomes.jsonl"
 
     # Seed an initial recent scan so the doomed runner itself doesn't trigger a scan.
@@ -489,7 +288,7 @@ async def test_sigkill_runner_with_live_redirected_group_preserves_then_observes
     with (
         closing_fd(open_browser_root(browser_root)) as root_fd,
         closing_fd(
-            open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=True)
+            open_private_dir(root_fd, ".retention", create=True)
         ) as retention_fd,
     ):
         write_scan_state(retention_fd, ScanState(last_scan_finished_at=t0))
@@ -546,7 +345,7 @@ async def test_sigkill_runner_with_live_redirected_group_preserves_then_observes
             await asyncio.sleep(0.05)
         assert live_log.stat().st_size > size_after_kill
 
-        pass_argv = [sys.executable, "-c", "print('ok')"]
+        pass_argv = ["/bin/echo", "ok"]
 
         def run_scan_at(ts: int) -> None:
             res = _run_cli_browser(
@@ -570,9 +369,7 @@ async def test_sigkill_runner_with_live_redirected_group_preserves_then_observes
         assert channel_dir.exists()
         with (
             closing_fd(open_browser_root(browser_root)) as root_fd,
-            closing_fd(
-                open_private_dir(root_fd, RESULTS_DIR_NAME, create=False)
-            ) as res_fd,
+            closing_fd(open_private_dir(root_fd, "results", create=False)) as res_fd,
             closing_fd(open_existing_dir(res_fd, round_dir.name)) as r_fd,
         ):
             assert read_round_state(
@@ -603,9 +400,7 @@ async def test_sigkill_runner_with_live_redirected_group_preserves_then_observes
         assert round_dir.exists()
         with (
             closing_fd(open_browser_root(browser_root)) as root_fd,
-            closing_fd(
-                open_private_dir(root_fd, RESULTS_DIR_NAME, create=False)
-            ) as res_fd,
+            closing_fd(open_private_dir(root_fd, "results", create=False)) as res_fd,
             closing_fd(open_existing_dir(res_fd, round_dir.name)) as r_fd,
         ):
             assert read_round_state(
@@ -622,9 +417,7 @@ async def test_sigkill_runner_with_live_redirected_group_preserves_then_observes
         assert round_dir.exists()
         with (
             closing_fd(open_browser_root(browser_root)) as root_fd,
-            closing_fd(
-                open_private_dir(root_fd, RESULTS_DIR_NAME, create=False)
-            ) as res_fd,
+            closing_fd(open_private_dir(root_fd, "results", create=False)) as res_fd,
             closing_fd(open_existing_dir(res_fd, round_dir.name)) as r_fd,
         ):
             assert read_round_state(
@@ -656,7 +449,7 @@ async def test_silence_across_not_due_deleted_and_failed_plus_mcp_shutdown_and_c
 ):
     browser_root: Path = acceptance_env["browser_root"]
     repo_a: Path = acceptance_env["repo_a"]
-    pass_argv = [sys.executable, "-c", "print('ok')"]
+    pass_argv = ["/bin/echo", "ok"]
     t_base = 1_800_000_000
     outcomes_log = acceptance_env["tmp"] / "silence-outcomes.jsonl"
 
@@ -720,7 +513,7 @@ async def test_silence_across_not_due_deleted_and_failed_plus_mcp_shutdown_and_c
         with (
             closing_fd(open_browser_root(browser_root)) as root_fd,
             closing_fd(
-                open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=False)
+                open_private_dir(root_fd, ".retention", create=False)
             ) as retention_fd,
         ):
             err = read_last_error(retention_fd)
@@ -736,8 +529,8 @@ async def test_silence_across_not_due_deleted_and_failed_plus_mcp_shutdown_and_c
     finally:
         moved_ro = (
             browser_root
-            / MAINTENANCE_DIR_NAME
-            / DELETING_DIR_NAME
+            / ".retention"
+            / "deleting"
             / fail_id
             / "attempt-1"
             / "artifacts"
@@ -793,6 +586,7 @@ async def test_silence_across_not_due_deleted_and_failed_plus_mcp_shutdown_and_c
     mcp_rows = _read_outcomes(mcp_log)
     assert len(mcp_rows) == 1
     assert mcp_rows[0]["outcome"] == "stopped"
+    assert mcp_rows[0]["batches_run"] == 2
     assert mcp_rows[0]["entries_processed"] >= 1
     assert _read_scan_ts(browser_root) == t_prev
 
@@ -848,6 +642,7 @@ async def test_silence_across_not_due_deleted_and_failed_plus_mcp_shutdown_and_c
     cancel_rows = _read_outcomes(cli_cancel_log)
     assert len(cancel_rows) == 1
     assert cancel_rows[0]["outcome"] == "stopped"
+    assert cancel_rows[0]["batches_run"] == 2
     assert cancel_rows[0]["entries_processed"] >= 1
     assert _read_scan_ts(browser_root) == t_prev
 
@@ -865,9 +660,7 @@ async def test_silence_across_not_due_deleted_and_failed_plus_mcp_shutdown_and_c
     assert final_cli.returncode == 0 and final_cli.stderr == b""
     assert _read_outcomes(outcomes_log)[-1]["outcome"] == "completed"
     assert not retry_dir.exists()
-    assert not (
-        browser_root / MAINTENANCE_DIR_NAME / DELETING_DIR_NAME / fail_id
-    ).exists()
+    assert not (browser_root / ".retention" / "deleting" / fail_id).exists()
     assert _read_scan_ts(browser_root) == t_retry
 
 
@@ -904,7 +697,7 @@ async def test_large_small_files_batch_budget_cancellation_and_cli_shutdown_meas
         assert partial.outcome == "stopped"
         assert partial.entries_processed <= 3 * SCAN_BATCH_SIZE
 
-    deleting_1 = browser_root / MAINTENANCE_DIR_NAME / DELETING_DIR_NAME / rid1
+    deleting_1 = browser_root / ".retention" / "deleting" / rid1
     assert not rdir1.exists()
     assert deleting_1.is_dir()
     assert _read_scan_ts(browser_root) is None
@@ -931,7 +724,7 @@ async def test_large_small_files_batch_budget_cancellation_and_cli_shutdown_meas
     large_gate.mkdir()
     worker_done = acceptance_env["tmp"] / "worker-done"
     cli_large_log = acceptance_env["tmp"] / "cli-large-outcomes.jsonl"
-    pass_argv = [sys.executable, "-c", "print('ok')"]
+    pass_argv = ["/bin/echo", "ok"]
 
     cli_proc = subprocess.Popen(
         [
@@ -966,7 +759,7 @@ async def test_large_small_files_batch_budget_cancellation_and_cli_shutdown_meas
         await asyncio.to_thread(_wait_file, worker_done)
         t_worker_done = time.monotonic()
         await asyncio.to_thread(_wait_file, large_gate / "stop-observed")
-        assert (browser_root / MAINTENANCE_DIR_NAME / DELETING_DIR_NAME / rid2).is_dir()
+        assert (browser_root / ".retention" / "deleting" / rid2).is_dir()
         (large_gate / "scan-release").touch()
         stdout, stderr = await asyncio.to_thread(cli_proc.communicate, None, 15)
         teardown_s = time.monotonic() - t_worker_done
@@ -981,7 +774,7 @@ async def test_large_small_files_batch_budget_cancellation_and_cli_shutdown_meas
     large_rows = _read_outcomes(cli_large_log)
     assert len(large_rows) == 1
     assert large_rows[0]["outcome"] == "stopped"
-    assert large_rows[0]["batches_run"] >= 1
+    assert large_rows[0]["batches_run"] == 2
     assert large_rows[0]["entries_processed"] >= 1
     print(
         f"CLI teardown over 500 small files: {teardown_s * 1000:.1f} ms "
@@ -996,5 +789,5 @@ async def test_large_small_files_batch_budget_cancellation_and_cli_shutdown_meas
         while cleanup_scan.step_batch():
             pass
         assert cleanup_scan.outcome in ("completed", "not_due")
-    assert not (browser_root / MAINTENANCE_DIR_NAME / DELETING_DIR_NAME / rid2).exists()
-    assert not (browser_root / RESULTS_DIR_NAME / round_dir_name(rid2)).exists()
+    assert not (browser_root / ".retention" / "deleting" / rid2).exists()
+    assert not (browser_root / "results" / round_dir_name(rid2)).exists()

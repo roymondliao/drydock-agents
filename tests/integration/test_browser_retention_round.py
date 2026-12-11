@@ -22,6 +22,9 @@ from drydock_agents.core.schemas import WorkspaceAccess
 pytestmark = pytest.mark.asyncio
 
 
+RETENTION_FIXTURES = Path(__file__).parents[1] / "fixtures" / "retention"
+
+
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     worktree = tmp_path / "worktree"
@@ -75,9 +78,7 @@ def _read_round_on_disk(
     with (
         retention.closing_fd(retention.open_browser_root(browser_root)) as root_fd,
         retention.closing_fd(
-            retention.open_private_dir(
-                root_fd, retention.RESULTS_DIR_NAME, create=False
-            )
+            retention.open_private_dir(root_fd, "results", create=False)
         ) as results_fd,
         retention.closing_fd(
             retention.open_existing_dir(results_fd, r_name)
@@ -100,9 +101,7 @@ def _can_acquire_round_lock(browser_root: Path, round_id: str) -> bool:
     with (
         retention.closing_fd(retention.open_browser_root(browser_root)) as root_fd,
         retention.closing_fd(
-            retention.open_private_dir(
-                root_fd, retention.RESULTS_DIR_NAME, create=False
-            )
+            retention.open_private_dir(root_fd, "results", create=False)
         ) as results_fd,
         retention.closing_fd(
             retention.open_existing_dir(results_fd, r_name)
@@ -119,18 +118,6 @@ async def test_failed_then_passed_retry_publishes_markers_and_cleans_paired_chan
     project: Path, monkeypatch: pytest.MonkeyPatch
 ):
     (project / "status.txt").write_text("fail")
-    (project / "test.py").write_text(
-        """
-import os, sys
-from pathlib import Path
-
-mode = Path("status.txt").read_text().strip()
-artifacts = Path(os.environ["DRY_WORKER_BROWSER_ARTIFACTS"])
-(artifacts / "out.txt").write_text(mode)
-print(f"attempt:{mode}", flush=True)
-sys.exit(0 if mode == "pass" else 1)
-"""
-    )
 
     events: list[str] = []
     real_remove_channel = browser_round_mod._remove_channel
@@ -154,7 +141,9 @@ sys.exit(0 if mode == "pass" else 1)
     monkeypatch.setattr(retention.RoundHandle, "mark_finished", spy_mark_finished)
     monkeypatch.setattr(retention.RoundHandle, "release", spy_release)
 
-    turn = _make_round(project, sys.executable, "test.py")
+    turn = _make_round(
+        project, sys.executable, str(RETENTION_FIXTURES / "status_attempt.py")
+    )
     async with turn:
         root = turn.browser_root
         assert root == (profiles.profile_root() / "browser").resolve()
@@ -162,9 +151,7 @@ sys.exit(0 if mode == "pass" else 1)
         round_id = retention.parse_channel_dir_name(channel_dir.name)
         assert round_id is not None
         assert stat.S_IMODE(channel_dir.lstat().st_mode) == 0o700
-        assert (
-            root / retention.RESULTS_DIR_NAME / retention.round_dir_name(round_id)
-        ).is_dir()
+        assert (root / "results" / retention.round_dir_name(round_id)).is_dir()
 
         # Round lock is held for the entire active round; finished_at is null while running.
         assert not _can_acquire_round_lock(root, round_id)
@@ -219,7 +206,7 @@ async def test_launch_failure_without_group_records_stopped_and_finishes_round(
 
     monkeypatch.setattr(host.asyncio, "create_subprocess_exec", fail_spawn)
 
-    turn = _make_round(project, sys.executable, "-c", "pass")
+    turn = _make_round(project, "/bin/echo")
     async with turn:
         root = turn.browser_root
         round_id = retention.parse_channel_dir_name(turn.binding.launcher.parent.name)
@@ -250,8 +237,8 @@ async def test_interruption_before_launch_and_before_pgid_never_marks_stopped(
     monkeypatch.setattr(host.asyncio, "create_subprocess_exec", abort_before_launch)
     with pytest.raises(RuntimeError, match="injected crash before launch"):
         await host.run_test(
-            sys.executable,
-            (sys.executable, "-c", "pass"),
+            "/bin/echo",
+            ("/bin/echo",),
             project,
             stage_one_log,
             stage_one_artifacts,
@@ -281,7 +268,7 @@ async def test_interruption_before_launch_and_before_pgid_never_marks_stopped(
     monkeypatch.setattr(host.asyncio, "create_subprocess_exec", pause_after_spawn)
     monkeypatch.setattr(retention, "write_process_state", spy_write_process)
 
-    turn = _make_round(project, sys.executable, "-c", "import time; time.sleep(60)")
+    turn = _make_round(project, "/bin/sleep", "60")
     ready = asyncio.Event()
 
     async def run_round() -> None:
@@ -327,14 +314,6 @@ async def test_interruption_before_launch_and_before_pgid_never_marks_stopped(
 async def test_running_state_and_reap_failure_keep_running_without_finished_at(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    (project / "sleep.py").write_text(
-        """
-import os, time
-from pathlib import Path
-Path("pgid.txt").write_text(str(os.getpgrp()))
-time.sleep(60)
-"""
-    )
 
     real_reap = host._reap_group
     captured_pgid: int | None = None
@@ -346,7 +325,9 @@ time.sleep(60)
 
     monkeypatch.setattr(host, "_reap_group", fail_reap)
 
-    turn = _make_round(project, sys.executable, "sleep.py")
+    turn = _make_round(
+        project, sys.executable, str(RETENTION_FIXTURES / "pgid_sleeper.py")
+    )
     ready = asyncio.Event()
 
     async def run_round() -> None:
@@ -407,7 +388,7 @@ async def test_unconfirmed_group_absence_never_marks_stopped_or_finished(
     # host must NOT record stopped and round must NOT publish finished_at.
     monkeypatch.setattr(host, "_group_probe", lambda _pgid: None)
 
-    turn = _make_round(project, sys.executable, "-c", "print('ok')")
+    turn = _make_round(project, "/bin/echo", "ok")
     async with turn:
         root = turn.browser_root
         round_id = retention.parse_channel_dir_name(turn.binding.launcher.parent.name)
@@ -432,7 +413,7 @@ async def test_metadata_write_failures_preserve_worker_contract_without_finished
         raise OSError(errno.ENOSPC, "simulated metadata disk full")
 
     monkeypatch.setattr(retention, "write_process_state", fail_process_write)
-    turn = _make_round(project, sys.executable, "-c", "print('still-ok')")
+    turn = _make_round(project, "/bin/echo", "still-ok")
     async with turn:
         root = turn.browser_root
         round_id = retention.parse_channel_dir_name(turn.binding.launcher.parent.name)
@@ -456,7 +437,7 @@ async def test_metadata_write_failures_preserve_worker_contract_without_finished
         raise OSError(errno.EIO, "simulated round.json write error")
 
     monkeypatch.setattr(retention.RoundHandle, "mark_finished", fail_mark_finished)
-    turn2 = _make_round(project, sys.executable, "-c", "print('ok-2')")
+    turn2 = _make_round(project, "/bin/echo", "ok-2")
     async with turn2:
         round_id_2 = retention.parse_channel_dir_name(
             turn2.binding.launcher.parent.name
@@ -486,7 +467,7 @@ async def test_marker_init_failure_falls_back_to_unmarked_round_while_runtime_io
         raise OSError(errno.EIO, "simulated failure after marker publication")
 
     monkeypatch.setattr(retention, "publish_round", fail_publish)
-    turn = _make_round(project, sys.executable, "-c", "print('unmarked-ok')")
+    turn = _make_round(project, "/bin/echo", "unmarked-ok")
     async with turn:
         root = turn.browser_root
         round_id = retention.parse_channel_dir_name(turn.binding.launcher.parent.name)
@@ -498,16 +479,16 @@ async def test_marker_init_failure_falls_back_to_unmarked_round_while_runtime_io
     assert turn.cleanup_error is None
     assert turn.result().status == "passed"
     assert not (root / retention.channel_dir_name(round_id)).exists()
-    r_dir = root / retention.RESULTS_DIR_NAME / retention.round_dir_name(round_id)
+    r_dir = root / "results" / retention.round_dir_name(round_id)
     assert r_dir.is_dir()
     assert not (r_dir / retention.ROUND_LOCK_NAME).exists()
     assert not (r_dir / retention.ROUND_STATE_NAME).exists()
 
     # 2. Essential runtime I/O failure (unwritable results dir) still raises WorkerError.
-    results_dir = root / retention.RESULTS_DIR_NAME
+    results_dir = root / "results"
     results_dir.chmod(0o500)
     try:
-        failing = _make_round(project, sys.executable, "-c", "pass")
+        failing = _make_round(project, "/bin/echo")
         with pytest.raises(WorkerError) as exc_info:
             async with failing:
                 pytest.fail("Should fail when results directory is not writable")
@@ -529,7 +510,11 @@ async def test_channel_cleanup_failure_sets_cleanup_error_withholds_finished_at_
 
     monkeypatch.setattr(browser_round_mod, "_remove_channel", fail_remove)
 
-    turn = _make_round(project, sys.executable, "-c", "print('passed-before-cleanup')")
+    turn = _make_round(
+        project,
+        "/bin/echo",
+        "passed-before-cleanup",
+    )
     try:
         async with turn:
             root = turn.browser_root

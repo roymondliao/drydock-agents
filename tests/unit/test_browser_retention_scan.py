@@ -15,9 +15,6 @@ import pytest
 
 from drydock_agents.core.browser import retention
 from drydock_agents.core.browser.retention import (
-    DELETING_DIR_NAME,
-    MAINTENANCE_DIR_NAME,
-    RESULTS_DIR_NAME,
     RETENTION_PERIOD_SECONDS,
     ROUND_LOCK_NAME,
     ROUND_STATE_NAME,
@@ -70,9 +67,7 @@ def _seed_round(
     rid = round_id or uuid4().hex
     with (
         closing_fd(open_browser_root(browser_root)) as root_fd,
-        closing_fd(
-            open_private_dir(root_fd, RESULTS_DIR_NAME, create=True)
-        ) as results_fd,
+        closing_fd(open_private_dir(root_fd, "results", create=True)) as results_fd,
         publish_round(results_fd, rid) as handle,
     ):
         if finished_at is not None:
@@ -81,7 +76,7 @@ def _seed_round(
             handle.mark_abandoned_observed(abandoned_observed_at)
         for num, pstate in (attempts or {}).items():
             attempt_path = (
-                browser_root / RESULTS_DIR_NAME / round_dir_name(rid) / f"attempt-{num}"
+                browser_root / "results" / round_dir_name(rid) / f"attempt-{num}"
             )
             attempt_path.mkdir(mode=0o700, exist_ok=True)
             (attempt_path / "output.log").write_bytes(b"log\n")
@@ -89,7 +84,7 @@ def _seed_round(
             if pstate is not None:
                 handle.write_attempt_state(num, pstate)
 
-    round_dir = browser_root / RESULTS_DIR_NAME / round_dir_name(rid)
+    round_dir = browser_root / "results" / round_dir_name(rid)
     for rel, data in (extra_files or {}).items():
         target = round_dir / rel
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -134,7 +129,7 @@ def _read_scan_ts(browser_root: Path) -> int | None:
     with (
         closing_fd(open_browser_root(browser_root)) as root_fd,
         closing_fd(
-            open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=False)
+            open_private_dir(root_fd, ".retention", create=False)
         ) as retention_fd,
     ):
         state = read_scan_state(retention_fd)
@@ -199,7 +194,7 @@ def test_corrupt_or_future_scan_json_triggers_rescan(temp_profile: tuple[Path, P
 
     # 1. Corrupt scan.json triggers immediate rescan.
     _, expired_1, _ = _seed_round(browser, finished_at=t0 - RETENTION_PERIOD_SECONDS)
-    retention_dir = browser / MAINTENANCE_DIR_NAME
+    retention_dir = browser / ".retention"
     retention_dir.mkdir(mode=0o700, exist_ok=True)
     scan_json = retention_dir / SCAN_STATE_NAME
     scan_json.write_bytes(b"{not-json")
@@ -215,7 +210,7 @@ def test_corrupt_or_future_scan_json_triggers_rescan(temp_profile: tuple[Path, P
     with (
         closing_fd(open_browser_root(browser)) as root_fd,
         closing_fd(
-            open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=False)
+            open_private_dir(root_fd, ".retention", create=False)
         ) as retention_fd,
     ):
         write_scan_state(retention_fd, ScanState(last_scan_finished_at=t0 + 99999))
@@ -252,7 +247,7 @@ def test_abandoned_round_first_observation_is_preserved_across_reruns_until_14d(
 
     with (
         closing_fd(open_browser_root(browser)) as root_fd,
-        closing_fd(open_private_dir(root_fd, RESULTS_DIR_NAME, create=False)) as res_fd,
+        closing_fd(open_private_dir(root_fd, "results", create=False)) as res_fd,
         closing_fd(open_existing_dir(res_fd, round_dir.name)) as r_fd,
     ):
         state1 = read_round_state(r_fd, expected_round_id=rid)
@@ -270,7 +265,7 @@ def test_abandoned_round_first_observation_is_preserved_across_reruns_until_14d(
     assert round_dir.exists()
     with (
         closing_fd(open_browser_root(browser)) as root_fd,
-        closing_fd(open_private_dir(root_fd, RESULTS_DIR_NAME, create=False)) as res_fd,
+        closing_fd(open_private_dir(root_fd, "results", create=False)) as res_fd,
         closing_fd(open_existing_dir(res_fd, round_dir.name)) as r_fd,
     ):
         state2 = read_round_state(r_fd, expected_round_id=rid)
@@ -307,7 +302,7 @@ def test_preserves_locked_live_unknown_legacy_symlinks_mounts_and_ignores_harnes
         with (
             closing_fd(open_browser_root(browser)) as root_fd,
             closing_fd(
-                open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=True)
+                open_private_dir(root_fd, ".retention", create=True)
             ) as retention_fd,
         ):
             held = acquire_scan_lock(retention_fd)
@@ -344,7 +339,7 @@ def test_preserves_locked_live_unknown_legacy_symlinks_mounts_and_ignores_harnes
         )
 
         # 4. Legacy unmarked round, legacy channel, orphan new-format channel, unknown item.
-        legacy_round = browser / RESULTS_DIR_NAME / round_dir_name(uuid4().hex)
+        legacy_round = browser / "results" / round_dir_name(uuid4().hex)
         legacy_round.mkdir(mode=0o700)
         legacy_channel = browser / "channel-legacy12"
         legacy_channel.mkdir(mode=0o700)
@@ -367,7 +362,7 @@ def test_preserves_locked_live_unknown_legacy_symlinks_mounts_and_ignores_harnes
         (sym_inside_dir / "ext-file-link").symlink_to(ext_file)
         (sym_inside_dir / "ext-dir-link").symlink_to(ext_dir)
 
-        sym_top_round = browser / RESULTS_DIR_NAME / round_dir_name(uuid4().hex)
+        sym_top_round = browser / "results" / round_dir_name(uuid4().hex)
         sym_top_round.symlink_to(ext_dir)
         sym_top_channel = browser / channel_dir_name(uuid4().hex)
         sym_top_channel.symlink_to(ext_dir)
@@ -395,9 +390,7 @@ def test_preserves_locked_live_unknown_legacy_symlinks_mounts_and_ignores_harnes
         # Hold round.lock for locked_id during the entire scan.
         with (
             closing_fd(open_browser_root(browser)) as root_fd,
-            closing_fd(
-                open_private_dir(root_fd, RESULTS_DIR_NAME, create=False)
-            ) as res_fd,
+            closing_fd(open_private_dir(root_fd, "results", create=False)) as res_fd,
             closing_fd(open_existing_dir(res_fd, locked_dir.name)) as l_fd,
         ):
             round_lock = acquire_round_lock(l_fd)
@@ -433,9 +426,7 @@ def test_preserves_locked_live_unknown_legacy_symlinks_mounts_and_ignores_harnes
         assert sym_top_channel.is_symlink()
 
         # Cross-mount round moved to deleting/, normal.txt deleted, mounted-sub preserved & logged EXDEV.
-        deleting_mount_dir = (
-            browser / MAINTENANCE_DIR_NAME / DELETING_DIR_NAME / mount_id
-        )
+        deleting_mount_dir = browser / ".retention" / "deleting" / mount_id
         assert not mount_round_dir.exists()
         assert not (deleting_mount_dir / "normal.txt").exists()
         assert (
@@ -445,7 +436,7 @@ def test_preserves_locked_live_unknown_legacy_symlinks_mounts_and_ignores_harnes
         with (
             closing_fd(open_browser_root(browser)) as root_fd,
             closing_fd(
-                open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=False)
+                open_private_dir(root_fd, ".retention", create=False)
             ) as retention_fd,
         ):
             err = read_last_error(retention_fd)
@@ -469,7 +460,7 @@ def test_stop_after_rename_mid_delete_and_before_commit_resumes_cleanly(
     with (
         closing_fd(open_browser_root(browser)) as root_fd,
         closing_fd(
-            open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=True)
+            open_private_dir(root_fd, ".retention", create=True)
         ) as retention_fd,
     ):
         write_scan_state(retention_fd, ScanState(last_scan_finished_at=t_prev))
@@ -495,7 +486,7 @@ def test_stop_after_rename_mid_delete_and_before_commit_resumes_cleanly(
 
     assert s1.outcome == "stopped"
     assert _read_scan_ts(browser) == t_prev  # scan.json NOT updated!
-    deleting_path = browser / MAINTENANCE_DIR_NAME / DELETING_DIR_NAME / rid
+    deleting_path = browser / ".retention" / "deleting" / rid
     assert not round_dir.exists()
     assert deleting_path.is_dir()
 
@@ -543,7 +534,7 @@ def test_single_item_failure_commits_while_overall_traversal_failure_keeps_prev_
     with (
         closing_fd(open_browser_root(browser)) as root_fd,
         closing_fd(
-            open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=True)
+            open_private_dir(root_fd, ".retention", create=True)
         ) as retention_fd,
     ):
         write_scan_state(retention_fd, ScanState(last_scan_finished_at=t_prev))
@@ -558,7 +549,7 @@ def test_single_item_failure_commits_while_overall_traversal_failure_keeps_prev_
         browser, finished_at=t_now - RETENTION_PERIOD_SECONDS - 5
     )
 
-    deleting_root = browser / MAINTENANCE_DIR_NAME / DELETING_DIR_NAME
+    deleting_root = browser / ".retention" / "deleting"
     deleting_root.mkdir(mode=0o700, exist_ok=True)
     deleting_conflict = deleting_root / rid_conflict
     deleting_conflict.mkdir(mode=0o700)
@@ -576,7 +567,7 @@ def test_single_item_failure_commits_while_overall_traversal_failure_keeps_prev_
         with (
             closing_fd(open_browser_root(browser)) as root_fd,
             closing_fd(
-                open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=False)
+                open_private_dir(root_fd, ".retention", create=False)
             ) as retention_fd,
         ):
             err = read_last_error(retention_fd)
@@ -586,7 +577,7 @@ def test_single_item_failure_commits_while_overall_traversal_failure_keeps_prev_
 
     # Case B: Overall traversal failure (results/ permissions broken to 0755 -> cannot safely open results/).
     t_next = t_now + SCAN_INTERVAL_SECONDS
-    results_dir = browser / RESULTS_DIR_NAME
+    results_dir = browser / "results"
     results_dir.chmod(0o755)
     try:
         s_overall = _run_full_scan(browser, now=t_next)
@@ -596,17 +587,17 @@ def test_single_item_failure_commits_while_overall_traversal_failure_keeps_prev_
         with (
             closing_fd(open_browser_root(browser)) as root_fd,
             closing_fd(
-                open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=False)
+                open_private_dir(root_fd, ".retention", create=False)
             ) as retention_fd,
         ):
             err = read_last_error(retention_fd)
-        assert err is not None and err.item == RESULTS_DIR_NAME
+        assert err is not None and err.item == "results"
     finally:
         results_dir.chmod(0o700)
 
     # Confirm scan.lock is unlocked and diagnostic permissions remain 0600.
     assert (
-        stat.S_IMODE((browser / MAINTENANCE_DIR_NAME / SCAN_STATE_NAME).lstat().st_mode)
+        stat.S_IMODE((browser / ".retention" / SCAN_STATE_NAME).lstat().st_mode)
         == 0o600
     )
 
@@ -622,7 +613,7 @@ def test_channel_cleanup_failure_preserves_expired_result_and_root_scandir_error
     with (
         closing_fd(open_browser_root(browser)) as root_fd,
         closing_fd(
-            open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=True)
+            open_private_dir(root_fd, ".retention", create=True)
         ) as retention_fd,
     ):
         write_scan_state(retention_fd, ScanState(last_scan_finished_at=t_prev))
@@ -659,3 +650,35 @@ def test_channel_cleanup_failure_preserves_expired_result_and_root_scandir_error
     s2 = _run_full_scan(browser, now=t_next)
     assert s2.outcome == "traversal_error"
     assert _read_scan_ts(browser) == t_now
+
+
+def test_first_scan_walks_unmarked_entries_without_adopting_them(
+    temp_profile, monkeypatch
+):
+    _, browser = temp_profile
+    nested = browser / "custom" / "reports"
+    nested.mkdir(parents=True)
+    report = nested / "report.log"
+    report.write_text("user-managed")
+    os.utime(report, (1, 1))
+    _, managed, _ = _seed_round(browser, finished_at=100)
+    # Even a valid marker copied into an unrelated directory cannot enroll it.
+    (nested / ROUND_STATE_NAME).write_bytes((managed / ROUND_STATE_NAME).read_bytes())
+    (nested / ROUND_STATE_NAME).chmod(0o600)
+    visited = set()
+    scandir = retention.os.scandir
+
+    def observe(fd):
+        visited.add(os.fstat(fd).st_ino)
+        return scandir(fd)
+
+    monkeypatch.setattr(retention.os, "scandir", observe)
+    now = RETENTION_PERIOD_SECONDS + 100
+    for timestamp in (now, now + SCAN_INTERVAL_SECONDS):
+        assert _run_full_scan(browser, now=timestamp).outcome == "completed"
+        assert nested.stat().st_ino in visited
+        assert _read_scan_ts(browser) == timestamp
+        assert report.read_text() == "user-managed"
+        assert not (nested / ROUND_LOCK_NAME).exists()
+        visited.clear()
+    assert not managed.exists()

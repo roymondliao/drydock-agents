@@ -27,7 +27,9 @@ depends_on: [TASK-004]
 | 靜默輸出、MCP shutdown／CLI SIGTERM 持鎖中斷與重試 | `tests/integration/test_browser_retention_acceptance.py::test_silence_across_not_due_deleted_and_failed_plus_mcp_shutdown_and_cli_cancel_retry` 比較刪除成功（`completed`）、未到期（`not_due`）與刪除失敗（`completed` 且寫入 `.retention/last-error.json`）的 CLI JSON stdout／空 stderr／退出碼 0 與 MCP 回應完全一致；並於 batch 2 持鎖且已有部分進度時分別測 MCP EOF shutdown 與 CLI `SIGTERM`（以事件迴圈 `SIGTERM` barrier 確認收到訊號且資源收尾完成後退出 `143`），兩者均記錄 `outcome=stopped` 且不提前更新 `scan.json`，後續呼叫重試完成清理並提交 `scan.json`。 |
 | 大量小檔批次預算、取消點與 CLI 收尾實測 | `tests/integration/test_browser_retention_acceptance.py::test_large_small_files_batch_budget_cancellation_and_cli_shutdown_measurement` 以 500 個小檔（10 子目錄 × 50 檔）驗證 `SCAN_BATCH_SIZE=32` 於 3 批後取消時 `entries_processed <= 96`、進度安全停留在 `.retention/deleting/<uuid>/` 且續跑可完整移除（`batches_run > 10`）；另以 barrier 確保 CLI 收尾時有在途批次執行，本機實測 CLI 自 worker 完成至退出 EOF 耗時 **62.2 ms**（`outcome=stopped`, `batches=2`, `entries=32`；未設脆性 CI 時間上限）。 |
 
-### 實際執行命令與結果
+目前 runner 的故障注入測試保留排程合併、例外與重複取消。CLI 收尾、SIGTERM 和 MCP 回傳由本檔所列端對端案例覆蓋。
+
+### 初版實際執行命令與結果
 
 | 命令 | 結果 |
 | --- | --- |

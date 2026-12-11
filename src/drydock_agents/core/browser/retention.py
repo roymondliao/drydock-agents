@@ -38,17 +38,11 @@ SCAN_BUDGET_SECONDS = 5.0
 _DIAGNOSTIC_LOGGER = logging.getLogger("drydock_agents.core.browser.retention")
 _DIAGNOSTIC_LOGGER.propagate = False
 
-MAINTENANCE_DIR_NAME = ".retention"
 SCAN_LOCK_NAME = "scan.lock"
 SCAN_STATE_NAME = "scan.json"
-DELETING_DIR_NAME = "deleting"
 LAST_ERROR_NAME = "last-error.json"
-RESULTS_DIR_NAME = "results"
-ROUND_DIR_PREFIX = "drydock-browser-"
-CHANNEL_DIR_PREFIX = "channel-"
 ROUND_STATE_NAME = "round.json"
 ROUND_LOCK_NAME = "round.lock"
-ATTEMPT_DIR_PREFIX = "attempt-"
 PROCESS_STATE_NAME = "process.json"
 
 _MAX_CONTROL_FILE_BYTES = 16384
@@ -80,33 +74,33 @@ def is_valid_round_id(value: object) -> TypeGuard[str]:
 def round_dir_name(round_id: str) -> str:
     if not is_valid_round_id(round_id):
         raise ValueError(f"Invalid browser round id: {round_id!r}")
-    return f"{ROUND_DIR_PREFIX}{round_id}"
+    return f"drydock-browser-{round_id}"
 
 
 def parse_round_dir_name(name: str) -> str | None:
-    if not isinstance(name, str) or not name.startswith(ROUND_DIR_PREFIX):
+    if not isinstance(name, str) or not name.startswith("drydock-browser-"):
         return None
-    suffix = name.removeprefix(ROUND_DIR_PREFIX)
+    suffix = name.removeprefix("drydock-browser-")
     return suffix if is_valid_round_id(suffix) else None
 
 
 def channel_dir_name(round_id: str) -> str:
     if not is_valid_round_id(round_id):
         raise ValueError(f"Invalid browser round id: {round_id!r}")
-    return f"{CHANNEL_DIR_PREFIX}{round_id}"
+    return f"channel-{round_id}"
 
 
 def parse_channel_dir_name(name: str) -> str | None:
-    if not isinstance(name, str) or not name.startswith(CHANNEL_DIR_PREFIX):
+    if not isinstance(name, str) or not name.startswith("channel-"):
         return None
-    suffix = name.removeprefix(CHANNEL_DIR_PREFIX)
+    suffix = name.removeprefix("channel-")
     return suffix if is_valid_round_id(suffix) else None
 
 
 def attempt_dir_name(number: int) -> str:
     if type(number) is not int or number < 1:
         raise ValueError(f"Attempt number must be a positive integer: {number!r}")
-    return f"{ATTEMPT_DIR_PREFIX}{number}"
+    return f"attempt-{number}"
 
 
 def parse_attempt_dir_name(name: str) -> int | None:
@@ -1429,7 +1423,7 @@ class _RoundEvaluation:
                     self._finish()
                     return "done"
                 r_name = round_dir_name(self._round_id)
-                rel_round = f"{RESULTS_DIR_NAME}/{r_name}"
+                rel_round = f"results/{r_name}"
                 try:
                     handle = open_locked_round(results_fd, r_name)
                 except OSError as exc:
@@ -1451,7 +1445,7 @@ class _RoundEvaluation:
             if self._stage == "check_attempts":
                 assert self._handle is not None
                 r_name = round_dir_name(self._round_id)
-                rel_round = f"{RESULTS_DIR_NAME}/{r_name}"
+                rel_round = f"results/{r_name}"
                 if self._attempt_scanner is None:
                     try:
                         self._attempt_scanner = os.scandir(self._handle.round_fd)
@@ -1565,7 +1559,7 @@ class _RoundEvaluation:
                 results_fd = self._session._get_results_fd()
                 deleting_fd = self._session._ensure_deleting_fd()
                 r_name = round_dir_name(self._round_id)
-                rel_round = f"{RESULTS_DIR_NAME}/{r_name}"
+                rel_round = f"results/{r_name}"
                 if results_fd is None or deleting_fd is None:
                     self._finish()
                     return "done"
@@ -1613,7 +1607,7 @@ class _RoundEvaluation:
                 self._deleter = _SafeTreeDeleter(
                     deleting_fd,
                     self._round_id,
-                    f"{MAINTENANCE_DIR_NAME}/{DELETING_DIR_NAME}/{self._round_id}",
+                    f".retention/deleting/{self._round_id}",
                     self._session._deleting_mount,
                     on_error=self._session._record_error,
                 )
@@ -1666,9 +1660,9 @@ class RetentionScanSession:
         )
 
         self._deadline: float | None = None
-        self._phase: Literal[
-            "init", "deleting_zone", "root_scan", "results_scan", "commit", "done"
-        ] = "init"
+        self._phase: Literal["init", "deleting_zone", "root_scan", "commit", "done"] = (
+            "init"
+        )
         self._outcome: ScanOutcome | None = None
         self._traversal_error = False
         self._closed = False
@@ -1686,8 +1680,7 @@ class RetentionScanSession:
         self._results_unreadable = False
 
         self._deleting_scanner: _Scandir | None = None
-        self._root_scanner: _Scandir | None = None
-        self._results_scanner: _Scandir | None = None
+        self._walk: list[tuple[int, Path, _Scandir]] = []
         self._active_deleter: _SafeTreeDeleter | None = None
         self._active_round: _RoundEvaluation | None = None
 
@@ -1724,9 +1717,7 @@ class RetentionScanSession:
         if self._results_missing or self._results_unreadable or self._root_fd is None:
             return None
         try:
-            self._results_fd = open_private_dir(
-                self._root_fd, RESULTS_DIR_NAME, create=False
-            )
+            self._results_fd = open_private_dir(self._root_fd, "results", create=False)
             return self._results_fd
         except FileNotFoundError:
             self._results_missing = True
@@ -1734,7 +1725,7 @@ class RetentionScanSession:
         except OSError as exc:
             self._results_unreadable = True
             self._traversal_error = True
-            self._record_error(RESULTS_DIR_NAME, exc)
+            self._record_error("results", exc)
             return None
 
     def _ensure_deleting_fd(self) -> int | None:
@@ -1744,12 +1735,12 @@ class RetentionScanSession:
             return None
         try:
             self._deleting_fd = open_private_dir(
-                self._retention_fd, DELETING_DIR_NAME, create=True
+                self._retention_fd, "deleting", create=True
             )
             self._deleting_mount = mount_identity(self._deleting_fd)
             return self._deleting_fd
         except OSError as exc:
-            self._record_error(f"{MAINTENANCE_DIR_NAME}/{DELETING_DIR_NAME}", exc)
+            self._record_error(".retention/deleting", exc)
             return None
 
     def _finish_session(self, outcome: ScanOutcome) -> bool:
@@ -1768,7 +1759,7 @@ class RetentionScanSession:
 
         try:
             self._retention_fd = open_private_dir(
-                self._root_fd, MAINTENANCE_DIR_NAME, create=True
+                self._root_fd, ".retention", create=True
             )
         except OSError:
             return self._finish_session("init_failed")
@@ -1776,7 +1767,7 @@ class RetentionScanSession:
         try:
             self._scan_lock = acquire_scan_lock(self._retention_fd)
         except OSError as exc:
-            self._record_error(f"{MAINTENANCE_DIR_NAME}/{SCAN_LOCK_NAME}", exc)
+            self._record_error(f".retention/{SCAN_LOCK_NAME}", exc)
             return self._finish_session("init_failed")
         if self._scan_lock is None:
             return self._finish_session("lock_busy")
@@ -1784,7 +1775,7 @@ class RetentionScanSession:
         try:
             scan_state = read_scan_state(self._retention_fd)
         except OSError as exc:
-            self._record_error(f"{MAINTENANCE_DIR_NAME}/{SCAN_STATE_NAME}", exc)
+            self._record_error(f".retention/{SCAN_STATE_NAME}", exc)
             return self._finish_session("init_failed")
 
         if not is_scan_due(scan_state, self._now_fn()):
@@ -1806,7 +1797,7 @@ class RetentionScanSession:
             if self._deleting_fd is None:
                 try:
                     self._deleting_fd = open_private_dir(
-                        self._retention_fd, DELETING_DIR_NAME, create=False
+                        self._retention_fd, "deleting", create=False
                     )
                     self._deleting_mount = mount_identity(self._deleting_fd)
                 except FileNotFoundError:
@@ -1814,16 +1805,14 @@ class RetentionScanSession:
                     return True
                 except OSError as exc:
                     self._traversal_error = True
-                    self._record_error(
-                        f"{MAINTENANCE_DIR_NAME}/{DELETING_DIR_NAME}", exc
-                    )
+                    self._record_error(".retention/deleting", exc)
                     self._phase = "root_scan"
                     return True
             try:
                 self._deleting_scanner = os.scandir(self._deleting_fd)
             except OSError as exc:
                 self._traversal_error = True
-                self._record_error(f"{MAINTENANCE_DIR_NAME}/{DELETING_DIR_NAME}", exc)
+                self._record_error(".retention/deleting", exc)
                 self._phase = "root_scan"
                 return True
 
@@ -1841,7 +1830,7 @@ class RetentionScanSession:
                 self._deleting_scanner.close()
                 self._deleting_scanner = None
                 self._traversal_error = True
-                self._record_error(f"{MAINTENANCE_DIR_NAME}/{DELETING_DIR_NAME}", exc)
+                self._record_error(".retention/deleting", exc)
                 self._phase = "root_scan"
                 return True
 
@@ -1852,7 +1841,7 @@ class RetentionScanSession:
             self._active_deleter = _SafeTreeDeleter(
                 self._deleting_fd,
                 entry.name,
-                f"{MAINTENANCE_DIR_NAME}/{DELETING_DIR_NAME}/{entry.name}",
+                f".retention/deleting/{entry.name}",
                 self._deleting_mount,
                 on_error=self._record_error,
             )
@@ -1877,94 +1866,85 @@ class RetentionScanSession:
         if self._active_round is not None and not self._step_active_round(budget):
             return True
 
-        if self._root_scanner is None:
+        if not self._walk:
             try:
-                self._root_scanner = os.scandir(self._root_fd)
+                self._push_directory(os.dup(self._root_fd), Path())
             except OSError as exc:
                 self._traversal_error = True
                 self._record_error(".", exc)
                 self._phase = "commit"
                 return True
 
-        while budget.remaining > 0:
-            if self._should_stop():
-                return True
+        while self._walk and budget.remaining and not self._should_stop():
+            parent, relative, entries = self._walk[-1]
             try:
-                entry = next(self._root_scanner)
+                entry = next(entries)
             except StopIteration:
-                self._root_scanner.close()
-                self._root_scanner = None
-                self._phase = "results_scan"
-                return True
+                self._pop_directory()
+                budget.consume()
+                continue
             except OSError as exc:
-                self._root_scanner.close()
-                self._root_scanner = None
                 self._traversal_error = True
-                self._record_error(".", exc)
-                self._phase = "commit"
-                return True
+                self._record_error(str(relative), exc)
+                self._pop_directory()
+                budget.consume()
+                continue
 
             budget.consume()
-            round_id = parse_channel_dir_name(entry.name)
-            if round_id is None:
-                continue
+            path = relative / entry.name
             try:
-                info = os.lstat(entry.name, dir_fd=self._root_fd)
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                fd = os.open(entry.name, DIRECTORY, dir_fd=parent)
+                try:
+                    if mount_identity(fd) != self._root_mount:
+                        continue
+                    if self._retention_fd is not None and os.path.samestat(
+                        os.fstat(fd), os.fstat(self._retention_fd)
+                    ):
+                        continue  # Maintenance data has its own recovery pass.
+                    self._push_directory(os.dup(fd), path)
+                    # Check the marker before traversing potentially large artifacts.
+                    try:
+                        state = read_round_state(fd)
+                    except OSError as exc:
+                        self._record_error(str(path / ROUND_STATE_NAME), exc)
+                        continue
+                    if state is not None and self._matches_published_round(fd, state):
+                        self._active_round = _RoundEvaluation(self, state.round_id)
+                        if not self._step_active_round(budget):
+                            return True
+                finally:
+                    os.close(fd)
             except FileNotFoundError:
                 continue
             except OSError as exc:
-                self._record_error(entry.name, exc)
-                continue
-            if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
-                continue
-            self._active_round = _RoundEvaluation(self, round_id)
-            if not self._step_active_round(budget):
-                return True
+                self._record_error(str(path), exc)
+                self._traversal_error = True
+        if not self._walk:
+            self._phase = "commit"
         return True
 
-    def _step_results_scan(self, budget: _BatchBudget) -> bool:
-        if self._active_round is not None and not self._step_active_round(budget):
-            return True
+    def _matches_published_round(self, fd: int, state: RoundState) -> bool:
+        results = self._get_results_fd()
+        return results is not None and verify_same_entry(
+            results, round_dir_name(state.round_id), fd
+        )
 
-        if self._results_scanner is None:
-            results_fd = self._get_results_fd()
-            if results_fd is None:
-                self._phase = "commit"
-                return True
-            try:
-                self._results_scanner = os.scandir(results_fd)
-            except OSError as exc:
-                self._traversal_error = True
-                self._record_error(RESULTS_DIR_NAME, exc)
-                self._phase = "commit"
-                return True
+    def _push_directory(self, fd: int, relative: Path) -> None:
+        try:
+            entries = os.scandir(fd)
+        except BaseException:
+            os.close(fd)
+            raise
+        self._walk.append((fd, relative, entries))
 
-        while budget.remaining > 0:
-            if self._should_stop():
-                return True
-            try:
-                entry = next(self._results_scanner)
-            except StopIteration:
-                self._results_scanner.close()
-                self._results_scanner = None
-                self._phase = "commit"
-                return True
-            except OSError as exc:
-                self._results_scanner.close()
-                self._results_scanner = None
-                self._traversal_error = True
-                self._record_error(RESULTS_DIR_NAME, exc)
-                self._phase = "commit"
-                return True
-
-            budget.consume()
-            round_id = parse_round_dir_name(entry.name)
-            if round_id is None:
-                continue
-            self._active_round = _RoundEvaluation(self, round_id)
-            if not self._step_active_round(budget):
-                return True
-        return True
+    def _pop_directory(self) -> None:
+        fd, _, entries = self._walk.pop()
+        try:
+            entries.close()
+        finally:
+            os.close(fd)
 
     def _commit_phase(self) -> bool:
         if self._should_stop():
@@ -1978,7 +1958,7 @@ class RetentionScanSession:
                 ScanState(last_scan_finished_at=self._now_fn()),
             )
         except OSError as exc:
-            self._record_error(f"{MAINTENANCE_DIR_NAME}/{SCAN_STATE_NAME}", exc)
+            self._record_error(f".retention/{SCAN_STATE_NAME}", exc)
             return self._finish_session("traversal_error")
         return self._finish_session("completed")
 
@@ -2018,8 +1998,6 @@ class RetentionScanSession:
                 self._step_deleting_zone(budget)
             elif self._phase == "root_scan":
                 self._step_root_scan(budget)
-            elif self._phase == "results_scan":
-                self._step_results_scan(budget)
 
         self._entries_processed += budget.processed
         return False
@@ -2039,13 +2017,12 @@ class RetentionScanSession:
             for fd in (self._results_fd, self._deleting_fd):
                 if fd is not None:
                     resources.callback(os.close, fd)
-            for scanner in (
-                self._root_scanner,
-                self._results_scanner,
-                self._deleting_scanner,
-            ):
-                if scanner is not None:
-                    resources.callback(scanner.close)
+            for fd, _, entries in self._walk:
+                resources.callback(os.close, fd)
+                resources.callback(entries.close)
+            self._walk.clear()
+            if self._deleting_scanner is not None:
+                resources.callback(self._deleting_scanner.close)
             if self._active_round is not None:
                 resources.callback(self._active_round.close)
             if self._active_deleter is not None:

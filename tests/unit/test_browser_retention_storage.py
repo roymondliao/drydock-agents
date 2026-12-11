@@ -14,13 +14,10 @@ from uuid import uuid4
 import pytest
 
 from drydock_agents.core import profiles
-from drydock_agents.core.browser import files, retention
+from drydock_agents.core.browser import retention
 from drydock_agents.core.browser.retention import (
-    DELETING_DIR_NAME,
     LAST_ERROR_NAME,
-    MAINTENANCE_DIR_NAME,
     PROCESS_STATE_NAME,
-    RESULTS_DIR_NAME,
     ROUND_LOCK_NAME,
     ROUND_STATE_NAME,
     SCAN_LOCK_NAME,
@@ -80,11 +77,6 @@ def _write_raw_control(path: Path, data: bytes, *, mode: int = 0o600) -> None:
 def _create_lock_file(path: Path, *, mode: int = 0o600) -> None:
     path.write_bytes(b"")
     path.chmod(mode)
-
-
-def test_reuses_files_module_open_flags():
-    assert (retention._OPEN_DIR_FLAGS & files.DIRECTORY) == files.DIRECTORY
-    assert (retention._OPEN_READ_FILE_FLAGS & files.READ_FILE) == files.READ_FILE
 
 
 def test_uuid_and_name_parsing_strictly_matches_lld():
@@ -156,23 +148,18 @@ def test_round_trip_valid_states_permissions_and_fixed_lock_inodes(browser_root:
         assert not os.get_inheritable(root_fd)
 
         with closing_fd(
-            open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=True)
+            open_private_dir(root_fd, ".retention", create=True)
         ) as retention_fd:
             assert not os.get_inheritable(retention_fd)
-            assert (
-                stat.S_IMODE((browser_root / MAINTENANCE_DIR_NAME).lstat().st_mode)
-                == 0o700
-            )
+            assert stat.S_IMODE((browser_root / ".retention").lstat().st_mode) == 0o700
 
             with closing_fd(
-                open_private_dir(retention_fd, DELETING_DIR_NAME, create=True)
+                open_private_dir(retention_fd, "deleting", create=True)
             ) as deleting_fd:
                 assert not os.get_inheritable(deleting_fd)
                 assert (
                     stat.S_IMODE(
-                        (browser_root / MAINTENANCE_DIR_NAME / DELETING_DIR_NAME)
-                        .lstat()
-                        .st_mode
+                        (browser_root / ".retention" / "deleting").lstat().st_mode
                     )
                     == 0o700
                 )
@@ -181,7 +168,7 @@ def test_round_trip_valid_states_permissions_and_fixed_lock_inodes(browser_root:
             assert scan_lock is not None
             try:
                 assert not os.get_inheritable(scan_lock.fd)
-                scan_lock_path = browser_root / MAINTENANCE_DIR_NAME / SCAN_LOCK_NAME
+                scan_lock_path = browser_root / ".retention" / SCAN_LOCK_NAME
                 assert stat.S_IMODE(scan_lock_path.lstat().st_mode) == 0o600
                 lock_ino_before = scan_lock_path.lstat().st_ino
 
@@ -196,7 +183,7 @@ def test_round_trip_valid_states_permissions_and_fixed_lock_inodes(browser_root:
                 assert read_scan_state(retention_fd) == ScanState(
                     last_scan_finished_at=t_scan
                 )
-                scan_state_path = browser_root / MAINTENANCE_DIR_NAME / SCAN_STATE_NAME
+                scan_state_path = browser_root / ".retention" / SCAN_STATE_NAME
                 assert stat.S_IMODE(scan_state_path.lstat().st_mode) == 0o600
                 scan_ino_1 = scan_state_path.lstat().st_ino
 
@@ -220,9 +207,7 @@ def test_round_trip_valid_states_permissions_and_fixed_lock_inodes(browser_root:
                 assert read_last_error(retention_fd) == err_record
                 assert (
                     stat.S_IMODE(
-                        (browser_root / MAINTENANCE_DIR_NAME / LAST_ERROR_NAME)
-                        .lstat()
-                        .st_mode
+                        (browser_root / ".retention" / LAST_ERROR_NAME).lstat().st_mode
                     )
                     == 0o600
                 )
@@ -231,16 +216,14 @@ def test_round_trip_valid_states_permissions_and_fixed_lock_inodes(browser_root:
                 # Release is idempotent and does not unlink scan.lock.
                 scan_lock.release()
                 assert scan_lock.closed
-            assert (browser_root / MAINTENANCE_DIR_NAME / SCAN_LOCK_NAME).exists()
+            assert (browser_root / ".retention" / SCAN_LOCK_NAME).exists()
 
         # Publish a new v1 round, write attempt process states, then finish and re-open as reader.
         with closing_fd(
-            open_private_dir(root_fd, RESULTS_DIR_NAME, create=True)
+            open_private_dir(root_fd, "results", create=True)
         ) as results_fd:
-            assert (
-                stat.S_IMODE((browser_root / RESULTS_DIR_NAME).lstat().st_mode) == 0o700
-            )
-            r_dir = browser_root / RESULTS_DIR_NAME / round_dir_name(round_id)
+            assert stat.S_IMODE((browser_root / "results").lstat().st_mode) == 0o700
+            r_dir = browser_root / "results" / round_dir_name(round_id)
 
             with publish_round(results_fd, round_id) as handle:
                 assert not os.get_inheritable(handle.round_fd)
@@ -313,7 +296,7 @@ def test_publish_round_uses_exclusive_mkdir_and_refuses_existing_dir(
     browser_root: Path,
 ):
     round_id = uuid4().hex
-    results_path = browser_root / RESULTS_DIR_NAME
+    results_path = browser_root / "results"
     results_path.mkdir(mode=0o700)
     existing_dir = results_path / round_dir_name(round_id)
     existing_dir.mkdir(mode=0o700)
@@ -322,9 +305,7 @@ def test_publish_round_uses_exclusive_mkdir_and_refuses_existing_dir(
 
     with (
         closing_fd(open_browser_root(browser_root)) as root_fd,
-        closing_fd(
-            open_private_dir(root_fd, RESULTS_DIR_NAME, create=False)
-        ) as results_fd,
+        closing_fd(open_private_dir(root_fd, "results", create=False)) as results_fd,
     ):
         with pytest.raises(FileExistsError):
             publish_round(results_fd, round_id)
@@ -339,16 +320,11 @@ def test_reload_state_invalid_disables_subsequent_marks(browser_root: Path):
     round_id = uuid4().hex
     with (
         closing_fd(open_browser_root(browser_root)) as root_fd,
-        closing_fd(
-            open_private_dir(root_fd, RESULTS_DIR_NAME, create=True)
-        ) as results_fd,
+        closing_fd(open_private_dir(root_fd, "results", create=True)) as results_fd,
         publish_round(results_fd, round_id) as handle,
     ):
         state_path = (
-            browser_root
-            / RESULTS_DIR_NAME
-            / round_dir_name(round_id)
-            / ROUND_STATE_NAME
+            browser_root / "results" / round_dir_name(round_id) / ROUND_STATE_NAME
         )
 
         # Corrupt round.json on disk; reload_state must invalidate cached state and forbid marking.
@@ -372,16 +348,11 @@ def test_reload_state_invalid_disables_subsequent_marks(browser_root: Path):
     )
     with (
         closing_fd(open_browser_root(browser_root)) as root_fd,
-        closing_fd(
-            open_private_dir(root_fd, RESULTS_DIR_NAME, create=False)
-        ) as results_fd,
+        closing_fd(open_private_dir(root_fd, "results", create=False)) as results_fd,
         publish_round(results_fd, round_id_2) as handle,
     ):
         state_path = (
-            browser_root
-            / RESULTS_DIR_NAME
-            / round_dir_name(round_id_2)
-            / ROUND_STATE_NAME
+            browser_root / "results" / round_dir_name(round_id_2) / ROUND_STATE_NAME
         )
         state_path.unlink()
         state_path.symlink_to(outside_json)
@@ -401,9 +372,7 @@ def test_abandoned_observed_preserves_first_timestamp_and_rejects_finished_confl
     round_id = uuid4().hex
     with (
         closing_fd(open_browser_root(browser_root)) as root_fd,
-        closing_fd(
-            open_private_dir(root_fd, RESULTS_DIR_NAME, create=True)
-        ) as results_fd,
+        closing_fd(open_private_dir(root_fd, "results", create=True)) as results_fd,
     ):
         with publish_round(results_fd, round_id):
             # Simulate runner exiting without marking finished_at.
@@ -433,7 +402,7 @@ def test_abandoned_observed_preserves_first_timestamp_and_rejects_finished_confl
 def test_legacy_unmarked_corrupt_and_mismatched_rounds_are_not_deletion_candidates(
     browser_root: Path,
 ):
-    results_path = browser_root / RESULTS_DIR_NAME
+    results_path = browser_root / "results"
     results_path.mkdir(mode=0o700)
 
     # 1. Legacy round directory: valid UUID name, no round.lock and no round.json.
@@ -566,9 +535,7 @@ def test_legacy_unmarked_corrupt_and_mismatched_rounds_are_not_deletion_candidat
 
     with (
         closing_fd(open_browser_root(browser_root)) as root_fd,
-        closing_fd(
-            open_private_dir(root_fd, RESULTS_DIR_NAME, create=False)
-        ) as results_fd,
+        closing_fd(open_private_dir(root_fd, "results", create=False)) as results_fd,
     ):
         assert open_locked_round(results_fd, legacy_dir.name) is None
         # Scanner MUST NOT create round.lock on unmarked directories.
@@ -591,7 +558,7 @@ def test_legacy_unmarked_corrupt_and_mismatched_rounds_are_not_deletion_candidat
 def test_open_locked_round_skips_symlinks_and_non_directories(
     browser_root: Path, tmp_path: Path
 ):
-    results_path = browser_root / RESULTS_DIR_NAME
+    results_path = browser_root / "results"
     results_path.mkdir(mode=0o700)
 
     # Create a real valid round directory OUTSIDE results/ and symlink to it.
@@ -620,9 +587,7 @@ def test_open_locked_round_skips_symlinks_and_non_directories(
 
     with (
         closing_fd(open_browser_root(browser_root)) as root_fd,
-        closing_fd(
-            open_private_dir(root_fd, RESULTS_DIR_NAME, create=False)
-        ) as results_fd,
+        closing_fd(open_private_dir(root_fd, "results", create=False)) as results_fd,
     ):
         assert open_locked_round(results_fd, sym_to_dir) is None
         assert open_locked_round(results_fd, sym_dangling) is None
@@ -634,10 +599,10 @@ def test_invalid_scan_and_process_states_return_none(browser_root: Path):
     with (
         closing_fd(open_browser_root(browser_root)) as root_fd,
         closing_fd(
-            open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=True)
+            open_private_dir(root_fd, ".retention", create=True)
         ) as retention_fd,
     ):
-        scan_path = browser_root / MAINTENANCE_DIR_NAME / SCAN_STATE_NAME
+        scan_path = browser_root / ".retention" / SCAN_STATE_NAME
         for bad_scan in (
             b"{corrupt",
             b'{"version":2,"last_scan_finished_at":100}',
@@ -677,7 +642,7 @@ def test_publish_round_order_and_cleanup_on_failure(
     browser_root: Path, monkeypatch: pytest.MonkeyPatch
 ):
     round_id = uuid4().hex
-    results_path = browser_root / RESULTS_DIR_NAME
+    results_path = browser_root / "results"
     results_path.mkdir(mode=0o700)
     r_dir = results_path / round_dir_name(round_id)
 
@@ -697,9 +662,7 @@ def test_publish_round_order_and_cleanup_on_failure(
     monkeypatch.setattr(retention, "write_round_state", spy_write)
     with (
         closing_fd(open_browser_root(browser_root)) as root_fd,
-        closing_fd(
-            open_private_dir(root_fd, RESULTS_DIR_NAME, create=False)
-        ) as results_fd,
+        closing_fd(open_private_dir(root_fd, "results", create=False)) as results_fd,
     ):
         with publish_round(results_fd, round_id) as handle:
             assert observed_during_write == {
@@ -721,9 +684,7 @@ def test_publish_round_order_and_cleanup_on_failure(
     monkeypatch.setattr(retention, "write_round_state", fail_write)
     with (
         closing_fd(open_browser_root(browser_root)) as root_fd,
-        closing_fd(
-            open_private_dir(root_fd, RESULTS_DIR_NAME, create=False)
-        ) as results_fd,
+        closing_fd(open_private_dir(root_fd, "results", create=False)) as results_fd,
     ):
         with pytest.raises(OSError) as exc_info:
             publish_round(results_fd, fail_id)
@@ -739,7 +700,7 @@ def test_publish_round_order_and_cleanup_on_failure(
 def test_lock_stale_inode_does_not_unlink_replacement_and_closes_fd_once(
     browser_root: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    results_path = browser_root / RESULTS_DIR_NAME
+    results_path = browser_root / "results"
     results_path.mkdir(mode=0o700)
     round_id = uuid4().hex
     r_dir = results_path / round_dir_name(round_id)
@@ -767,9 +728,7 @@ def test_lock_stale_inode_does_not_unlink_replacement_and_closes_fd_once(
 
     with (
         closing_fd(open_browser_root(browser_root)) as root_fd,
-        closing_fd(
-            open_private_dir(root_fd, RESULTS_DIR_NAME, create=False)
-        ) as results_fd,
+        closing_fd(open_private_dir(root_fd, "results", create=False)) as results_fd,
     ):
         closed_fds.clear()
         with pytest.raises(OSError) as exc_info:
@@ -790,11 +749,9 @@ def test_cleanup_paths_never_double_close_fds(
     with (
         closing_fd(open_browser_root(browser_root)) as root_fd,
         closing_fd(
-            open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=True)
+            open_private_dir(root_fd, ".retention", create=True)
         ) as retention_fd,
-        closing_fd(
-            open_private_dir(root_fd, RESULTS_DIR_NAME, create=True)
-        ) as results_fd,
+        closing_fd(open_private_dir(root_fd, "results", create=True)) as results_fd,
     ):
         closed_fds: list[int] = []
         real_close = os.close
@@ -820,7 +777,7 @@ def test_cleanup_paths_never_double_close_fds(
             assert len(closed_fds) == len(set(closed_fds)) == 2
 
         # Corrupt round.json returns None from open_locked_round and closes each fd once.
-        r_dir = browser_root / RESULTS_DIR_NAME / round_dir_name(round_id)
+        r_dir = browser_root / "results" / round_dir_name(round_id)
         _write_raw_control(r_dir / ROUND_STATE_NAME, b"{broken")
         closed_fds.clear()
         assert open_locked_round(results_fd, round_dir_name(round_id)) is None
@@ -862,16 +819,16 @@ def test_symlinks_never_followed_for_locks_control_files_or_dirs(
 
     with closing_fd(open_browser_root(browser_root)) as root_fd:
         # 2. Symlinked .retention directory is rejected.
-        (browser_root / MAINTENANCE_DIR_NAME).symlink_to(outside)
+        (browser_root / ".retention").symlink_to(outside)
         with pytest.raises(OSError):
-            open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=True)
-        (browser_root / MAINTENANCE_DIR_NAME).unlink()
+            open_private_dir(root_fd, ".retention", create=True)
+        (browser_root / ".retention").unlink()
 
         with closing_fd(
-            open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=True)
+            open_private_dir(root_fd, ".retention", create=True)
         ) as retention_fd:
             # 3. Symlinked scan.lock (pointing to file AND dangling) is rejected.
-            scan_lock_path = browser_root / MAINTENANCE_DIR_NAME / SCAN_LOCK_NAME
+            scan_lock_path = browser_root / ".retention" / SCAN_LOCK_NAME
             scan_lock_path.symlink_to(outside_lock)
             with pytest.raises(OSError) as exc_info:
                 acquire_scan_lock(retention_fd)
@@ -886,7 +843,7 @@ def test_symlinks_never_followed_for_locks_control_files_or_dirs(
             scan_lock_path.unlink()
 
             # 4. Symlinked scan.json is rejected on both read and write, target untouched.
-            scan_json_path = browser_root / MAINTENANCE_DIR_NAME / SCAN_STATE_NAME
+            scan_json_path = browser_root / ".retention" / SCAN_STATE_NAME
             scan_json_path.symlink_to(outside_scan_json)
             before_scan_bytes = outside_scan_json.read_bytes()
             with pytest.raises(OSError) as exc_info:
@@ -901,9 +858,9 @@ def test_symlinks_never_followed_for_locks_control_files_or_dirs(
             scan_json_path.unlink()
 
         with closing_fd(
-            open_private_dir(root_fd, RESULTS_DIR_NAME, create=True)
+            open_private_dir(root_fd, "results", create=True)
         ) as results_fd:
-            results_path = browser_root / RESULTS_DIR_NAME
+            results_path = browser_root / "results"
 
             # 5. Symlinked round.lock and round.json inside a real round directory.
             r_dir = results_path / round_dir_name(round_id)
@@ -967,10 +924,10 @@ def test_rejects_bad_permissions_hardlinks_fifos_path_traversal_and_cross_mount(
                 open_private_dir(root_fd, bad_name)
 
         with closing_fd(
-            open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=True)
+            open_private_dir(root_fd, ".retention", create=True)
         ) as retention_fd:
             # World-readable control file rejected.
-            scan_path = browser_root / MAINTENANCE_DIR_NAME / SCAN_STATE_NAME
+            scan_path = browser_root / ".retention" / SCAN_STATE_NAME
             _write_raw_control(
                 scan_path,
                 json.dumps(ScanState(last_scan_finished_at=100).to_dict()).encode(),
@@ -994,7 +951,7 @@ def test_rejects_bad_permissions_hardlinks_fifos_path_traversal_and_cross_mount(
             other.unlink()
 
             # FIFO replacing lock or control file is rejected without blocking.
-            fifo_lock = browser_root / MAINTENANCE_DIR_NAME / SCAN_LOCK_NAME
+            fifo_lock = browser_root / ".retention" / SCAN_LOCK_NAME
             os.mkfifo(fifo_lock, 0o600)
             with pytest.raises(OSError):
                 acquire_scan_lock(retention_fd)
@@ -1020,16 +977,14 @@ def test_rejects_bad_permissions_hardlinks_fifos_path_traversal_and_cross_mount(
 def test_verify_same_entry_detects_rename_replacement(browser_root: Path):
     with (
         closing_fd(open_browser_root(browser_root)) as root_fd,
-        closing_fd(
-            open_private_dir(root_fd, RESULTS_DIR_NAME, create=True)
-        ) as results_fd,
+        closing_fd(open_private_dir(root_fd, "results", create=True)) as results_fd,
     ):
         name = round_dir_name(uuid4().hex)
-        first_dir = browser_root / RESULTS_DIR_NAME / name
+        first_dir = browser_root / "results" / name
         first_dir.mkdir(mode=0o700)
         with closing_fd(open_existing_dir(results_fd, name)) as fd:
             assert verify_same_entry(results_fd, name, fd)
-            moved = browser_root / RESULTS_DIR_NAME / "moved-away"
+            moved = browser_root / "results" / "moved-away"
             first_dir.rename(moved)
             assert not verify_same_entry(results_fd, name, fd)
             first_dir.mkdir(mode=0o700)
@@ -1047,15 +1002,15 @@ def test_released_handles_and_last_error_validation(browser_root: Path):
             )
 
     # Non-private .retention directory (0755) is rejected.
-    (browser_root / MAINTENANCE_DIR_NAME).mkdir(mode=0o755)
-    (browser_root / MAINTENANCE_DIR_NAME).chmod(0o755)
+    (browser_root / ".retention").mkdir(mode=0o755)
+    (browser_root / ".retention").chmod(0o755)
     with closing_fd(open_browser_root(browser_root)) as root_fd:
         with pytest.raises(OSError):
-            open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=False)
-        (browser_root / MAINTENANCE_DIR_NAME).chmod(0o700)
+            open_private_dir(root_fd, ".retention", create=False)
+        (browser_root / ".retention").chmod(0o700)
 
         with closing_fd(
-            open_private_dir(root_fd, MAINTENANCE_DIR_NAME, create=False)
+            open_private_dir(root_fd, ".retention", create=False)
         ) as retention_fd:
             lock = acquire_scan_lock(retention_fd)
             assert lock is not None
@@ -1067,7 +1022,7 @@ def test_released_handles_and_last_error_validation(browser_root: Path):
                     pass
 
         with closing_fd(
-            open_private_dir(root_fd, RESULTS_DIR_NAME, create=True)
+            open_private_dir(root_fd, "results", create=True)
         ) as results_fd:
             rid = uuid4().hex
             handle = publish_round(results_fd, rid)
