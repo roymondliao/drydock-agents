@@ -338,3 +338,150 @@ def test_web_hook_version_and_platform_gate_independent_of_existing_features():
     assert supports("agy", "workspace_access", "1.5.24", platform="linux") is True
     assert supported_versions("agy", "browser") == "1.5.x"
     assert supported_versions("agy", "workspace_access") == "1.5.x"
+
+
+def test_install_web_hook_fresh_merge_idempotent_and_preserves_existing_data(
+    tmp_path: Path,
+):
+    # 1. Fresh profile: creates .gemini/config/hooks.json (0600) with managed group.
+    fresh = _make_profile(tmp_path, "fresh-agy")
+    installed = agy_hooks.install_web_hook(fresh)
+    assert installed == hooks_path(fresh)
+    assert verify_web_hook(fresh).ok
+    assert (installed.lstat().st_mode & 0o777) == 0o600
+    assert list(installed.parent.glob(".hooks.json.tmp-*")) == []
+
+    # Rerun on matching config preserves bytes, inode, and mtime.
+    before = (
+        installed.read_bytes(),
+        installed.lstat().st_ino,
+        installed.lstat().st_mtime_ns,
+    )
+    assert agy_hooks.install_web_hook(fresh) == installed
+    assert (
+        installed.read_bytes(),
+        installed.lstat().st_ino,
+        installed.lstat().st_mtime_ns,
+    ) == before
+
+    # 2. Existing profile with login/conversation data and other hook groups:
+    # appends Drydock group while preserving group order and unrelated profile files.
+    existing = _make_profile(tmp_path, "existing-agy")
+    auth_file = existing / ".gemini" / "oauth_creds.json"
+    conv_file = existing / ".gemini" / "conversations" / "session-1.json"
+    auth_file.parent.mkdir(mode=0o700, parents=True)
+    conv_file.parent.mkdir(mode=0o700, parents=True)
+    auth_file.write_text('{"token":"keep"}')
+    conv_file.write_text('{"turns":1}')
+    _write_hooks(
+        existing,
+        json.dumps(
+            {
+                "user-first": {"enabled": True},
+                "user-second": {"enabled": False},
+            }
+        ).encode("utf-8"),
+    )
+
+    merged_path = agy_hooks.install_web_hook(existing)
+    parsed = json.loads(merged_path.read_text(encoding="utf-8"))
+    assert list(parsed.keys()) == ["user-first", "user-second", HOOK_GROUP_NAME]
+    assert parsed["user-first"] == {"enabled": True}
+    assert parsed["user-second"] == {"enabled": False}
+    assert verify_web_hook(existing).ok
+    assert auth_file.read_text() == '{"token":"keep"}'
+    assert conv_file.read_text() == '{"turns":1}'
+
+
+def test_install_web_hook_conflict_corrupt_external_edit_and_publish_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from drydock_agents.core.errors import WorkerError
+
+    group_name, group = load_packaged_web_hook()
+
+    # 1. Same-name conflict (disabled or modified) -> WorkerError, original untouched.
+    for variant in ({**group, "enabled": False}, {**group, "extra": 1}):
+        prof = _make_profile(tmp_path, f"conflict-{len(variant)}")
+        raw = json.dumps({group_name: variant}).encode("utf-8")
+        target = _write_hooks(prof, raw)
+        ino = target.lstat().st_ino
+        with pytest.raises(WorkerError) as exc_info:
+            agy_hooks.install_web_hook(prof)
+        assert exc_info.value.error.code == "configuration_invalid"
+        assert str(target) in exc_info.value.error.remedy
+        assert target.read_bytes() == raw and target.lstat().st_ino == ino
+
+    # 2. Corrupt JSON -> WorkerError without echoing file content, original untouched.
+    corrupt_prof = _make_profile(tmp_path, "corrupt")
+    secret = "PRIVATE_HOOK_CONTENT_DO_NOT_ECHO"
+    corrupt_raw = f'{{"broken": "{secret}"'.encode()
+    corrupt_target = _write_hooks(corrupt_prof, corrupt_raw)
+    with pytest.raises(WorkerError) as exc_info:
+        agy_hooks.install_web_hook(corrupt_prof)
+    assert exc_info.value.error.code == "configuration_invalid"
+    assert secret not in (exc_info.value.error.message or "")
+    assert secret not in (exc_info.value.error.detail or "")
+    assert corrupt_target.read_bytes() == corrupt_raw
+
+    # 3. External file appears right before exclusive initial link -> does NOT overwrite!
+    race_new = _make_profile(tmp_path, "race-new")
+    real_stage = agy_hooks._write_staged_temp
+    external_content = b'{"external-new": {"enabled": true}}\n'
+
+    def appear_during_stage(config_fd: int, payload: bytes):
+        staged = real_stage(config_fd, payload)
+        hooks_path(race_new).write_bytes(external_content)
+        return staged
+
+    monkeypatch.setattr(agy_hooks, "_write_staged_temp", appear_during_stage)
+    with pytest.raises(WorkerError) as exc_info:
+        agy_hooks.install_web_hook(race_new)
+    assert exc_info.value.error.code == "configuration_invalid"
+    assert hooks_path(race_new).read_bytes() == external_content
+    assert list(hooks_path(race_new).parent.glob(".hooks.json.tmp-*")) == []
+
+    # 4. External edit right before replace on existing file -> does NOT overwrite!
+    race_edit = _make_profile(tmp_path, "race-edit")
+    _write_hooks(race_edit, b'{"before": {"enabled": true}}\n')
+    edited_content = b'{"before": {"enabled": true}, "edited": {"enabled": false}}\n'
+
+    def edit_during_stage(config_fd: int, payload: bytes):
+        staged = real_stage(config_fd, payload)
+        hooks_path(race_edit).write_bytes(edited_content)
+        return staged
+
+    monkeypatch.setattr(agy_hooks, "_write_staged_temp", edit_during_stage)
+    with pytest.raises(WorkerError) as exc_info:
+        agy_hooks.install_web_hook(race_edit)
+    assert exc_info.value.error.code == "configuration_invalid"
+    assert hooks_path(race_edit).read_bytes() == edited_content
+    assert list(hooks_path(race_edit).parent.glob(".hooks.json.tmp-*")) == []
+
+    # 5. Failure during publish (os.replace raises OSError) -> cleans temp & preserves original.
+    monkeypatch.setattr(agy_hooks, "_write_staged_temp", real_stage)
+    fail_pub = _make_profile(tmp_path, "fail-publish")
+    orig_raw = b'{"keep": {"enabled": true}}\n'
+    orig_target = _write_hooks(fail_pub, orig_raw)
+
+    def fail_replace(*_args, **_kwargs):
+        raise OSError("simulated replace failure")
+
+    monkeypatch.setattr(agy_hooks.os, "replace", fail_replace)
+    with pytest.raises(WorkerError) as exc_info:
+        agy_hooks.install_web_hook(fail_pub)
+    assert exc_info.value.error.code == "configuration_invalid"
+    assert orig_target.read_bytes() == orig_raw
+    assert list(orig_target.parent.glob(".hooks.json.tmp-*")) == []
+
+
+def test_init_and_preflight_with_aliased_account_home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    profile = home / ".drydock-agents" / "agy"
+    profile.mkdir(mode=0o700, parents=True)
+    alias = tmp_path / "home-alias"
+    alias.symlink_to(home)
+    monkeypatch.setattr(agy_hooks.profiles, "account_home", lambda: alias)
+    selected = alias / ".drydock-agents" / "agy"
+    agy_hooks.install_web_hook(selected)
+    assert agy_hooks.verify_web_hook(selected).ok

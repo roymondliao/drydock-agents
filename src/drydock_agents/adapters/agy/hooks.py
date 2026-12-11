@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import errno
+import fcntl
 import json
 import os
 import stat
+from collections.abc import Generator
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import cache
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, Literal
+from uuid import uuid4
 
 from drydock_agents.core.browser.files import (
     DIRECTORY,
@@ -19,6 +23,8 @@ from drydock_agents.core.browser.files import (
     mount_identity,
     open_directory,
 )
+from drydock_agents.core import profiles
+from drydock_agents.core.errors import WorkerError, diagnostic
 from drydock_agents.core.harness_support import supported_versions, supports
 
 HOOK_GROUP_NAME = "drydock-web-tools-v1"
@@ -26,6 +32,7 @@ HOOKS_REL_DIRS = (".gemini", "config")
 HOOKS_FILENAME = "hooks.json"
 WEB_HOOK_FEATURE = "web_hooks"
 
+_INSTALL_LOCK_NAME = ".drydock-hooks.lock"
 _MAX_HOOKS_BYTES = 1024 * 1024
 _O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 _OPEN_DIR_FLAGS = DIRECTORY | _O_CLOEXEC
@@ -183,33 +190,42 @@ def _read_bounded(fd: int, limit: int) -> bytes:
     return b"".join(chunks)
 
 
-def read_hooks_in_dir(
+def _read_hooks_snapshot(
     config_fd: int, target: Path, *, expected_mount: int
-) -> WebHookInspection:
-    """Read and validate hooks.json relative to an open config directory fd without writing."""
+) -> tuple[WebHookInspection, bytes | None]:
+    """Read hooks.json relative to config_fd and return both inspection and raw bytes."""
     fd: int | None = None
     try:
         try:
             fd = os.open(HOOKS_FILENAME, _OPEN_READ_FLAGS, dir_fd=config_fd)
         except FileNotFoundError:
-            return WebHookInspection(status="missing", path=target)
+            return WebHookInspection(status="missing", path=target), None
         except PermissionError:
-            return WebHookInspection(
-                status="unreadable",
-                path=target,
-                detail="Hooks configuration is not readable",
+            return (
+                WebHookInspection(
+                    status="unreadable",
+                    path=target,
+                    detail="Hooks configuration is not readable",
+                ),
+                None,
             )
         except OSError as exc:
             if exc.errno in (errno.ELOOP, errno.ENOTDIR, errno.EISDIR):
-                return WebHookInspection(
-                    status="unsafe_path",
-                    path=target,
-                    detail="Hooks configuration must be a regular file, not a symlink",
+                return (
+                    WebHookInspection(
+                        status="unsafe_path",
+                        path=target,
+                        detail="Hooks configuration must be a regular file, not a symlink",
+                    ),
+                    None,
                 )
-            return WebHookInspection(
-                status="unreadable",
-                path=target,
-                detail="Could not open hooks configuration",
+            return (
+                WebHookInspection(
+                    status="unreadable",
+                    path=target,
+                    detail="Could not open hooks configuration",
+                ),
+                None,
             )
 
         info = os.fstat(fd)
@@ -218,42 +234,60 @@ def read_hooks_in_dir(
             or info.st_uid != os.getuid()
             or info.st_nlink != 1
         ):
-            return WebHookInspection(
-                status="unsafe_path",
-                path=target,
-                detail="Hooks configuration must be a single-link account-owned regular file",
+            return (
+                WebHookInspection(
+                    status="unsafe_path",
+                    path=target,
+                    detail="Hooks configuration must be a single-link account-owned regular file",
+                ),
+                None,
             )
         if mount_identity(fd) != expected_mount:
-            return WebHookInspection(
-                status="unsafe_path",
-                path=target,
-                detail="Hooks configuration crosses filesystem mount boundary",
+            return (
+                WebHookInspection(
+                    status="unsafe_path",
+                    path=target,
+                    detail="Hooks configuration crosses filesystem mount boundary",
+                ),
+                None,
             )
         if info.st_size > _MAX_HOOKS_BYTES:
-            return WebHookInspection(
-                status="invalid_json",
-                path=target,
-                detail="Hooks configuration exceeds size limit",
+            return (
+                WebHookInspection(
+                    status="invalid_json",
+                    path=target,
+                    detail="Hooks configuration exceeds size limit",
+                ),
+                None,
             )
         try:
             raw = _read_bounded(fd, _MAX_HOOKS_BYTES)
         except PermissionError:
-            return WebHookInspection(
-                status="unreadable",
-                path=target,
-                detail="Hooks configuration is not readable",
+            return (
+                WebHookInspection(
+                    status="unreadable",
+                    path=target,
+                    detail="Hooks configuration is not readable",
+                ),
+                None,
             )
         except OSError:
-            return WebHookInspection(
-                status="unreadable",
-                path=target,
-                detail="Could not read hooks configuration",
+            return (
+                WebHookInspection(
+                    status="unreadable",
+                    path=target,
+                    detail="Could not read hooks configuration",
+                ),
+                None,
             )
         except ValueError:
-            return WebHookInspection(
-                status="invalid_json",
-                path=target,
-                detail="Hooks configuration exceeds size limit",
+            return (
+                WebHookInspection(
+                    status="invalid_json",
+                    path=target,
+                    detail="Hooks configuration exceeds size limit",
+                ),
+                None,
             )
     finally:
         if fd is not None:
@@ -262,13 +296,35 @@ def read_hooks_in_dir(
     try:
         parsed = parse_hooks_json(raw)
     except UnicodeDecodeError, ValueError, RecursionError:
-        return WebHookInspection(
-            status="invalid_json",
-            path=target,
-            detail="Hooks configuration must be a valid JSON object without duplicate keys",
-            stat_info=info,
+        return (
+            WebHookInspection(
+                status="invalid_json",
+                path=target,
+                detail="Hooks configuration must be a valid JSON object without duplicate keys",
+                stat_info=info,
+            ),
+            raw,
         )
-    return inspect_hooks_mapping(parsed, target, stat_info=info)
+    return inspect_hooks_mapping(parsed, target, stat_info=info), raw
+
+
+def read_hooks_in_dir(
+    config_fd: int, target: Path, *, expected_mount: int
+) -> WebHookInspection:
+    """Read and validate hooks.json relative to an open config directory fd without writing."""
+    inspection, _ = _read_hooks_snapshot(
+        config_fd, target, expected_mount=expected_mount
+    )
+    return inspection
+
+
+def _open_profile(profile: Path) -> int:
+    # The OS account home may be a mount alias. The Drydock subtree itself
+    # must still pass the component-by-component, no-symlink checks.
+    home = profiles.account_home()
+    if profile.is_relative_to(home):
+        profile = home.resolve(strict=True) / profile.relative_to(home)
+    return open_directory(profile)
 
 
 def verify_web_hook(profile: Path) -> WebHookInspection:
@@ -277,7 +333,7 @@ def verify_web_hook(profile: Path) -> WebHookInspection:
     fd: int | None = None
     try:
         try:
-            fd = open_directory(profile)
+            fd = _open_profile(profile)
         except FileNotFoundError:
             return WebHookInspection(status="missing", path=target)
         except PermissionError:
@@ -357,3 +413,345 @@ def verify_web_hook(profile: Path) -> WebHookInspection:
     finally:
         if fd is not None:
             os.close(fd)
+
+
+def _install_error(
+    target: Path, reason: str, *, detail: str | None = None
+) -> WorkerError:
+    return WorkerError(
+        diagnostic(
+            "configuration_invalid",
+            backend="agy",
+            layer="profile",
+            setting=HOOK_GROUP_NAME,
+            path=str(target),
+            reason=reason,
+            detail=detail,
+        )
+    )
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    written = 0
+    while written < len(view):
+        written += os.write(fd, view[written:])
+
+
+def _fsync_dir(dir_fd: int) -> None:
+    try:
+        os.fsync(dir_fd)
+    except OSError as exc:
+        if exc.errno not in (errno.EINVAL, errno.EBADF, errno.EROFS):
+            raise
+
+
+def _unlink_if_same_inode(
+    dir_fd: int, name: str, expected: os.stat_result | None
+) -> None:
+    if expected is None:
+        return
+    try:
+        current = os.lstat(name, dir_fd=dir_fd)
+        if (
+            current.st_ino == expected.st_ino
+            and current.st_dev == expected.st_dev
+            and stat.S_ISREG(current.st_mode)
+        ):
+            os.unlink(name, dir_fd=dir_fd)
+    except OSError:
+        pass
+
+
+@contextmanager
+def _install_lock(
+    profile_fd: int, *, expected_mount: int, target: Path
+) -> Generator[None]:
+    """Serialize concurrent init writers using a fixed 0600 lock file under profile_fd."""
+    created = False
+    fd: int | None = None
+    locked = False
+    try:
+        try:
+            fd = os.open(
+                _INSTALL_LOCK_NAME,
+                os.O_RDWR
+                | os.O_CREAT
+                | os.O_EXCL
+                | os.O_NOFOLLOW
+                | os.O_NONBLOCK
+                | _O_CLOEXEC,
+                0o600,
+                dir_fd=profile_fd,
+            )
+            created = True
+        except FileExistsError:
+            fd = os.open(
+                _INSTALL_LOCK_NAME,
+                os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | _O_CLOEXEC,
+                dir_fd=profile_fd,
+            )
+        if os.get_inheritable(fd):
+            os.set_inheritable(fd, False)
+        if created:
+            os.fchmod(fd, 0o600)
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_nlink != 1
+            or mount_identity(fd) != expected_mount
+        ):
+            raise _install_error(
+                target,
+                "agy hook install lock is unsafe",
+                detail="Remove or fix the lock file under the agy profile and rerun dry-worker init.",
+            )
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        locked = True
+        yield
+    except WorkerError:
+        raise
+    except OSError as exc:
+        raise _install_error(
+            target,
+            "could not acquire agy hook install lock",
+            detail="Check ownership and permissions under the agy profile, then rerun dry-worker init.",
+        ) from exc
+    finally:
+        if fd is not None:
+            if locked:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            os.close(fd)
+
+
+def _open_or_create_config_dir(
+    profile_fd: int, *, expected_mount: int, target: Path
+) -> int:
+    uid = os.getuid()
+    parent_fd = profile_fd
+    owned_fd: int | None = None
+    try:
+        for segment in HOOKS_REL_DIRS:
+            try:
+                os.mkdir(segment, 0o700, dir_fd=parent_fd)
+            except FileExistsError:
+                pass
+            child: int | None = os.open(segment, _OPEN_DIR_FLAGS, dir_fd=parent_fd)
+            try:
+                info = os.fstat(child)
+                if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid:
+                    raise _install_error(
+                        target,
+                        f"directory {segment!r} is not an account-owned directory",
+                        detail="Fix the directory path and rerun dry-worker init.",
+                    )
+                if mount_identity(child) != expected_mount:
+                    raise _install_error(
+                        target,
+                        f"directory {segment!r} crosses a filesystem mount boundary",
+                        detail="Ensure the agy profile stays on a single filesystem and rerun dry-worker init.",
+                    )
+                prev = owned_fd
+                owned_fd = child
+                parent_fd = child
+                child = None
+                if prev is not None:
+                    os.close(prev)
+            finally:
+                if child is not None:
+                    os.close(child)
+        assert owned_fd is not None
+        result = owned_fd
+        owned_fd = None
+        return result
+    except WorkerError:
+        raise
+    except OSError as exc:
+        raise _install_error(
+            target,
+            "could not prepare the agy hooks directory",
+            detail="Ensure .gemini/config is an accessible real directory (not a symlink), then rerun dry-worker init.",
+        ) from exc
+    finally:
+        if owned_fd is not None:
+            os.close(owned_fd)
+
+
+def _write_staged_temp(config_fd: int, payload: bytes) -> tuple[str, os.stat_result]:
+    temp_name = f".{HOOKS_FILENAME}.tmp-{uuid4().hex}"
+    fd: int | None = os.open(
+        temp_name,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | _O_CLOEXEC,
+        0o600,
+        dir_fd=config_fd,
+    )
+    temp_info: os.stat_result | None = None
+    try:
+        if os.get_inheritable(fd):
+            os.set_inheritable(fd, False)
+        os.fchmod(fd, 0o600)
+        temp_info = os.fstat(fd)
+        _write_all(fd, payload)
+        os.fsync(fd)
+        close_fd = fd
+        fd = None
+        os.close(close_fd)
+        return temp_name, temp_info
+    except BaseException:
+        if fd is not None:
+            os.close(fd)
+        _unlink_if_same_inode(config_fd, temp_name, temp_info)
+        raise
+
+
+def _same_snapshot(
+    before: WebHookInspection,
+    before_raw: bytes | None,
+    after: WebHookInspection,
+    after_raw: bytes | None,
+) -> bool:
+    if before.stat_info is None or after.stat_info is None:
+        return False
+    return (
+        before.stat_info.st_ino == after.stat_info.st_ino
+        and before.stat_info.st_dev == after.stat_info.st_dev
+        and before_raw == after_raw
+    )
+
+
+def install_web_hook(profile: Path) -> Path:
+    """Install or verify the managed agy Web hook group under <profile>/.gemini/config/hooks.json."""
+    target = hooks_path(profile)
+    profile_fd: int | None = None
+    config_fd: int | None = None
+    try:
+        try:
+            profile_fd = _open_profile(profile)
+        except (OSError, ValueError) as exc:
+            raise _install_error(
+                target,
+                "could not safely open the dedicated agy profile",
+                detail="Check profile ownership and permissions, then rerun dry-worker init.",
+            ) from exc
+
+        root_info = os.fstat(profile_fd)
+        if (
+            not stat.S_ISDIR(root_info.st_mode)
+            or root_info.st_uid != os.getuid()
+            or (root_info.st_mode & 0o077) != 0
+            or (root_info.st_mode & 0o700) != 0o700
+        ):
+            raise _install_error(
+                target,
+                "dedicated agy profile must be an owner-only directory (0700)",
+                detail="Fix profile permissions and rerun dry-worker init.",
+            )
+        root_mount = mount_identity(profile_fd)
+
+        with _install_lock(profile_fd, expected_mount=root_mount, target=target):
+            config_fd = _open_or_create_config_dir(
+                profile_fd, expected_mount=root_mount, target=target
+            )
+            inspection, original_raw = _read_hooks_snapshot(
+                config_fd, target, expected_mount=root_mount
+            )
+            if inspection.status == "valid":
+                return target
+            if inspection.status == "conflict":
+                raise _install_error(
+                    target,
+                    f"existing {HOOK_GROUP_NAME} hook group conflicts with Drydock's rule",
+                    detail=(
+                        f"{inspection.detail}. Resolve or remove {HOOK_GROUP_NAME} in "
+                        f"{target} and rerun dry-worker init."
+                    ),
+                )
+            if inspection.status in ("invalid_json", "unsafe_path", "unreadable"):
+                raise _install_error(
+                    target,
+                    inspection.detail or "could not read hooks configuration",
+                    detail=f"Fix {target} and rerun dry-worker init.",
+                )
+
+            group_name, group = load_packaged_web_hook()
+            payload = (json.dumps({group_name: group}, indent=2) + "\n").encode()
+            if original_raw is not None:
+                # Preserve user-owned values verbatim, including arbitrary-precision
+                # JSON numbers that would change during a decode/encode round trip.
+                prefix = original_raw.rstrip()[:-1]
+                payload = prefix + (b"," if inspection.data else b"") + payload[1:]
+            if len(payload) > _MAX_HOOKS_BYTES:
+                raise _install_error(
+                    target, "merged hooks configuration exceeds size limit"
+                )
+
+            try:
+                temp_name, temp_info = _write_staged_temp(config_fd, payload)
+            except OSError as exc:
+                raise _install_error(
+                    target,
+                    "could not write staged agy hooks configuration",
+                    detail=f"Check write permissions for {target.parent} and rerun dry-worker init.",
+                ) from exc
+
+            replaced = False
+            try:
+                if inspection.status == "missing":
+                    try:
+                        os.link(
+                            temp_name,
+                            HOOKS_FILENAME,
+                            src_dir_fd=config_fd,
+                            dst_dir_fd=config_fd,
+                        )
+                    except FileExistsError as exc:
+                        raise _install_error(
+                            target,
+                            "hooks configuration appeared concurrently during installation",
+                            detail=f"Inspect {target} and rerun dry-worker init.",
+                        ) from exc
+                    _unlink_if_same_inode(config_fd, temp_name, temp_info)
+                    replaced = True
+                else:
+                    current, current_raw = _read_hooks_snapshot(
+                        config_fd, target, expected_mount=root_mount
+                    )
+                    if not _same_snapshot(
+                        inspection, original_raw, current, current_raw
+                    ):
+                        raise _install_error(
+                            target,
+                            "hooks configuration changed concurrently before publish",
+                            detail=f"Inspect {target} and rerun dry-worker init.",
+                        )
+                    os.replace(
+                        temp_name,
+                        HOOKS_FILENAME,
+                        src_dir_fd=config_fd,
+                        dst_dir_fd=config_fd,
+                    )
+                    replaced = True
+                _fsync_dir(config_fd)
+            except WorkerError:
+                raise
+            except OSError as exc:
+                raise _install_error(
+                    target,
+                    "could not publish agy hooks configuration",
+                    detail=f"Check permissions for {target} and rerun dry-worker init.",
+                ) from exc
+            finally:
+                if not replaced:
+                    _unlink_if_same_inode(config_fd, temp_name, temp_info)
+
+            return target
+    finally:
+        if config_fd is not None:
+            os.close(config_fd)
+        if profile_fd is not None:
+            os.close(profile_fd)

@@ -4,6 +4,7 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
+from drydock_agents.adapters.agy.hooks import install_web_hook
 from drydock_agents.core.adapter import Command
 from drydock_agents.core.discovery import Discovery
 from drydock_agents.core.errors import WorkerError
@@ -32,6 +33,8 @@ def initialize_backend(
     select_profile(task, create=True)
     assert task.config_dir is not None
     cwd = Path(task.config_dir)
+    if backend == "agy":
+        install_web_hook(cwd)
     if not confirm_login(backend):
         return
     command = profile_command(Command((executable, *adapter.login_args), cwd), task)
