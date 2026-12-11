@@ -23,6 +23,7 @@ from drydock_agents.adapters.agy.hooks import (
 async def test_agy_start_and_resume_override_parent_web_env_across_cli_and_mcp(
     fixture_entry, fixture_env, profile_workers, monkeypatch
 ):
+    monkeypatch.setenv("FIXTURE_AGY_VERSION", "1.5.29")
     agy_profile = (profile_workers / "agy").resolve()
     target = install_web_hook(agy_profile)
     lock_file = agy_profile / ".drydock-hooks.lock"
@@ -159,21 +160,21 @@ async def test_agy_preflight_blocks_before_prompt_and_web_true_falls_back(
     assert code == 1 and bad_plat["error"]["code"] == "configuration_invalid", bad_plat
     assert "linux" in bad_plat["error"]["message"]
     assert "1.5.28" in bad_plat["error"]["message"]
-    assert "1.5.28" in bad_plat["error"]["remedy"]
+    assert "1.5.x" in bad_plat["error"]["remedy"]
     assert "dry-worker init" not in bad_plat["error"]["remedy"]
     assert not trace.exists()
     shutil.rmtree(agy_profile / ".gemini")
     monkeypatch.setenv("FIXTURE_AGY_WEB_HOOK_PLATFORM", "darwin")
 
     # 4. Unverified agy version -> fails with version diagnostic before /permissions.
-    monkeypatch.setenv("FIXTURE_AGY_VERSION", "1.5.27")
+    monkeypatch.setenv("FIXTURE_AGY_VERSION", "1.6.0")
     code, bad_ver = run_cli(
         fixture_entry, fixture_env, "start", backend="agy", task="blocked version"
     )
     assert code == 1 and bad_ver["error"]["code"] == "configuration_invalid", bad_ver
-    assert "1.5.27" in bad_ver["error"]["message"]
-    assert "1.5.28" in bad_ver["error"]["message"]
-    assert "1.5.28" in bad_ver["error"]["remedy"]
+    assert "1.6.0" in bad_ver["error"]["message"]
+    assert "1.5.x" in bad_ver["error"]["message"]
+    assert "1.5.x" in bad_ver["error"]["remedy"]
     assert "dry-worker init" not in bad_ver["error"]["remedy"]
     assert "web=true" not in bad_ver["error"]["remedy"]
     assert not trace.exists()

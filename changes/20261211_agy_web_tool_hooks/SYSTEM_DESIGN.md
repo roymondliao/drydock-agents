@@ -27,7 +27,7 @@ CLI、MCP 共用 agy adapter。每次 start 和 resume 都從本次 `TaskResult.
 
 ## 既有 profile 與派工失敗
 
-對要求關閉 Web 的 agy 輪次，在交付 prompt 前唯讀檢查已安裝的 Drydock 群組、啟用狀態、matcher、handler 與已驗證的版本能力。若缺少、遭變更、停用或版本能力未知，回傳設定診斷並提示重新執行 `dry-worker init` 或確認版本支援。這涵蓋升級前的 profile，以及 MCP 自動建立、尚未經過 init 的 profile。明確允許 Web 的輪次不依賴 Drydock 的拒絕規則，可繼續沿用自身原生政策。
+對要求關閉 Web 的 agy 輪次，在交付 prompt 前唯讀檢查已安裝的 Drydock 群組、啟用狀態、matcher、handler 與支援的 minor 與平台。若缺少、遭變更、停用或版本能力未知，回傳設定診斷並提示重新執行 `dry-worker init` 或確認版本支援。這涵蓋升級前的 profile，以及 MCP 自動建立、尚未經過 init 的 profile。明確允許 Web 的輪次不依賴 Drydock 的拒絕規則，可繼續沿用自身原生政策。
 
 預檢能確認磁碟上的規則，但不能保證 agy 執行每次 hook 都成功。原生 hook 執行錯誤可能被忽略；權限摘要應標明實際採用的 hook 政策，而非宣稱整個程序已斷網。只有在確認規則與版本能力後，才更新原本「搜尋仍由原生工具提供」的警告。[原生驗證邊界](VALIDATION.md) · [官方 hook 行為](https://antigravity.google/docs/hooks/)
 

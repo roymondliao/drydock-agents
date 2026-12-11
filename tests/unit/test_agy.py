@@ -550,8 +550,8 @@ async def test_agy_prepare_command_web_false_preflight_blocks_before_permissions
     assert secret not in err.message and secret not in err.remedy
     assert secret not in (err.detail or "")
 
-    # 5. Unverified versions (including 1.5.27, 1.5.29, None) -> version diagnostic before disk.
-    for bad_version in ("1.5.27", "1.5.29", None):
+    # 5. Unsupported or unknown versions -> version diagnostic before disk.
+    for bad_version in ("1.4.27", "1.6.0", None):
         with pytest.raises(WorkerError) as exc_info:
             await adapter.prepare_command(
                 _task(version=bad_version, config_dir=str(profile)), tmp_path
@@ -559,7 +559,7 @@ async def test_agy_prepare_command_web_false_preflight_blocks_before_permissions
         err = exc_info.value.error
         assert err.code == "configuration_invalid"
         assert (bad_version or "version unknown") in err.message
-        assert "1.5.28" in err.message and "1.5.28" in err.remedy
+        assert "1.5.x" in err.message and "1.5.x" in err.remedy
         assert "dry-worker init" not in err.remedy and "web=true" not in err.remedy
 
     # 6. Unverified platform (linux) even with 1.5.28 and a valid hook -> rejected before permissions.
@@ -573,7 +573,7 @@ async def test_agy_prepare_command_web_false_preflight_blocks_before_permissions
     err = exc_info.value.error
     assert err.code == "configuration_invalid"
     assert "linux" in err.message and "1.5.28" in err.message
-    assert "1.5.28" in err.remedy and "dry-worker init" not in err.remedy
+    assert "1.5.x" in err.remedy and "dry-worker init" not in err.remedy
 
     # 7. Explicit web=True succeeds on an old profile (no hook) and unverified version/platform.
     old_profile = (tmp_path / "old-profile").resolve()

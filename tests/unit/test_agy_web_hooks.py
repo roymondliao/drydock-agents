@@ -311,15 +311,11 @@ def test_verify_web_hook_refuses_symlinks_hardlinks_fifos_and_cross_mount(
 
 
 def test_web_hook_version_and_platform_gate_independent_of_existing_features():
-    assert supports_web_hooks("1.5.28", platform="darwin") is True
-    assert supported_web_hook_versions() == "1.5.28"
+    assert supported_web_hook_versions() == "1.5.x"
+    for version in ("1.5.0", "1.5.27", "1.5.29", "1.5.28-rc1", "1.5.28+build"):
+        assert supports_web_hooks(version, platform="darwin")
 
     for bad_version in (
-        "1.5.27",
-        "1.5.29",
-        "1.5.24",
-        "1.5.28-rc1",
-        "1.5.28+build",
         "1.5",
         "1.6.0",
         "",

@@ -41,7 +41,7 @@ handler 只讀自己的程序環境，兩條路徑都以 0 退出。allow 交回
 ## start、resume 與唯讀預檢
 
 1. CLI 和 MCP 沿用現有 request schema，省略 web 時值為 false。Runner 已選好 profile 並取得 harness 版本。將預檢放在 agy 的 `prepare_command()` 中，在原生權限查詢和交付任務前執行。預檢本身只讀設定，不建目錄、不修檔、不取得安裝用的寫入鎖。[Runner](../../src/drydock_agents/core/runner.py) · [AgyAdapter](../../src/drydock_agents/adapters/agy/adapter.py)
-2. web=false 時先核對 hook 能力，再以相同的群組比對契約驗證磁碟設定。首版採原生實測組合 macOS / agy 1.5.28。能力判定獨立於 browser 與 workspace access；現有 `supports()` 以 minor 比對，需支援精確版本條件或提供 agy 專用判定，不能從此次探測推論整個 1.5.x。web=true 可在舊 profile 直接按原生權限派工。
+2. web=false 時先核對 hook 能力，再以相同的群組比對契約驗證磁碟設定。使用共用的 `supports()` 依 minor 比對。web_hooks 獨立宣告支援 macOS / agy 1.5.x，原生實測使用 1.5.28。web=true 可在舊 profile 直接按原生權限派工。
 3. 在 `AgyAdapter.command()` 建立任務命令時，於現有環境覆寫值加入 `DRY_WORKER_WEB = "1" if task.web else "0"`。start 和 resume 使用各次 request 的值，無條件覆寫父程序同名值；保留既有 profile、深度限制、URL deny 與原生權限合併。兩個入口共用這條路徑。[環境合併](../../src/drydock_agents/core/execution.py)
 4. 在 `request.permissions` 沿用 `web` 與 `web_url_access`。建議 `web_search` 對已通過預檢的關閉輪次回報 `deny_by_hook`，開啟時回報 `native`。刪除成功關閉時舊有的「仍可搜尋」警告，保留 `context_filter=partial` 和不相關警告。此欄位描述配置政策。agy 可能忽略 handler 的執行錯誤，預檢也不能防止使用者在派工中修改檔案。
 
@@ -53,7 +53,7 @@ handler 只讀自己的程序環境，兩條路徑都以 0 退出。allow 交回
 | --- | --- |
 | 初始化時同名衝突或檔案損壞 | 說明位置與原因，提示修正衝突或 JSON 後再跑 init；保留使用者設定。 |
 | 關閉 Web 時缺少或停用規則 | 在送出 prompt 前返回。缺少時提示 `dry-worker init` 選 agy、可跳過登入。規則遭改寫或停用時提示先處理衝突。 |
-| 關閉 Web 時無法確認版本能力 | 提供偵測到的版本與已驗證組合。重新 init 不能解決版本不相容。 |
+| 關閉 Web 時無法確認版本能力 | 提供偵測到的版本與支援範圍。重新 init 不能解決版本不相容。 |
 | 明確啟用 Web | 帶入 1，依既有原生政策執行。使用者自己的 deny 仍可拒絕呼叫。 |
 
 ## 任務依賴

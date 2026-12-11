@@ -31,6 +31,6 @@ depends_on: [TASK-002, TASK-003]
   - 兩個並行原生 `agy 1.5.28` worker 共用同一暫存 profile 與正式 `install_web_hook()` 規則（另加次序在後的 sentinel hook 回傳 `NEXT_POLICY_DENY`），搭配 loopback 模型服務：`web=false` 的 `search_web` 收到產品拒絕訊息 `"Web access is disabled for this Drydock round."`；`web=true` 的 `search_web` 通過 Drydock hook 到達 `NEXT_POLICY_DENY`；兩輪的 `read_file` 均成功讀回測試檔案；`hooks.json` 內容、inode 與 mtime 全程未變。
   - 候選五個工具名稱在 `agy 1.5.28` headless 工具宣告中的狀態：僅 `search_web` 有註冊；`read_url_content`、`open_browser_url`、`read_browser_page`、`browser_subagent` 均未於該版本註冊（僅驗證 matcher 字串規則覆蓋）。
 - **文件與檢查**：
-  - 已更新 [Dry-Mode-Worker.md](../../docs/Dry-Mode-Worker.md)、[Worker-Profiles.md](../../docs/Worker-Profiles.md) 與 [README.md](README.md)，補齊版本／平台限制（macOS / `agy 1.5.28`）、舊 profile 升級與各類 `configuration_invalid` 診斷補救、手動使用專用 `HOME` 的預設拒絕行為，以及 hook 執行期失敗與外部改檔的保證邊界。
+  - 已更新 [Dry-Mode-Worker.md](../../docs/Dry-Mode-Worker.md)、[Worker-Profiles.md](../../docs/Worker-Profiles.md) 與 [README.md](README.md)，補齊版本／平台限制（macOS / `agy 1.5.x`）、舊 profile 升級與各類 `configuration_invalid` 診斷補救、手動使用專用 `HOME` 的預設拒絕行為，以及 hook 執行期失敗與外部改檔的保證邊界。
   - `.venv/bin/pytest -q tests/integration/test_agy_web_hook_dispatch.py tests/integration/test_agy_worker.py tests/unit/test_agy.py tests/unit/test_agy_web_hooks.py` 共 54 項通過。最終版 `DRY_WORKER_TEST_NATIVE_AGY=1 .venv/bin/pytest -q tests/integration/test_agy_web_hook_acceptance.py` 三項皆通過。
   - 提交前以 `.venv/bin/pre-commit run` 檢查 TASK-004 的 staged files。

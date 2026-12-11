@@ -72,7 +72,7 @@ def hooks_path(profile: Path) -> Path:
 
 
 def supports_web_hooks(version: str | None, *, platform: str | None = None) -> bool:
-    """Return True only for explicitly verified agy Web hook version/platform pairs."""
+    """Return True only for supported agy Web hook version/platform pairs."""
     return supports("agy", WEB_HOOK_FEATURE, version, platform=platform)
 
 
@@ -434,7 +434,7 @@ def require_web_hook_preflight(
                 layer="harness",
                 detected=task.version or "version unknown",
                 platform=current_platform,
-                verified=supported_web_hook_versions(),
+                versions=supported_web_hook_versions(),
             )
         )
     if not task.config_dir:
