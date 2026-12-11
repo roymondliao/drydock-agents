@@ -30,7 +30,7 @@ Adapter 請求下表的基本工具。實際可使用的工具受到原生權限
 | 讀檔、搜尋 codebase | 開 | Read、Grep、Glob | shell | read\_file |
 | 寫檔、改檔 | 開 | Edit、Write | apply\_patch | write\_file |
 | shell（依原生權限與 sandbox） | 請求 | Bash | shell | command |
-| 上網搜尋、抓網頁 | 依任務用 `--web` 請求 | WebFetch、WebSearch、Bash 的 curl／wget | `web_search` 設定 | web 開啟時沿用原生 URL 權限。內建搜尋仍依原生功能 |
+| 上網搜尋、抓網頁 | 依任務用 `--web` 請求 | WebFetch、WebSearch、Bash 的 curl／wget | `web_search` 設定 | 關閉時加入 URL deny，並以 hook 限制指定的原生工具。開啟時沿用原生政策 |
 
 Claude Code 預設可讀取啟動目錄。非互動派工時，adapter 用 `--allowedTools "Edit(/**)"` 預先允許 worker 在本次私有 cwd 建立及修改檔案。這條 Claude 原生規則涵蓋 Edit 和 Write。Bash 指令另依原生權限判定。[Claude Code 工具與路徑權限](https://code.claude.com/docs/en/permissions#what-read-and-edit-rules-cover)
 
@@ -224,9 +224,9 @@ Runner 查詢時逐項偵測 Codex（`codex`）、Claude Code（`claude`）和 A
 
 兩個入口共用 runner 的偵測結果。MCP 提供 `list_backends()`，CLI 提供 `dry-worker backends`。主動查詢時重新偵測，讓長時間執行的 MCP server 能看見既有 `PATH` 裡新安裝或移除的 CLI。`start` 在啟動 worker 前重新確認指定 backend；不可用時回傳 `backend_unavailable`、原因與目前可選的 backend，由呼叫端決定下一步。目前已註冊 Claude、Codex 與 agy 的 adapter。
 
-Harness 的功能版本支援集中在 [`adapters/support.toml`](../src/drydock_agents/adapters/support.toml)，由 discovery 與 adapter 共用判定。`minors` 以 `major.minor` 白名單比對，接受該 minor 的所有 patch；例如 `1.5` 包含 `1.5.21`、`1.5.24`，不包含 `1.6.0`。Codex 的 `0.172` 與 `0.174` 分別列入，未列出的 `0.173` 不會自動放行。`platforms` 限定作業系統，`unrestricted = true` 表示該功能不限制版本。這份設定隨套件發行，與模型選單的 `models.toml` 分開維護。
+Harness 的功能版本支援集中在 [`adapters/support.toml`](../src/drydock_agents/adapters/support.toml)，由 discovery 與 adapter 共用判定。`minors` 以 `major.minor` 白名單比對，接受該 minor 的所有 patch；例如 `1.5` 包含 `1.5.21`、`1.5.24`，不包含 `1.6.0`。Codex 的 `0.172` 與 `0.174` 分別列入，未列出的 `0.173` 不會自動放行。`versions` 以精確版本比對，不自動推論同 minor 的其他 patch。`platforms` 限定作業系統，`unrestricted = true` 表示該功能不限制版本。這份設定隨套件發行，與模型選單的 `models.toml` 分開維護。
 
-目前 `workspace_access` 支援 Codex `0.172.x`、`0.174.x` 和 agy `1.5.x`，Claude 不限版本。Browser 支援 macOS 上的 Codex `0.172.x`、`0.174.x`、Claude Code `2.1.x` 和 agy `1.5.x`。一般派工維持不設版本門檻；版本未知或不在白名單時，只拒絕需要該版本條件的功能。
+目前 `workspace_access` 支援 Codex `0.172.x`、`0.174.x` 和 agy `1.5.x`，Claude 不限版本。Browser 支援 macOS 上的 Codex `0.172.x`、`0.174.x`、Claude Code `2.1.x` 和 agy `1.5.x`。agy 關閉 Web（含省略 `web`）需要 macOS 與精確版本 `1.5.28`。其他組合會在交付任務前回報設定錯誤。明確開啟 Web 時沿用原生政策。
 
 升級 harness 後執行 `dry-worker backends --json`，或呼叫 MCP `list_backends()`，讀取 `feature_support.workspace_access` 與 `feature_support.browser`。CLI 表格也會顯示這兩欄。它們表示 CLI 已安裝且版本／平台符合政策，不代表 backend 已啟用、帳號可用或原生權限驗證完成。原生規則與權限檢查仍在派工時執行。
 
@@ -284,8 +284,9 @@ Runner 用 backend 名稱從 registry 選取 adapter。各 adapter 隨附自己�
 **Antigravity CLI**
 
 - 沿用本機 profile 與原生 Terminal sandbox。Adapter 從 stdout 最終 `result.response` 取得結構化答案候選，`step_update` 只供部分文字與警告。Resume 先核對 stdout 的原生 `init` ID，再送 stdin，避免未知 ID 的原生 fallback 另開對話執行。[原生驗收狀態](../changes/20261201_worker_io_contract/ACCEPTANCE.md)
-- 單輪 `--settings` 拒絕 MCP 工具呼叫。web=false 拒絕 `read_url(*)` 與 `execute_url(*)`。web=true 沿用已有效的原生 URL 權限。Runner 不加 wildcard grant，因原生 sandbox 的 wildcard allow 曾放寬既有 deny。原生唯讀 `/permissions` 查得本機 CLI 的 deny，與本輪新增 deny 合併；原生 ask、allow 與其他 scope 保留在原設定層。
-- 內建 `search_web` 仍可在 web=false 使用。若需要停用搜尋，請選擇具有該能力的 backend。原生臨時設定無可靠方式排除所有自訂 rules、hooks、skill catalog、plugins、MCP discovery 和額外工具。結果回報 `context_filter=partial`，並透過 warning 提醒搜尋限制。[Phase 4 驗收](../changes/20261126_phase_04_host_backend_dispatch/ACCEPTANCE.md#agy-worker)
+- 單輪 `--settings` 拒絕 MCP 工具呼叫，並合併原生 `/permissions` 查到的 deny。關閉 Web 時另加入 `read_url(*)` 與 `execute_url(*)` deny。開啟 Web 時沿用原生 URL 權限，使用者原有的 deny 仍然有效。
+- 每次 start、resume 都依本輪授權覆寫子程序的 `DRY_WORKER_WEB`。關閉時設為 `0`，並在查詢原生權限與交付任務前核對版本和專用 profile 的 hook。成功後回報 `request.permissions.web_search = "deny_by_hook"`。開啟時設為 `1`，由其他 hooks 和原生政策繼續判定，回報 `"native"`。
+- macOS 上的 agy 1.5.28 在本次 headless 實測只註冊了五個匹配名稱中的 `search_web`。預檢反映派工當下的設定，執行中的設定變更或 handler 失敗仍會影響結果。終端命令的網路權限由原生 sandbox 控制。自訂 rules、hooks、skills、plugins 與 MCP discovery 仍可能載入，結果維持 `context_filter=partial`。[profile 安裝與診斷](./Worker-Profiles.md#antigravity-cli) · [原生驗收](../changes/20261211_agy_web_tool_hooks/TASK-004-acceptance.md)
 
 ## 待驗證事項
 

@@ -103,7 +103,17 @@ env -u GEMINI_API_KEY -u GOOGLE_API_KEY -u AGY_ADC_AUTH -u GOOGLE_APPLICATION_CR
 
 選擇 `dry-worker init` 的 agy `login` 時也會執行同一原生命令。完成 Google 授權後，agy 會自行結束，`init` 會依原生命令的退出碼決定是否保存啟用清單。[Antigravity ACP 登入](https://antigravity.google/docs/ide/extensions/acp/#flags)
 
-使用同一 HOME 執行互動式 `agy`，再用 `/model`、`/effort`、`/permissions` 設定選項。原生 agent 資料位於專用 HOME 下的 `.gemini/`。Runner 的前置權限查詢與派工都斷開控制終端。需要登入時，背景程序回傳診斷；上述手動登入是獨立操作。agy 的原生全域 deny 和本輪限制會合併，`--web` 繼續依原生 URL 權限。`search_web` 仍有 Phase 4 記錄的原生限制。[Antigravity headless](https://antigravity.google/docs/cli/headless/) · [Phase 4 agy 驗收](../changes/20261126_phase_04_host_backend_dispatch/ACCEPTANCE.md#agy-worker)
+使用同一 HOME 執行互動式 `agy`，再用 `/model`、`/effort`、`/permissions` 設定選項。原生 agent 資料位於專用 HOME 下的 `.gemini/`。Runner 的前置權限查詢與派工都斷開控制終端。需要登入時，背景程序回傳診斷；上述手動登入是獨立操作。agy 的原生全域 deny 和本輪限制會合併，`--web` 繼續依原生 URL 權限與其他 hooks。[Antigravity headless](https://antigravity.google/docs/cli/headless/)
+
+#### Web 工具 hook、舊 profile 升級與診斷
+
+在 `dry-worker init` 勾選 `agy` 時（即使原生登入步驟選 `skip`），Drydock 會在 `~/.drydock-agents/agy/.gemini/config/hooks.json` 安裝固定群組 `drydock-web-tools-v1`，保留既有的其他 hook 群組、登入憑證與對話紀錄。CLI 與 MCP 派工只做唯讀預檢，不會建立或改寫 `hooks.json`。
+
+- **舊 profile 升級（缺少檔案或缺少 `drydock-web-tools-v1`）**：`web=false` 會在送出任務前回報 `configuration_invalid`。執行 `dry-worker init` 勾選 `agy`（已登入可直接選 `skip`）即可補裝並重試；已明確啟用 `web=true` 的輪次略過 hook 預檢，直接依原生政策執行。
+- **同名衝突（含 `enabled: false`）或無效 JSON**：`init` 與派工都會保留原檔且不把檔案內容帶入診斷。請先手動處理 `~/.drydock-agents/agy/.gemini/config/hooks.json` 的衝突或格式錯誤，必要時再重跑 `dry-worker init`。
+- **未驗證版本或非 macOS 平台**：`web=false` hook 預檢目前只驗證 macOS 上的 `agy 1.5.28`（精確版本）。遇到版本或平台不相容的 `configuration_invalid` 時，重跑 `dry-worker init` 無法解決；請改用已驗證的 macOS `agy 1.5.28`，或選擇支援該需求的 backend。
+- **手動以專用 HOME 執行 `agy`**：受管 hook 只在 `DRY_WORKER_WEB=1` 時放行，未設定或其他值預設拒絕五個匹配的 Web 工具。若手動執行互動式 `HOME="$root/agy" agy` 需要使用這些工具，請在該次命令明確設定 `DRY_WORKER_WEB=1`。
+- **保證邊界**：`web_search: "deny_by_hook"` 代表啟動前的唯讀預檢已確認 hook 配置；若派工期間檔案遭外部改寫，或 hook handler 執行期異常（非 0 退出、無效 JSON、或 agy 忽略 hook 錯誤），Drydock 無法保證 agy 必然阻擋呼叫。終端命令的網路權限仍由原生 sandbox 控制。
 
 ## 派工、續接與診斷
 

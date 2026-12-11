@@ -137,10 +137,10 @@ if prompt == "hold defaults" and (gate := os.environ.get("FIXTURE_DEFAULTS_GATE"
         time.sleep(0.02)
 if barrier := os.environ.get("FIXTURE_PROFILE_BARRIER"):
     barrier = Path(barrier)
-    (barrier / backend).touch()
+    (barrier / str(os.getpid())).touch()
     deadline = time.monotonic() + 5
     while len(list(barrier.iterdir())) < 2:
-        assert time.monotonic() < deadline, "worker did not overlap the other backend"
+        assert time.monotonic() < deadline, "worker did not overlap its peer"
         time.sleep(0.02)
 if gate := os.environ.get("FIXTURE_PROGRESS_GATE"):
     gate = Path(gate)

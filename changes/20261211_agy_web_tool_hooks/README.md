@@ -1,8 +1,8 @@
 # 讓 agy 依本輪 web 授權限制原生搜尋與瀏覽工具
 
-狀態：已完成 [agy 1.5.28 原生可行性驗證](VALIDATION.md)。已確認由 `dry-worker init` 安裝 hook，CLI 與 MCP 派工只讀檢查。[系統設計](SYSTEM_DESIGN.md) · [低階設計與任務索引](LLD.md)
+狀態：已完成實作與驗收（TASK-001 至 TASK-004）。`dry-worker init` 會安裝受管 hook，CLI 與 MCP 派工執行唯讀預檢與逐輪環境覆寫，使用文件已同步更新。[系統設計](SYSTEM_DESIGN.md) · [低階設計與任務索引](LLD.md) · [原生驗證結果](VALIDATION.md) · [驗收紀錄](TASK-004-acceptance.md) · [Dry-Mode Worker](../../docs/Dry-Mode-Worker.md) · [專用 worker profiles](../../docs/Worker-Profiles.md#antigravity-cli)
 
-目前 Drydock 在 agy 的 `web=false` 輪次加入 `read_url(*)` 和 `execute_url(*)` deny，仍將 `web_search` 回報為 `native`。內建 `search_web` 可獨立於 URL 規則執行。本變更要讓 CLI 的 `--web` 和 MCP 的 `web` 欄位共同控制 agy 的原生搜尋與瀏覽工具。[現行 web policy](../../src/drydock_agents/adapters/agy/plugins/web.py) · [派工與續接](../../src/drydock_agents/adapters/agy/adapter.py)
+先前 Drydock 在 agy 的 `web=false` 輪次僅加入 `read_url(*)` 和 `execute_url(*)` deny，並將 `web_search` 回報為 `native`，內建 `search_web` 可獨立於 URL 規則執行。本變更已讓 CLI 的 `--web` 和 MCP 的 `web` 欄位共同控制 agy 的原生搜尋與瀏覽工具。[現行 web policy](../../src/drydock_agents/adapters/agy/plugins/web.py) · [派工與續接](../../src/drydock_agents/adapters/agy/adapter.py)
 
 ## 每輪行為
 
