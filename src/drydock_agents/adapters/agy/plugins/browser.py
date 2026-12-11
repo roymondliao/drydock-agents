@@ -22,7 +22,7 @@ def browser_rules(
             task,
             f"Agy {task.version or 'version unknown'} on {sys.platform} "
             f"is outside the browser support policy. "
-            f"Supported versions on macOS: {supported_versions('agy', 'browser')}.",
+            f"Supported versions on macOS and Linux: {supported_versions('agy', 'browser')}.",
         )
     for rule in existing_allow:
         category, _, target = rule.strip().partition("(")

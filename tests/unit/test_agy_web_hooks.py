@@ -323,14 +323,15 @@ def test_web_hook_version_and_platform_gate_independent_of_existing_features():
     ):
         assert supports_web_hooks(bad_version, platform="darwin") is False
 
-    for bad_platform in ("linux", "win32"):
+    assert supports_web_hooks("1.5.28", platform="linux")
+    for bad_platform in ("freebsd", "win32"):
         assert supports_web_hooks("1.5.28", platform=bad_platform) is False
 
     # Existing browser and workspace_access gates remain completely unaffected.
     assert FEATURES == ("workspace_access", "browser")
     assert supports("agy", "browser", "1.5.24", platform="darwin") is True
     assert supports("agy", "browser", "1.5.28", platform="darwin") is True
-    assert supports("agy", "browser", "1.5.28", platform="linux") is False
+    assert supports("agy", "browser", "1.5.28", platform="linux") is True
     assert supports("agy", "workspace_access", "1.5.24", platform="linux") is True
     assert supported_versions("agy", "browser") == "1.5.x"
     assert supported_versions("agy", "workspace_access") == "1.5.x"

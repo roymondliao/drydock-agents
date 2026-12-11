@@ -4,13 +4,11 @@ import os
 import signal
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from tasks_stdio import mcp_stdio
 
 from drydock_agents.adapters import BACKENDS
-from drydock_agents.adapters.agy import hooks as agy_hooks
 from drydock_agents.adapters.agy.hooks import install_web_hook
 from drydock_agents.core.runner import Runner
 from drydock_agents.core.schemas import ResumeRequest, Status
@@ -75,10 +73,8 @@ print(json.dumps({"event": "result", "result": {
 
 
 @pytest.fixture
-def fake_agy(fixture_env, account_profiles, monkeypatch):
+def fake_agy(fixture_env, account_profiles):
     install_web_hook(account_profiles / "agy")
-    monkeypatch.setenv("FIXTURE_AGY_WEB_HOOK_PLATFORM", "darwin")
-    monkeypatch.setattr(agy_hooks, "sys", SimpleNamespace(platform="darwin"))
     path = fixture_env / "bin/agy"
     path.write_text(f"#!{sys.executable}\n" + AGY_FIXTURE)
     path.chmod(0o700)

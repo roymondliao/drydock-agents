@@ -210,7 +210,7 @@ async def test_agy_mcp_start_explicit_false_cli_resume_and_parallel_shared_profi
 
 @pytest.mark.skipif(
     os.environ.get("DRY_WORKER_TEST_NATIVE_AGY") != "1",
-    reason="requires native agy 1.5.28 on macOS and loopback access",
+    reason="requires native agy 1.5.28 on macOS or Linux and loopback access",
 )
 @pytest.mark.asyncio
 async def test_agy_native_shared_profile_web_hook_enforcement(tmp_path: Path):

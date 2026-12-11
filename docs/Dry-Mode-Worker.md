@@ -226,7 +226,7 @@ Runner 查詢時逐項偵測 Codex（`codex`）、Claude Code（`claude`）和 A
 
 Harness 的功能版本支援集中在 [`adapters/support.toml`](../src/drydock_agents/adapters/support.toml)，由 discovery 與 adapter 共用判定。`minors` 以 `major.minor` 白名單比對，接受該 minor 的所有 patch；例如 `1.5` 包含 `1.5.21`、`1.5.24`，不包含 `1.6.0`。Codex 的 `0.172` 與 `0.174` 分別列入，未列出的 `0.173` 不會自動放行。`platforms` 限定作業系統，`unrestricted = true` 表示該功能不限制版本。這份設定隨套件發行，與模型選單的 `models.toml` 分開維護。
 
-目前 `workspace_access` 支援 Codex `0.172.x`、`0.174.x` 和 agy `1.5.x`，Claude 不限版本。Browser 支援 macOS 上的 Codex `0.172.x`、`0.174.x`、Claude Code `2.1.x` 和 agy `1.5.x`。agy 關閉 Web（含省略 `web`）支援 macOS 上的 `1.5.x`。其他組合會在交付任務前回報設定錯誤。明確開啟 Web 時沿用原生政策。
+目前 `workspace_access` 支援 Codex `0.172.x`、`0.174.x` 和 agy `1.5.x`，Claude 不限版本。Browser 支援 macOS 與 Linux 上的 Codex `0.172.x`、`0.174.x`、Claude Code `2.1.x` 和 agy `1.5.x`。agy 關閉 Web（含省略 `web`）支援 macOS 與 Linux 上的 `1.5.x`。其他組合會在交付任務前回報設定錯誤。明確開啟 Web 時沿用原生政策。
 
 升級 harness 後執行 `dry-worker backends --json`，或呼叫 MCP `list_backends()`，讀取 `feature_support.workspace_access` 與 `feature_support.browser`。CLI 表格也會顯示這兩欄。它們表示 CLI 已安裝且版本／平台符合政策，不代表 backend 已啟用、帳號可用或原生權限驗證完成。原生規則與權限檢查仍在派工時執行。
 

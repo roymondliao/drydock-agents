@@ -4,25 +4,25 @@
 
 [backend.agy.browser]
 minors = ["1.5"]
-platforms = ["darwin"]
+platforms = ["darwin", "linux"]
 
 [backend.agy.web_hooks]
 minors = ["1.5"]
-platforms = ["darwin"]
+platforms = ["darwin", "linux"]
 
 [backend.agy.workspace_access]
 minors = ["1.5"]
 
 [backend.claude.browser]
 minors = ["2.1"]
-platforms = ["darwin"]
+platforms = ["darwin", "linux"]
 
 [backend.claude.workspace_access]
 unrestricted = true
 
 [backend.codex.browser]
 minors = ["0.172", "0.174"]
-platforms = ["darwin"]
+platforms = ["darwin", "linux"]
 
 [backend.codex.workspace_access]
 minors = ["0.172", "0.174"]

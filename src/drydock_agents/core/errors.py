@@ -177,8 +177,8 @@ _MESSAGES = {
         "Use the returned response. This round does not need to be dispatched again.",
     ),
     "agy_web_hook_unsupported": (
-        "agy {detected} on {platform} does not support web=false with Drydock's Web tool hook (supported: agy {versions} on macOS). No worker was started.",
-        "Use a supported agy version on macOS ({versions}) or choose a backend that supports this requirement.",
+        "agy {detected} on {platform} does not support web=false with Drydock's Web tool hook (supported: agy {versions} on macOS or Linux). No worker was started.",
+        "Use a supported agy version on macOS or Linux ({versions}) or choose a backend that supports this requirement.",
     ),
     "agy_web_hook_missing": (
         "The dedicated agy profile is missing Drydock's Web tool hook ({setting}) at {path}. No worker was started.",
