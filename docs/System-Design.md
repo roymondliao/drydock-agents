@@ -157,7 +157,7 @@ Python 支援範圍為 `>=3.14.8`，本 repo 的開發版本是 `3.14.8`。套�
 
 子行程、逾時與本機探測使用 Python 標準庫（`asyncio`、`os`、`signal`、`pathlib`、`shutil`）。執行環境需有選定的原生 harness CLI。Phase 1 驗收平台為 macOS。執行時沿用已安裝 harness 的登入與 sandbox 設定。
 
-Phase 1 透過 uv_build 安裝專案套件。`dry-worker` 與既有 `drydock-agents` 別名都經 `drydock_agents.interfaces.cli` 進入，並隨套件發行 adapter 資源。
+透過 uv_build 安裝 `drydock-agents` 套件後，以 `dry-worker` 執行 CLI，由 `drydock_agents.interfaces.cli` 進入。Adapter 資源隨套件發行。原先呼叫 `drydock-agents` 命令的腳本，升級時請將命令名稱改為 `dry-worker`。
 
 ## Workspace 與網路權限
 
