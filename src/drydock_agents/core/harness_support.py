@@ -31,12 +31,18 @@ def supports(
         return False
     if policy.get("unrestricted", False):
         return True
+    if version in policy.get("versions", ()):
+        return True
     match = _VERSION.fullmatch(version or "")
-    return match is not None and f"{match[1]}.{match[2]}" in policy["minors"]
+    return match is not None and f"{match[1]}.{match[2]}" in policy.get("minors", ())
 
 
 def supported_versions(backend: str, feature: str) -> str:
     policy = _policies().get(backend, {}).get(feature, {})
     if policy.get("unrestricted", False):
         return "any version"
-    return ", ".join(f"{minor}.x" for minor in policy.get("minors", ())) or "none"
+    entries = [
+        *(f"{minor}.x" for minor in policy.get("minors", ())),
+        *policy.get("versions", ()),
+    ]
+    return ", ".join(entries) or "none"

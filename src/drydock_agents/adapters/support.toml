@@ -6,6 +6,10 @@
 minors = ["1.5"]
 platforms = ["darwin"]
 
+[backend.agy.web_hooks]
+versions = ["1.5.28"]
+platforms = ["darwin"]
+
 [backend.agy.workspace_access]
 minors = ["1.5"]
 

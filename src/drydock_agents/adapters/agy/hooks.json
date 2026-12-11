@@ -1,0 +1,16 @@
+{
+  "drydock-web-tools-v1": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "^(search_web|read_url_content|open_browser_url|read_browser_page|browser_subagent)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ \"${DRY_WORKER_WEB:-0}\" = 1 ]; then printf '%s' '{\"decision\":\"allow\"}'; else printf '%s' '{\"decision\":\"deny\",\"reason\":\"Web access is disabled for this Drydock round.\"}'; fi"
+          }
+        ]
+      }
+    ]
+  }
+}
