@@ -18,6 +18,7 @@ import pytest
 
 from drydock_agents.adapters import BACKENDS
 from drydock_agents.adapters.agy import adapter as agy_adapter, workspace_access
+from drydock_agents.adapters.agy.hooks import install_web_hook
 from drydock_agents.adapters.claude import adapter as claude_adapter
 from drydock_agents.core import profiles
 from drydock_agents.core.adapter import Command, Output
@@ -196,6 +197,7 @@ def configure_profile(backend, profile, url, monkeypatch):
         return
     native_profile = profiles.profile_command
     if backend == "agy":
+        install_web_hook(profile)
         config = profile / ".gemini/antigravity-cli/settings.json"
         config.parent.mkdir(parents=True)
         config.write_text(
@@ -304,8 +306,9 @@ async def test_native_profile_browser_resume(backend, monkeypatch, tmp_path):
         account.mkdir(mode=0o700)
         monkeypatch.setattr(profiles, "profile_root", lambda: account)
         cwd, project, profile = root / "private", root / "project", account / backend
-        for path in (cwd, project, profile):
+        for path in (cwd, project):
             path.mkdir(parents=True)
+        profile.mkdir(mode=0o700)
         subprocess.run(["git", "init", "--quiet", str(cwd)], check=True)
         (project / "test-input").write_text("fixture")
         access = WorkspaceAccess(

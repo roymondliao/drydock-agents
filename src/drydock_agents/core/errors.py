@@ -176,9 +176,17 @@ _MESSAGES = {
         "{backend} reconnected and this round completed successfully.",
         "Use the returned response. This round does not need to be dispatched again.",
     ),
-    "agy_web_search_available": (
-        "agy can still use its native search_web tool with web=false.",
-        "Use a backend that can disable web search if the task requires it.",
+    "agy_web_hook_unsupported": (
+        "agy {detected} on {platform} is not verified to enforce web=false with Drydock's Web tool hook (verified: agy {verified} on macOS). No worker was started.",
+        "Use a verified agy version on macOS ({verified}) or choose a backend that supports this requirement.",
+    ),
+    "agy_web_hook_missing": (
+        "The dedicated agy profile is missing Drydock's Web tool hook ({setting}) at {path}. No worker was started.",
+        "Run dry-worker init, select agy (you can skip login if already authenticated), then retry.",
+    ),
+    "agy_web_hook_invalid": (
+        "Drydock's Web tool hook at {path} cannot be used for web=false: {reason}. No worker was started.",
+        "Resolve the conflict or fix {path} (then rerun dry-worker init if needed) and retry.",
     ),
     "worker_failed": (
         "The harness reported a failure or exited abnormally.",
@@ -212,7 +220,9 @@ def diagnostic(code: str, **context) -> Diagnostic:
         "model_connection_failed": "worker_start_failed",
         "worker_reconnected": "worker_warning",
         "worker_profile_authentication_failed": "authentication_failed",
-        "agy_web_search_available": "worker_warning",
+        "agy_web_hook_unsupported": "configuration_invalid",
+        "agy_web_hook_missing": "configuration_invalid",
+        "agy_web_hook_invalid": "configuration_invalid",
         "agy_profile_unavailable": "worker_start_failed",
         "agy_permissions_unavailable": "configuration_invalid",
         "codex_dry_config_unavailable": "configuration_invalid",

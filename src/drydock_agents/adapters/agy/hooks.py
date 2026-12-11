@@ -7,6 +7,7 @@ import fcntl
 import json
 import os
 import stat
+import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from copy import deepcopy
@@ -26,6 +27,7 @@ from drydock_agents.core.browser.files import (
 from drydock_agents.core import profiles
 from drydock_agents.core.errors import WorkerError, diagnostic
 from drydock_agents.core.harness_support import supported_versions, supports
+from drydock_agents.core.schemas import TaskResult
 
 HOOK_GROUP_NAME = "drydock-web-tools-v1"
 HOOKS_REL_DIRS = (".gemini", "config")
@@ -413,6 +415,69 @@ def verify_web_hook(profile: Path) -> WebHookInspection:
     finally:
         if fd is not None:
             os.close(fd)
+
+
+def require_web_hook_preflight(
+    task: TaskResult, *, platform: str | None = None
+) -> None:
+    """Read-only check of agy version/platform support and hooks.json before web=false dispatch."""
+    if task.web:
+        return
+    current_platform = platform or sys.platform
+    if not supports_web_hooks(task.version, platform=current_platform):
+        raise WorkerError(
+            diagnostic(
+                "agy_web_hook_unsupported",
+                backend="agy",
+                field="web",
+                value=False,
+                layer="harness",
+                detected=task.version or "version unknown",
+                platform=current_platform,
+                verified=supported_web_hook_versions(),
+            )
+        )
+    if not task.config_dir:
+        raise WorkerError(
+            diagnostic(
+                "agy_web_hook_invalid",
+                backend="agy",
+                field="web",
+                value=False,
+                layer="profile",
+                setting=HOOK_GROUP_NAME,
+                path="<unset>",
+                reason="dedicated agy profile directory is not configured",
+            )
+        )
+    inspection = verify_web_hook(Path(task.config_dir))
+    if inspection.ok:
+        return
+    if inspection.status in ("missing", "missing_group"):
+        raise WorkerError(
+            diagnostic(
+                "agy_web_hook_missing",
+                backend="agy",
+                field="web",
+                value=False,
+                layer="profile",
+                setting=HOOK_GROUP_NAME,
+                path=str(inspection.path),
+                detail=inspection.detail,
+            )
+        )
+    raise WorkerError(
+        diagnostic(
+            "agy_web_hook_invalid",
+            backend="agy",
+            field="web",
+            value=False,
+            layer="profile",
+            setting=HOOK_GROUP_NAME,
+            path=str(inspection.path),
+            reason=inspection.detail or "hooks configuration is invalid",
+        )
+    )
 
 
 def _install_error(

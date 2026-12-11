@@ -4,11 +4,14 @@ import os
 import signal
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from tasks_stdio import mcp_stdio
 
 from drydock_agents.adapters import BACKENDS
+from drydock_agents.adapters.agy import hooks as agy_hooks
+from drydock_agents.adapters.agy.hooks import install_web_hook
 from drydock_agents.core.runner import Runner
 from drydock_agents.core.schemas import ResumeRequest, Status
 from drydock_agents.core.settings import Settings
@@ -26,7 +29,7 @@ import time
 from pathlib import Path
 
 if "--version" in sys.argv:
-    print("1.5.18")
+    print("1.5.28")
     raise SystemExit(0)
 policy = json.loads(os.getenv("AGY_FIXTURE_POLICY", "{}"))
 if "-p" in sys.argv:
@@ -72,7 +75,10 @@ print(json.dumps({"event": "result", "result": {
 
 
 @pytest.fixture
-def fake_agy(fixture_env):
+def fake_agy(fixture_env, account_profiles, monkeypatch):
+    install_web_hook(account_profiles / "agy")
+    monkeypatch.setenv("FIXTURE_AGY_WEB_HOOK_PLATFORM", "darwin")
+    monkeypatch.setattr(agy_hooks, "sys", SimpleNamespace(platform="darwin"))
     path = fixture_env / "bin/agy"
     path.write_text(f"#!{sys.executable}\n" + AGY_FIXTURE)
     path.chmod(0o700)

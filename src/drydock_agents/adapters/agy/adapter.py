@@ -1,9 +1,14 @@
 import json
 from pathlib import Path
 
+from drydock_agents.adapters.agy.hooks import require_web_hook_preflight
 from drydock_agents.adapters.agy.output import parse_stream_result
 from drydock_agents.adapters.agy.plugins.browser import browser_rules
-from drydock_agents.adapters.agy.plugins.web import url_denies, web_permissions
+from drydock_agents.adapters.agy.plugins.web import (
+    url_denies,
+    web_env,
+    web_permissions,
+)
 from drydock_agents.adapters.agy.protocol import confirm_conversation, encode_input
 from drydock_agents.adapters.agy.workspace_access import (
     WORKER_ENV,
@@ -88,7 +93,7 @@ class AgyAdapter(Adapter):
         command = Command(
             argv,
             cwd,
-            WORKER_ENV,
+            WORKER_ENV | web_env(task.web),
             encode_input=encode_input,
             accept_input=confirm_conversation(session_id) if session_id else None,
             session_file=(
@@ -125,6 +130,7 @@ class AgyAdapter(Adapter):
         browser: BrowserBinding | None = None,
     ) -> tuple[Command, dict]:
         rules = scope_rules(task, workspace_access)
+        require_web_hook_preflight(task)
         existing_deny, existing_allow = await existing_permissions(
             task,
             cwd,

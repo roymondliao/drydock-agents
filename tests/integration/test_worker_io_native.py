@@ -15,6 +15,7 @@ from tasks_stdio import mcp_stdio
 from test_claude_scoped_rule import answer_stream
 
 from drydock_agents.adapters import BACKENDS
+from drydock_agents.adapters.agy.hooks import install_web_hook
 from drydock_agents.core.execution import run_process
 from drydock_agents.core.schemas import (
     Status,
@@ -42,6 +43,7 @@ async def test_native_worker_io_start_and_resume(
     cwd = tmp_path / "worker"
     cwd.mkdir(mode=0o700)
     if backend == "agy":
+        install_web_hook(profile)
         settings = profile / ".gemini/antigravity-cli/settings.json"
         settings.parent.mkdir(parents=True)
         settings.write_text(
