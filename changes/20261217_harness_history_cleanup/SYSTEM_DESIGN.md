@@ -1,6 +1,6 @@
 # 手動清理 worker 聊天記錄的系統設計
 
-設計草案，尚未實作。[原生驗證紀錄](VALIDATION.md) · [需求與 CLI 範例](README.md) · [專用 profile](../../docs/Worker-Profiles.md) · [低階設計與任務索引](LLD.md)
+八項任務已完成。[整合驗收](ACCEPTANCE.md) · [原生驗證紀錄](VALIDATION.md) · [需求與 CLI 範例](README.md) · [專用 profile](../../docs/Worker-Profiles.md) · [低階設計與任務索引](LLD.md)
 
 ## 使用者確認的是哪一批對話
 

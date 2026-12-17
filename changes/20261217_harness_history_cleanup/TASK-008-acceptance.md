@@ -1,7 +1,7 @@
 ---
 id: TASK-008
 title: 跨入口整合驗收與使用說明
-status: todo
+status: done
 depends_on: [TASK-007]
 ---
 
@@ -21,8 +21,12 @@ depends_on: [TASK-007]
 
 ## 驗收
 
-- [ ] 以 [測試帳號 fixture](../../tests/conftest.py) 和隔離 CLI 入口建立三家新舊資料。確認實際路徑位於臨時帳號才可進行刪除驗證。只改 HOME 不足以隔離 Drydock。不得使用既有對話。
-- [ ] 驗證 dry-run、拒絕、單家、全部、同時兩個 cleanup、確認期間 resume、重跑零候選、部分失敗與 Ctrl+C。核對近期對話仍可續接，以及日常 profile、workspace 和瀏覽器結果不變。
-- [ ] 以 CLI 和 MCP 的 start、resume 驗證跨程序鎖。無 cleanup 時不呼叫 cleaner。檢查 MCP 工具清單及派工結果 schema 無變動，既有 browser retention 照常運作。
-- [ ] 重跑 [原生驗證](VALIDATION.md) 的代表情境，測 Claude 共用快照、Codex 封存後代及 agy 近期孫對話。區分原生 CLI、合成資料與完整 Drydock 執行證據。記錄平台、版本與仍未驗證的限制。
-- [ ] 使用說明列出必填天數、預覽、確認、指定 backend、不可續接與外部程序限制。回歸 CLI、MCP、worker profiles、runner 和新增測試，執行變更檔案的 pre-commit，附上實際命令與結果。
+- [x] 以 [測試帳號 fixture](../../tests/conftest.py) 和隔離 CLI 入口建立三家新舊資料。確認實際路徑位於臨時帳號才可進行刪除驗證。只改 HOME 不足以隔離 Drydock。不得使用既有對話。
+- [x] 驗證 dry-run、拒絕、單家、全部、同時兩個 cleanup、確認期間 resume、重跑零候選、部分失敗與 Ctrl+C。核對近期對話仍可續接，以及日常 profile、workspace 和瀏覽器結果不變。
+- [x] 以 CLI 和 MCP 的 start、resume 驗證跨程序鎖。無 cleanup 時不呼叫 cleaner。檢查 MCP 工具清單及派工結果 schema 無變動，既有 browser retention 照常運作。
+- [x] 重跑 [原生驗證](VALIDATION.md) 的代表情境，測 Claude 共用快照、Codex 封存後代及 agy 近期孫對話。區分原生 CLI、合成資料與完整 Drydock 執行證據。記錄平台、版本與仍未驗證的限制。
+- [x] 使用說明列出必填天數、預覽、確認、指定 backend、不可續接與外部程序限制。回歸 CLI、MCP、worker profiles、runner 和新增測試，執行變更檔案的 pre-commit，附上實際命令與結果。
+
+## 驗收紀錄
+
+見[整合驗收與回歸測試](ACCEPTANCE.md)。

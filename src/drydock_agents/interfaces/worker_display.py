@@ -1,3 +1,4 @@
+WORKER_COLORS = {"codex": "cyan", "claude": "magenta", "agy": "green"}
 _WORKER_NAMES = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity CLI"}
 
 

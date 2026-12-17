@@ -1,7 +1,7 @@
 ---
 id: TASK-007
 title: CLI 參數、確認與三家 adapter 註冊
-status: todo
+status: done
 depends_on: [TASK-003, TASK-005, TASK-006]
 ---
 
@@ -21,7 +21,11 @@ depends_on: [TASK-003, TASK-005, TASK-006]
 
 ## 驗收
 
-- [ ] 兩層 help 提示必填格式和範例，help 不需要 profile。預覽與一般執行都測缺參數、缺值、錯誤格式及溢位，退出 2，不掃描。
-- [ ] 驗證省略 backend 依生效清單、明確指定只碰該家、沒有設定時提供指引。測 DRY_WORKER_DEPTH 防護與未知 backend。
-- [ ] 透過 PTY 驗證先看到警告與摘要、一次同意多家、空白與 n 拒絕、Ctrl+C 回傳 130。無終端、EOF 及管線 yes 均不刪除。預覽和零候選不要求確認。
-- [ ] 顯示每家候選、刪除、跳過、失敗、未明及大小。混合成功與失敗退出 1，正常完成退出 0。以敏感測試字串檢查 stdout 和 stderr。
+- [x] 兩層 help 提示必填格式和範例，help 不需要 profile。預覽與一般執行都測缺參數、缺值、錯誤格式及溢位，退出 2，不掃描。
+- [x] 驗證省略 backend 依生效清單、明確指定只碰該家、沒有設定時提供指引。測 DRY_WORKER_DEPTH 防護與未知 backend。
+- [x] 透過 PTY 驗證先看到警告與摘要、一次同意多家、空白與 n 拒絕、Ctrl+C 回傳 130。無終端、EOF 及管線 yes 均不刪除。預覽和零候選不要求確認。
+- [x] 顯示每家候選、刪除、跳過、失敗、未明及大小。混合成功與失敗退出 1，正常完成退出 0。以敏感測試字串檢查 stdout 和 stderr。
+
+## 驗收紀錄
+
+見[整合驗收與回歸測試](ACCEPTANCE.md)。

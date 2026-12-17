@@ -70,7 +70,14 @@ def profile_root() -> Path:
     return account_home() / ".drydock-agents"
 
 
-def private_directory(directory: Path, *, create: bool = False) -> None:
+def profile_directory(backend: str) -> Path:
+    path = profile_root() / backend
+    if not path.is_absolute():
+        raise OSError("OS account home must be absolute")
+    return path
+
+
+def private_directory(directory: Path, *, create: bool = False) -> os.stat_result:
     if create:
         directory.mkdir(mode=0o700, exist_ok=True)
     info = directory.lstat()
@@ -81,6 +88,7 @@ def private_directory(directory: Path, *, create: bool = False) -> None:
         or not os.access(directory, os.R_OK | os.W_OK | os.X_OK)
     ):
         raise OSError("Expected an accessible owner-only profile directory")
+    return info
 
 
 def profile_diagnostic(code: str, task: TaskResult) -> Diagnostic:
@@ -101,9 +109,7 @@ def profile_diagnostic(code: str, task: TaskResult) -> Diagnostic:
 
 def select_profile(task: TaskResult, *, create: bool = False) -> None:
     try:
-        path = profile_root() / task.backend
-        if not path.is_absolute():
-            raise OSError("OS account home must be absolute")
+        path = profile_directory(task.backend)
         task.config_dir = str(path)
         for directory in (path.parent, path):
             private_directory(directory, create=create)
@@ -118,13 +124,18 @@ def select_profile(task: TaskResult, *, create: bool = False) -> None:
 def profile_command(command: Command, task: TaskResult) -> Command:
     if task.config_dir is None:
         return command
+    return apply_profile(command, task.backend, Path(task.config_dir))
+
+
+def apply_profile(command: Command, backend: str, profile_path: Path) -> Command:
+    """Point a native child at the given profile instead of ambient settings."""
     names = {
         "claude": ("CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"),
         "codex": ("CODEX_HOME",),
         "agy": ("HOME",),
-    }[task.backend]
+    }[backend]
     excluded = AMBIENT_NAMES
-    if task.backend == "agy":
+    if backend == "agy":
         excluded |= AGY_HOME_NAMES
     filtered = frozenset(
         name
@@ -133,15 +144,11 @@ def profile_command(command: Command, task: TaskResult) -> Command:
     )
     # Some native components also consult HOME. Tie it to the OS account
     # rather than accepting the invoking host's HOME as a configuration route.
-    home = (
-        task.config_dir
-        if task.backend == "agy"
-        else str(Path(task.config_dir).parent.parent)
-    )
+    home = profile_path if backend == "agy" else profile_path.parent.parent
     return replace(
         command,
         env_overrides=(command.env_overrides or {})
-        | {"HOME": home}
-        | dict.fromkeys(names, task.config_dir),
+        | {"HOME": str(home)}
+        | dict.fromkeys(names, str(profile_path)),
         env_remove=filtered,
     )

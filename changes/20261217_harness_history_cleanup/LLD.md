@@ -1,6 +1,6 @@
 # 手動清理 worker 聊天記錄的低階設計
 
-狀態為設計草案，尚未實作。[需求](README.md) · [系統設計](SYSTEM_DESIGN.md) · [原生驗證](VALIDATION.md) · [任務依賴](#任務依賴)
+八項任務已完成。[整合驗收](ACCEPTANCE.md) · [需求](README.md) · [系統設計](SYSTEM_DESIGN.md) · [原生驗證](VALIDATION.md) · [任務依賴](#任務依賴)
 
 ## 派工與交接
 
@@ -192,7 +192,7 @@ scan selected profiles → show_preview
 
 ## 驗收追蹤
 
-沿用 [tests/conftest.py](../../tests/conftest.py) 的 account_profiles、fixture_env 及 worker_cli。子程序經 [cli_entry.py](../../tests/fixtures/cli_entry.py) 覆寫帳號目錄，不能只設定 HOME。worker_cli 以管線輸入，正向確認另用 PTY。原生驗收另建隔離 profile 和合成對話，與預設離線測試分開。所有下列項目都是待驗收條件。
+沿用 [tests/conftest.py](../../tests/conftest.py) 的 account_profiles、fixture_env 及 worker_cli。子程序經 [cli_entry.py](../../tests/fixtures/cli_entry.py) 覆寫帳號目錄，不能只設定 HOME。worker_cli 以管線輸入，正向確認另用 PTY。原生驗收另建隔離 profile 和合成對話，與預設離線測試分開。對應結果見[整合驗收](ACCEPTANCE.md)。
 
 | [需求編號](README.md#驗收條件) | 主責任務 | 驗證重點 |
 | --- | --- | --- |

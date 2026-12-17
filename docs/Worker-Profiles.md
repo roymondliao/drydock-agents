@@ -124,3 +124,29 @@ printf '%s' '請建議三個迎新活動。' | dry-worker start --backend claude
 MCP 已設定且支援 Tasks 時，使用同樣的 backend。把結果的 `backend`、`session_id`、`workspace` 一起傳給下一輪的 CLI 或 MCP `resume`。結果的 `metadata.config_dir` 可確認使用的專用目錄。啟用前只存在於日常 profile 的對話可能回 `session_unavailable`。Main agent 應交回此事，由使用者決定是否重開對話。
 
 `backends` 與 MCP 的 `list_backends` 分別列出安裝、啟用和派工可用狀態。清單不查詢登入。收到 `worker_profile_missing`、`worker_profile_unavailable` 或 `authentication_failed` 時，將診斷指引交給使用者。外層 host 無權存取 profile 時，可改用本來有權存取該目錄的 runner。Profile 隔離針對已知原生設定及認證入口；組織管理設定、OS 憑證庫與外層限制仍由原生機制處理。
+
+## 清理舊對話
+
+CLI 和 MCP 派工留下的對話會存放在專用 profile，供後續 `resume`。要釋放空間時，在自己的終端手動執行 `dry-worker cleanup`。派工不會觸發這項清理，MCP 也沒有清理工具。
+
+```sh
+dry-worker cleanup --older-than 30d --dry-run           # 預覽已啟用的 backend
+dry-worker cleanup --older-than 30d                     # 預覽後詢問一次，確認才刪除
+dry-worker cleanup --backend claude --older-than 30d    # 只處理一家，停用的 worker 也可指定
+```
+
+- **天數必填**：`--older-than` 接受正整數加小寫 `d`，沒有預設值，預覽也要提供。`30d` 表示最後活動早於 30 × 24 小時前。對話或其子對話只要有一項較新，就整組保留。
+- **確認**：在互動終端輸入 `y` 或 `yes` 才會刪除，直接按 Enter 代表拒絕。刪除範圍限於預覽列出的對話。等待確認期間被續接或有其他變動的對話會跳過。
+- **刪除後無法續接**：Claude Code 對話的本機 MCP 任務資料會一併刪除，即使任務未完成。遠端任務不會因此取消。
+- **保留的資料**：登入、設定、專案記憶、workspace、瀏覽器測試結果和日常 profile 都不在清理範圍。Claude Code 的 `file-history` 可能由多個對話共用，因此保留。
+- **並行**：某家 worker 正在執行，或另一個清理正在處理該家時，會跳過該家並繼續其他家。刪除期間的新派工會等待，等待時間計入該輪期限。原生 CLI 和沒有清理鎖的舊版 Drydock 不受此協調，清理時請勿用它們操作同一個專用 profile。
+- **空間**：顯示的大小是預估值或原生工具回報值，不代表磁碟實際增加的可用空間。Codex 不提供大小，會顯示 `size unknown`。
+
+| 退出碼 | 意義 |
+| --- | --- |
+| `0` | 預覽完成、沒有符合的對話、拒絕，或全部刪除成功 |
+| `1` | 有 backend 無法檢查、忙碌、跳過、失敗或結果未明，或無法取得確認。重新預覽可查看剩餘項目 |
+| `2` | 參數或啟用清單有誤，或未指定 backend 且沒有已啟用的 backend |
+| `130` | 以 Ctrl+C 中斷。已完成的刪除不會復原 |
+
+[驗收紀錄與限制](../changes/20261217_harness_history_cleanup/ACCEPTANCE.md)

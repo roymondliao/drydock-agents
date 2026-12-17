@@ -1,7 +1,7 @@
 ---
 id: TASK-004
 title: Codex App Server 分頁與對話樹
-status: todo
+status: done
 depends_on: [TASK-001, TASK-002]
 ---
 
@@ -21,7 +21,11 @@ depends_on: [TASK-001, TASK-002]
 
 ## 驗收
 
-- [ ] 模擬設定指向外部 sqlite_home、log_dir 或符號連結。任何隔離失敗在啟動前阻擋，正常案例使用專用 CODEX_HOME 與受控 cwd。
-- [ ] 以假 server 驗證分塊輸入、大於預設行長的合法頁、截斷訊框、通知插入、錯誤 ID、重複 cursor、逾時、EOF 與取消回收。缺頁不能產生可執行的殘缺計畫。
-- [ ] 重現[原生四筆資料](VALIDATION.md#codex-分頁與連帶刪除)，每頁一筆，含封存孫對話。parentThreadId 為 null 時仍能由 source 還原，孫對話一天前更新使整組保留。
-- [ ] 測父欄位矛盾、缺邊、循環、重複及跨根重疊、未知狀態與跨 provider。確認 forkedFromId 沒有被當成衍生子對話，原生 preview 不進入報告。
+- [x] 模擬設定指向外部 sqlite_home、log_dir 或符號連結。任何隔離失敗在啟動前阻擋，正常案例使用專用 CODEX_HOME 與受控 cwd。
+- [x] 以假 server 驗證分塊輸入、大於預設行長的合法頁、截斷訊框、通知插入、錯誤 ID、重複 cursor、逾時、EOF 與取消回收。缺頁不能產生可執行的殘缺計畫。
+- [x] 重現[原生四筆資料](VALIDATION.md#codex-分頁與連帶刪除)，每頁一筆，含封存孫對話。parentThreadId 為 null 時仍能由 source 還原，孫對話一天前更新使整組保留。
+- [x] 測父欄位矛盾、缺邊、循環、重複及跨根重疊、未知狀態與跨 provider。確認 forkedFromId 沒有被當成衍生子對話，原生 preview 不進入報告。
+
+## 驗收紀錄
+
+見[整合驗收與回歸測試](ACCEPTANCE.md)。

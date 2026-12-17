@@ -1,6 +1,6 @@
 # Feature request：手動清理 worker 的原生聊天記錄
 
-尚未實作。[系統設計](SYSTEM_DESIGN.md) · [原生驗證紀錄](VALIDATION.md) · [低階設計與任務索引](LLD.md)
+八項任務已完成。[整合驗收](ACCEPTANCE.md) · [系統設計](SYSTEM_DESIGN.md) · [原生驗證紀錄](VALIDATION.md) · [低階設計與任務索引](LLD.md)
 
 ## 要解決的問題
 

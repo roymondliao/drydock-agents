@@ -67,6 +67,17 @@ For MCP `start`, send `browser: true` and `workspace_access` with the absolute `
 
 The project command chooses Chromium, its launch flags, and the app URL. It can connect to an existing host loopback service. Report paths normally stay where the project writes them. To list attempt-specific artifacts in the result, write them to `DRY_WORKER_BROWSER_ARTIFACTS`. A timed-out or cancelled round reaps its test process group. Project services outside that group keep their own lifecycle. `--web` controls native worker tools separately. [Host execution and results](changes/20261203_worker_browser_e2e/LLD.md#host-執行與產物)
 
+### Clean up old worker conversations
+
+Worker conversations stay in the dedicated profiles so you can resume them. To remove old ones, run `cleanup` yourself in a terminal. Dispatch never triggers it, and MCP has no cleanup tool.
+
+```sh
+dry-worker cleanup --older-than 30d --dry-run
+dry-worker cleanup --backend claude --older-than 30d
+```
+
+`--older-than` is always required. Without `--dry-run`, the command shows a preview and asks once before deleting. Omit `--backend` to include every enabled worker. Deleted conversations cannot be resumed. Do not run the native CLIs on these worker profiles during cleanup, because Drydock cannot lock them out. [Cleanup rules and exit codes](docs/Worker-Profiles.md#清理舊對話)
+
 <a name="手動設定-mcp"></a>
 
 ## Manual MCP setup

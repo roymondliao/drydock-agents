@@ -1,7 +1,7 @@
 ---
 id: TASK-002
 title: Profile 隔離與派工互斥
-status: todo
+status: done
 depends_on: [TASK-001]
 ---
 
@@ -23,8 +23,12 @@ depends_on: [TASK-001]
 
 ## 驗收
 
-- [ ] 新增 `tests/unit/test_profile_lock.py` 及 `tests/integration/test_cleanup_lock.py`。測不存在、非私有、符號連結、取鎖前後替換目錄。失敗時不建立目錄、不回退至日常設定。
-- [ ] 注入日常 HOME、CODEX_HOME、CODEX_SQLITE_HOME、XDG 與 agy 覆寫，檢查子程序只採用既有隔離規則。派工與清理都覆蓋。
-- [ ] 兩個 worker 可同時持共享鎖。同 backend 的清理遇忙立即跳過，不影響其他家。兩個清理互斥，等待確認時 resume 可進入。
-- [ ] 驗證等待共享鎖期間事件迴圈可前進、任務可取消與逾時。一般和 browser 派工在原生程序回收後才解鎖，持鎖程序結束後可重新取得鎖。
-- [ ] 回歸既有 `tests/unit/test_runner.py`、`tests/integration/test_worker_profiles.py`、`tests/integration/test_browser_retention_runner.py`。
+- [x] 新增 `tests/unit/test_profile_lock.py` 及 `tests/integration/test_cleanup_lock.py`。測不存在、非私有、符號連結、取鎖前後替換目錄。失敗時不建立目錄、不回退至日常設定。
+- [x] 注入日常 HOME、CODEX_HOME、CODEX_SQLITE_HOME、XDG 與 agy 覆寫，檢查子程序只採用既有隔離規則。派工與清理都覆蓋。
+- [x] 兩個 worker 可同時持共享鎖。同 backend 的清理遇忙立即跳過，不影響其他家。兩個清理互斥，等待確認時 resume 可進入。
+- [x] 驗證等待共享鎖期間事件迴圈可前進、任務可取消與逾時。一般和 browser 派工在原生程序回收後才解鎖，持鎖程序結束後可重新取得鎖。
+- [x] 回歸既有 `tests/unit/test_runner.py`、`tests/integration/test_worker_profiles.py`、`tests/integration/test_browser_retention_runner.py`。
+
+## 驗收紀錄
+
+見[整合驗收與回歸測試](ACCEPTANCE.md)。
