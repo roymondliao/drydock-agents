@@ -82,7 +82,7 @@ async def test_discovery_reports_feature_compatibility_after_upgrade(
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setattr("drydock_agents.core.harness_support.sys.platform", "darwin")
     install(tmp_path, "codex", "echo 'codex-cli 0.174.0'")
-    install(tmp_path, "agy", "echo 'agy 1.5.24'")
+    install(tmp_path, "agy", "echo 'agy 1.6.1'")
     install(tmp_path, "claude", "echo '2.1.336 (Claude Code)'")
     discovery = Discovery(BACKENDS)
     for info in await discovery.list_backends():

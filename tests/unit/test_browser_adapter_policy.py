@@ -19,7 +19,7 @@ from drydock_agents.core.errors import WorkerError
 from drydock_agents.core.schemas import Status, TaskResult, WorkspaceAccess
 
 VERSIONS = {"codex": "0.172.0", "claude": "2.1.335", "agy": "1.5.22"}
-LOCAL_VERSIONS = {"codex": "0.174.0", "claude": "2.1.336", "agy": "1.5.24"}
+LOCAL_VERSIONS = {"codex": "0.174.0", "claude": "2.1.336", "agy": "1.6.1"}
 
 
 @pytest.fixture
@@ -274,7 +274,7 @@ def test_agy_browser_verifies_effective_non_global_groups():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "backend,version", [("codex", "0.175.0"), ("claude", "2.2.0"), ("agy", "1.6.0")]
+    "backend,version", [("codex", "0.175.0"), ("claude", "2.2.0"), ("agy", "1.7.0")]
 )
 async def test_browser_adapters_reject_unlisted_minor(browser_paths, backend, version):
     cwd, profile, access, binding = browser_paths
