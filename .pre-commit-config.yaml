@@ -40,8 +40,15 @@ repos:
   rev: v1.2.0
   hooks:
     - id: ty
+      name: ty (drydock-agents)
       always_run: false
+      files: ^(?!evaluation/)
       exclude: *design_skills
+    - id: ty
+      name: ty (evaluation)
+      always_run: false
+      files: ^evaluation/
+      args: [--directory, evaluation, --locked]
 - repo: https://github.com/pappasam/toml-sort
   rev: v0.24.2
   hooks:
