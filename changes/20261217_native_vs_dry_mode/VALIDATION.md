@@ -27,12 +27,14 @@ PASS: Harbor factory -> DryModeAgent -> Drydock CLI -> fixture -> task file + us
 
 ## 驗證順序
 
+這是正式放行順序。開發可先以替身交付各條路徑，見 [任務表](LLD.md#開發順序)。E5 需同一家取得兩個題庫的真實配對證據，全部受阻時維持未驗收。
+
 | 階段 | 如何驗證 | 可進入下一步的條件 |
 | --- | --- | --- |
 | 1．離線與題單（E1、E2） | 從乾淨 checkout 分別安裝兩個專案。檢查產品依賴沒有 Harbor。鎖定公開題號和版本，產生全部、單一 harness、單一題目的計畫。 | 完整清單為 15 題、45 對，單題單家為 1 對。只產生計畫時沒有模型請求。 |
 | 2．無憑證容器（E3、E9） | 先用 [Cookbook simple-task](https://github.com/harbor-framework/harbor-cookbook/tree/main/harbor_cookbook/recipes/simple-task) 或等效的無模型接線測試核對安裝、cwd、產物、verifier。再放入唯一假憑證，涵蓋正常、失敗、取消、逾時和重新啟動。 | Host 來源未改寫。任務程式及驗證器讀不到假憑證，映像、一般可寫層、日誌及產物無殘留。未清除的容器可辨識並回收。 |
 | 3．逐家登入（E4） | 在可信任的最小環境分開驗證 Native、Dry 的訂閱來源、更新與下一個乾淨容器能否登入。先核對 Claude OAuth，再核對 Codex 認證檔及 agy Linux keyring。 | 只讓兩種模式都能確認訂閱且通過隔離測試的 harness 進入模型評測。其餘記錄受阻，不切換付費 API。 |
-| 4．首組實測（E5） | 由正式題單挑一題 Terminal-Bench，單一支援的 harness 跑一對，再跑一題 HumanEval。核對同一計時邊界、官方驗收、用量來源及原始記錄。 | 能解釋各組結果、失敗與缺值。設定相同的正式配對沿用，避免重跑。 |
+| 4．首組實測（E5） | 由正式題單挑一題 Terminal-Bench，單一支援的 harness 跑一對，再跑一題 HumanEval。核對同一計時邊界、官方驗收、用量來源及原始記錄。 | 能解釋各組結果、失敗與缺值。同一批次及設定可沿用。單槽試跑不能併入雙槽統計。 |
 | 5．報告及恢復（E6、E7、E10） | 用固定 JSON 測試正負節省、零分母、快取、缺值、單邊失敗與逾時。模擬中斷、設定變更和明確重跑。 | 不呼叫模型就能重建報告，未明及已完成項目不自動重跑。可在前幾階段先以替身開發此部分。 |
 | 6．其餘題目（E8） | 逐題執行其餘可用配對。依 harness 及題庫分列成果與受阻原因。 | 六個 harness × 題庫組合都有結果或可追溯的限制。報告如實標明覆蓋率。 |
 
@@ -55,4 +57,4 @@ PASS: Harbor factory -> DryModeAgent -> Drydock CLI -> fixture -> task file + us
 - [版本策略](../../src/drydock_agents/adapters/support.toml) 對 Codex 的 workspace access 目前只列 0.172、0.174，agy 列 1.5。預檢要確認容器內版本，不能把「CLI 已安裝」當作權限能力已支援。agy 另有 [Web hook 預檢](../../src/drydock_agents/adapters/agy/adapter.py)。
 - 現有 PoC 只傳遞 model、backend、worktree，尚未核對兩組實際 effort、權限與模型映射。它記錄的 worker_elapsed_s 僅供診斷，不能直接拿來與另一組的 Harbor 總時間比較。
 - 尚未確認哪種隔離方式能讓 harness 登入，同時讓題目程式無法讀取憑證。先以假資料驗證，若需不同執行身分或獨立執行環境，記錄對原題與公平性的影響。
-- 尚未決定正式題號、各家模型與推理強度、每題資源預算、私有認證更新方式及評測工具的操作介面。這些項目未定前，文件內的 Harbor 命令只作接線說明。
+- 正式題號、各家模型與推理強度、每題資源預算及認證更新方式仍待確認。[LLD](LLD.md) 定義預定介面與驗收責任。操作前須確認對應任務已交付。

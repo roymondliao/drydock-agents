@@ -4,7 +4,7 @@
 
 ## 目前可執行的離線驗證
 
-從 repo 根目錄開始，安裝依賴時需連網。下列測試不啟動 Docker，不需要模型登入。
+目前需要工作目錄中的 PoC 檔案，乾淨 checkout 的交付列在 [TASK-001](../changes/20261217_native_vs_dry_mode/TASK-001-offline.md)。從 repo 根目錄開始，安裝依賴時需連網。下列測試不啟動 Docker，不需要模型登入。
 
 ```sh
 uv sync --locked
@@ -17,7 +17,7 @@ LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked python smoke.py
 
 ## 評測專用認證
 
-**設計已確認，尚未接入真實憑證。** 目前的離線測試使用模擬 harness。下方 Harbor 命令範本不會替使用者建立安全的認證環境。
+**設計已確認，尚未接入真實憑證。** 目前的離線測試使用模擬 harness。直接啟動 Harbor 會略過評測端的認證與資源檢查。
 
 Host 以 `~/.drydock-eval/<backend>/` 管理評測專用登入，與日常及 `~/.drydock-agents/` 的派工資料分開。Native 和 Dry 使用同一帳號與認證來源，各自在乾淨的容器執行。容器內的 Drydock 仍依 [OS 帳號](../src/drydock_agents/core/profiles.py) 尋找專用 profile，無須修改產品的環境過濾規則。
 
@@ -38,15 +38,7 @@ Host 以 `~/.drydock-eval/<backend>/` 管理評測專用登入，與日常及 `~
 
 ## 在 Harbor 中指定 Dry Mode
 
-依據 [Harbor 官方文件](https://docs.harborframework.com/agents/custom-agents) 與 [原始碼](https://github.com/harbor-framework/harbor) 的 installed agent 介面。以下是**準備好測試映像後**的單題命令範本，尚未實跑。先指定一題的 TASK_NAME、容器內的 TASK_DIR 與 CLI 支援的 MODEL。評測有可能消耗訂閱額度。
-
-```sh
-cd evaluation  # 從 repo 根目錄開始
-uv run --locked harbor run \
-  -n 1 -k 1 -r 0 -d terminal-bench/terminal-bench-2-1@5 -i "${TASK_NAME:?}" \
-  -a drydock_eval.agent:DryModeAgent \
-  --ak backend=claude --ak "worktree=${TASK_DIR:?}" -m "${MODEL:?}"
-```
+預計由評測端將**指向衍生映像的本地單題副本**交給 Harbor，依 [Custom agents](https://docs.harborframework.com/agents/custom-agents) 指定 `drydock_eval.agent:DryModeAgent`、backend、容器內 worktree 和已映射的模型。直接指定上游 dataset 和題號會選到原始環境，無法保證使用已準備的映像。正式入口與檢查順序見 [LLD](../changes/20261217_native_vs_dry_mode/LLD.md)。
 
 Host 的 uv 只安裝評測工具。當前 adapter 的 install 僅檢查 sandbox 內的 dry-worker 和 harness 是否已在 PATH。原始題目映像若缺少工具，需先提供安裝步驟或衍生映像。使用者必須在隔離執行帳號下配置專用 profile，不能只覆寫 HOME，Drydock 依 OS 帳號定位 profile。未驗證訂閱認證前不要啟動付費模型。以原題 verifier 判定成功，CLI completed 只代表派工完成。
 
@@ -75,7 +67,7 @@ Host 的 uv 只安裝評測工具。當前 adapter 的 install 僅檢查 sandbox
 2. 在 agent 身分下執行。Native 直接使用各家非互動介面，Dry 透過既有 dry-worker start，指定 backend、JSON 輸出及容器內的任務根目錄作為 --worktree。原題內容透過 stdin 或資料檔送入，不拼接 shell。兩組收到相同的任務路徑與交付要求，保留工具本身的封裝差異。
 3. --worktree 授予存取，不會切換 Drydock 的起始 cwd。驗證兩組都能讀取原題、在指定路徑寫入產物、執行必要命令並由 verifier 取得產物。不可只讀取乾淨副本就當作完成，不能把參考解或驗證腳本交給 agent。
 4. 程序退出後收集計時、退出碼及標準化用量，將必要數值交給 Harbor 的 AgentContext 和本地報告。執行原生 verifier，獨立記錄分數與驗證時間。HumanEval 可先獨立跑同一對啟動器，使用原題評分，不需另造終端題。
-5. 初次驗證使用單槽、只用訂閱登入。禁止掛載整個主機家目錄或複製日常憑證到映像和日誌。若某家登入無法隔離、會自動改走付費 API，或必須放寬工具權限，停止該組並記錄原因。
+5. 首次只選一題一家，兩模式依序執行，只用訂閱登入。若要沿用於雙槽報告，保留雙槽上限並記錄實際無重疊。禁止掛載整個主機家目錄或複製日常憑證到映像和日誌。若某家登入無法隔離、會自動改走付費 API，或必須放寬工具權限，停止該組並記錄原因。
 
 ## 比較與報告
 
