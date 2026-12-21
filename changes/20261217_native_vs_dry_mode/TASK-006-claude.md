@@ -1,7 +1,7 @@
 ---
 id: TASK-006
 title: Claude Code 訂閱預檢與兩題庫首對
-status: todo
+status: blocked
 depends_on: [TASK-004, TASK-005]
 ---
 

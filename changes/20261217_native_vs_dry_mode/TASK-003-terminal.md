@@ -1,7 +1,7 @@
 ---
 id: TASK-003
 title: 以 Harbor 驗證單題雙模式與容器回收
-status: todo
+status: in_progress
 depends_on: [TASK-002]
 ---
 

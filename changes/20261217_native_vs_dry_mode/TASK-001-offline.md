@@ -1,7 +1,7 @@
 ---
 id: TASK-001
 title: 離線跑完一對並重算報告
-status: todo
+status: done
 depends_on: []
 ---
 

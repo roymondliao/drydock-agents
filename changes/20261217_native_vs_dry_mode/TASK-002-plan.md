@@ -1,7 +1,7 @@
 ---
 id: TASK-002
 title: 預覽固定題單與新增試次
-status: todo
+status: done
 depends_on: [TASK-001]
 ---
 

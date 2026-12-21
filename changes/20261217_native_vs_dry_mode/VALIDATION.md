@@ -2,7 +2,20 @@
 
 [需求與驗收編號](README.md#驗收條件) · [系統設計](SYSTEM_DESIGN.md) · [現有 PoC](../../evaluation/README.md)
 
-## 已驗證的範圍
+## 2026-12-21 實作驗收
+
+以下是本機工作樹在設計提交 0ea5b1f 之後的結果。重播見 [離線操作](../../evaluation/README.md#離線操作)、[Docker 驗收](../../evaluation/README.md#無憑證-docker-驗收)。以下數據均不涉及正式模型。
+
+| 任務 | 已核對 | 尚缺的證據 |
+| --- | --- | --- |
+| TASK-001、002 | 將 HEAD 與未提交的 evaluation 檔案匯入獨立暫存目錄，兩個 uv sync --locked --offline 通過。產品依賴樹不含 Harbor。核對官方 10 題來源及 tests 子樹、5 題原始資料與測試。預覽 45 對，模擬完整 90 筆後新增 0。 | 程式碼提交後仍須從該 revision 重播。 |
+| TASK-003 | ARM64 主機以 amd64 執行 cancel-async-tasks。兩個不同容器以同一映像 f772ad088823 啟動。Harbor 原 verifier 兩次皆回報 reward 0，符合只寫入標記的預期。 | 目前只建置首題假 Claude。未驗證所有題目映像、正式工具與全生命週期清理。 |
+| TASK-004 | HumanEval/0 兩模式在映像 ccb1c33d7d78 生成無效答案，均未通過。另以獨立 verifier 測原參考答案通過、錯誤答案失敗、無限迴圈逾時與回收。 | 未使用正式模型。 |
+| TASK-005 | 手動時鐘驗證補位、來源互斥及限流零重試。跨程序爭用同來源被拒。CLI 驗證單對、續跑、追加 #2、拒絕漂移及未知狀態。 | Docker 仍限單對。跨程序 CPU、記憶體、磁碟聯合預留、異常租約自動盤點及真實多容器峰值尚未完成。 |
+| TASK-006 至 008 | 三家各有替身證據檢查與用量測試。兩個 Docker 映像以隨機假值驗證唯讀掛載不可寫，但相同身分的子程序可讀。 | E3 未放行。E4、E5 受阻。未接入 OAuth、更新、真實 harness 映像與模型。不得依替身結果放行。 |
+| TASK-009 | 六組離線報告、中位數、分母、缺值、額外嘗試和穩定重建皆經測試。四筆 Docker 紀錄皆 failed_verification，未計入效能改善。 | E8 正式覆蓋待訂閱隔離及正式執行。 |
+
+## 初始 PoC 紀錄
 
 2026-12-21 在 macOS，Drydock 基準 `e6a7eb8` 與工作目錄中的 evaluation PoC，使用 Harbor 0.29.0。已有兩個 uv 環境時，在 repo 根目錄執行以下命令。首次安裝見[離線驗證說明](../../evaluation/README.md#目前可執行的離線驗證)。
 
@@ -57,4 +70,4 @@ PASS: Harbor factory -> DryModeAgent -> Drydock CLI -> fixture -> task file + us
 - [版本策略](../../src/drydock_agents/adapters/support.toml) 對 Codex 的 workspace access 目前只列 0.172、0.174，agy 列 1.5。預檢要確認容器內版本，不能把「CLI 已安裝」當作權限能力已支援。agy 另有 [Web hook 預檢](../../src/drydock_agents/adapters/agy/adapter.py)。
 - 現有 PoC 只傳遞 model、backend、worktree，尚未核對兩組實際 effort、權限與模型映射。它記錄的 worker_elapsed_s 僅供診斷，不能直接拿來與另一組的 Harbor 總時間比較。
 - 尚未確認哪種隔離方式能讓 harness 登入，同時讓題目程式無法讀取憑證。先以假資料驗證，若需不同執行身分或獨立執行環境，記錄對原題與公平性的影響。
-- 正式題號、各家模型與推理強度、每題資源預算及認證更新方式仍待確認。[LLD](LLD.md) 定義預定介面與驗收責任。操作前須確認對應任務已交付。
+- 各家模型與推理強度、每題資源預算及認證更新方式仍待確認。[LLD](LLD.md) 定義預定介面與驗收責任。操作前須確認對應任務已交付。

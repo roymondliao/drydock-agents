@@ -1,0 +1,18 @@
+#!/opt/eval/bin/python
+"""Non-model delivery fixture for the first Terminal-Bench task only."""
+import json
+import sys
+import uuid
+from pathlib import Path
+
+if "--version" in sys.argv:
+    print("2.1.348 (fixture)")
+    raise SystemExit
+sys.stdin.read()
+path = Path("/app/completion.py" if Path("/opt/humaneval").exists() else "/app/run.py")
+if path.exists():
+    raise RuntimeError("Unexpected residue")
+path.write_text("    return None\n" if path.name == "completion.py" else "# delivery marker\n")
+print(json.dumps(dict(type="result",subtype="success",is_error=False,
+    session_id=str(uuid.uuid4()),result="ok",structured_output={"answer":"ok","artifacts":[]},
+    usage=dict(input_tokens=11,cache_creation_input_tokens=2,cache_read_input_tokens=3,output_tokens=7))))

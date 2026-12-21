@@ -1,7 +1,7 @@
 ---
 id: TASK-007
 title: Codex 專用登入與配對用量
-status: todo
+status: blocked
 depends_on: [TASK-006]
 ---
 

@@ -4,7 +4,7 @@
 
 ## 目前可執行的離線驗證
 
-目前需要工作目錄中的 PoC 檔案，乾淨 checkout 的交付列在 [TASK-001](../changes/20261217_native_vs_dry_mode/TASK-001-offline.md)。從 repo 根目錄開始，安裝依賴時需連網。下列測試不啟動 Docker，不需要模型登入。
+從 repo 根目錄開始，安裝依賴時需連網。下列測試不啟動 Docker，不需要模型登入。
 
 ```sh
 uv sync --locked
@@ -14,6 +14,40 @@ LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked python smoke.py
 ```
 
 [smoke.py](smoke.py) 透過 Harbor 0.29.0 的 AgentFactory 動態載入 [DryModeAgent](src/drydock_eval/agent.py)。測試以本機替身實作 sandbox 的 exec，只允許固定測試內容。以 [CLI 測試入口](../tests/fixtures/cli_entry.py) 將 OS 帳號目錄指定到暫存位置，PATH 只含 dry-worker 包裝和模擬 Claude。驗證實際的 CLI 解析、Runner、Claude 的 safe mode、題目目錄寫入和 AgentContext 用量。模擬輸入為 11 個一般、2 個寫入快取、3 個讀取快取的 tokens，應回傳輸入 16、快取讀取 3、輸出 7。這些數字不代表效能。不可用這個本機替身執行公開題目。
+
+## 離線操作
+
+以下指令從 evaluation/ 執行。首次安裝後可加 uv 的 --offline 選項。`plan` 只讀 [固定題單](manifests/README.md) 和本地紀錄。第 3 行使用本地假 Claude 實際呼叫兩種入口，第 4 行以合成資料演練全部排程及統計。兩者均無法衡量模型表現。
+
+```sh
+LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked python -m unittest discover -s checks -p 'check_*.py'
+uv run --locked python -m drydock_eval plan --campaign demo
+LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked python -m drydock_eval run --fixture --campaign smoke
+uv run --locked python -m drydock_eval run --fixture --campaign demo --all-selected
+uv run --locked python -m drydock_eval report --campaign demo
+```
+
+批次資料在 `results/<campaign>/`。使用 `--suite terminal --task cancel-async-tasks --harness claude` 取代 `--all-selected` 可先選一對。用原命令加 `--resume` 接續未啟動項目。指定 `--rerun <pair_id> --mode dry` 另存額外嘗試，主報告仍使用首次資料。單對本機 smoke 只支援新批次。
+
+## 無憑證 Docker 驗收
+
+目前提供首題 Terminal-Bench 與 HumanEval 的假 Claude。兩邊刻意寫入無效答案，預期結果為 failed_verification。只在信任已核對的測試映像及公開題目來源時執行。建置與 Terminal-Bench 原 verifier 會連網。首題使用 amd64，本機需能執行該架構。HumanEval 的 agent 和 verifier 固定 arm64。
+
+```sh
+sources=$(mktemp -d)
+uv run --locked harbor download terminal-bench/terminal-bench-2-1@5 -o "$sources"
+git clone https://github.com/openai/human-eval.git "$sources/human-eval"
+git -C "$sources/human-eval" checkout --detach b9453e8f1865df0a0057a1383767caa400acfbcf
+bash sandbox/build.sh terminal
+docker pull --platform linux/arm64 python@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
+bash sandbox/build.sh humaneval
+export LITELLM_LOCAL_MODEL_COST_MAP=True
+DOCKER_DEFAULT_PLATFORM=linux/amd64 uv run --locked python -m drydock_eval run --campaign pilot --sandbox --suite terminal --task cancel-async-tasks --harness claude --source "$sources/terminal-bench-2-1/cancel-async-tasks"
+uv run --locked python -m drydock_eval run --campaign pilot --resume --sandbox --suite humaneval --task HumanEval/0 --harness claude --source "$sources/human-eval/data/HumanEval.jsonl.gz"
+uv run --locked python -m checks.probe_isolation
+```
+
+最後一行只產生隨機假值。兩張測試映像目前均顯示同 UID 子程序能讀取唯讀掛載。`doctor --harness claude` 等預檢回傳 3，`run --live` 只記錄受阻，不接受登入資料。不可把真實認證掛入這些容器。若異常中斷，先確認 Docker 殘留與 `~/.drydock-eval/state/leases/` 的保留紀錄，未確認清理前不能自動釋放。
 
 ## 評測專用認證
 
@@ -38,7 +72,7 @@ Host 以 `~/.drydock-eval/<backend>/` 管理評測專用登入，與日常及 `~
 
 ## 在 Harbor 中指定 Dry Mode
 
-預計由評測端將**指向衍生映像的本地單題副本**交給 Harbor，依 [Custom agents](https://docs.harborframework.com/agents/custom-agents) 指定 `drydock_eval.agent:DryModeAgent`、backend、容器內 worktree 和已映射的模型。直接指定上游 dataset 和題號會選到原始環境，無法保證使用已準備的映像。正式入口與檢查順序見 [LLD](../changes/20261217_native_vs_dry_mode/LLD.md)。
+首題由評測端將**指向衍生映像的本地單題副本**交給 Harbor，依 [Custom agents](https://docs.harborframework.com/agents/custom-agents) 指定 `drydock_eval.agent:DryModeAgent`、backend、容器內 worktree 和已映射的模型。直接指定上游 dataset 和題號會選到原始環境，無法保證使用已準備的映像。正式入口與檢查順序見 [LLD](../changes/20261217_native_vs_dry_mode/LLD.md)。
 
 Host 的 uv 只安裝評測工具。當前 adapter 的 install 僅檢查 sandbox 內的 dry-worker 和 harness 是否已在 PATH。原始題目映像若缺少工具，需先提供安裝步驟或衍生映像。使用者必須在隔離執行帳號下配置專用 profile，不能只覆寫 HOME，Drydock 依 OS 帳號定位 profile。未驗證訂閱認證前不要啟動付費模型。以原題 verifier 判定成功，CLI completed 只代表派工完成。
 
@@ -55,7 +89,7 @@ Host 的 uv 只安裝評測工具。當前 adapter 的 install 僅檢查 sandbox
 
 ## 映像與並行規劃
 
-第一版採用 [Hybrid Image 與 Task-first 排程](../changes/20261217_native_vs_dry_mode/SYSTEM_DESIGN.md#以題目與模式排程)，目前尚未接入 PoC。Terminal-Bench 以每題官方映像衍生各家執行環境，HumanEval 可跨題共用 Python 環境。每一對共用相同映像 digest，容器逐次重建。
+第一版採用 [Hybrid Image 與 Task-first 排程](../changes/20261217_native_vs_dry_mode/SYSTEM_DESIGN.md#以題目與模式排程)，離線支援完整排程，Docker 目前一次選一對。Terminal-Bench 以每題官方映像衍生各家執行環境，HumanEval 可跨題共用 Python 環境。每一對共用相同映像 digest，容器逐次重建。
 
 以題目為主，按題序交替 Native／Dry 優先模式及輪替 harness 順序。本機最多兩個執行槽、兩個評測容器，另依資源降載。同一 harness 或認證來源一次一筆，其他家可動態補位。可調成單槽模式，兩種設定分開統計。每筆保存、每題彙整、每對比較。
 
@@ -77,7 +111,3 @@ Host 的 uv 只安裝評測工具。當前 adapter 的 install 僅檢查 sandbox
 - 記錄輸入、快取讀取、未快取輸入、輸出、總 tokens。快取讀取已含於正規化後的輸入。未快取輸入為輸入減快取讀取，總量為輸入加輸出。記錄原生欄位來源。只在全新單輪時採用 session 累計值，agy 推定欄位須註明。缺值為 N/A。工具呼叫數與原生回報費用可選，不能換算成訂閱扣額。
 - 各家、各題庫分列通過率、逾時、環境失敗與未執行數。只有同題雙方通過且該指標可用的配對進入比較。逐題節省率為 (Native − Dry) / Native，零分母標 N/A。報告各組中位數、有效配對數與逐題節省率中位數，保留負值。
 - 逐次結果以 JSON 保存，Markdown 摘要可離線重算。用題庫版本、題號、harness、模式和設定指紋辨識完成紀錄，支援中斷後繼續。不要把密鑰、完整對話或登入資料寫入報告。
-
-## 首輪可行性驗證
-
-已用替身驗證 adapter 載入、路徑和用量。下一步驗證真實容器的安裝、訂閱認證、計時及評分分離，並補上 Native 對照組。從清單內挑一題 Terminal-Bench、單一 harness 跑一對，檢查登入方式、檔案交付、原生測試及兩邊的用量。條件與正式清單相同時沿用這一對，避免重複消耗額度。通過後再展開其餘配對。

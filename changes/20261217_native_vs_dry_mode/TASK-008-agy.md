@@ -1,7 +1,7 @@
 ---
 id: TASK-008
 title: agy Linux 登入可攜性與配對用量
-status: todo
+status: blocked
 depends_on: [TASK-006]
 ---
 

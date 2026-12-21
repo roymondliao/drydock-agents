@@ -1,7 +1,7 @@
 ---
 id: TASK-005
 title: 雙槽補位與中斷後安全續跑
-status: todo
+status: in_progress
 depends_on: [TASK-003]
 ---
 

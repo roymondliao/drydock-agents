@@ -1,0 +1,158 @@
+"""CLI entry point for drydock_eval (`python -m drydock_eval`)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from drydock_eval.report import rebuild_report
+from drydock_eval.store import StoreError, validate_campaign
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="drydock_eval")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    doctor = subparsers.add_parser(
+        "doctor", help="Show subscription eligibility without accessing credentials"
+    )
+    doctor.add_argument("--harness", required=True, choices=("claude", "codex", "agy"))
+    run_p = subparsers.add_parser("run", help="Run an evaluation campaign")
+    run_p.add_argument("--campaign", required=True)
+    run_p.add_argument("--results-dir", type=Path, default=Path.cwd() / "results")
+    run_p.add_argument("--slots", type=int, choices=(1, 2))
+    run_p.add_argument("--suite", choices=("terminal", "humaneval"))
+    run_p.add_argument("--task")
+    run_p.add_argument("--harness", choices=("claude", "codex", "agy"))
+    run_p.add_argument("--source", type=Path)
+    run_p.add_argument("--all-selected", action="store_true")
+    run_p.add_argument("--resume", action="store_true")
+    run_p.add_argument("--rerun", metavar="PAIR_ID")
+    run_p.add_argument("--mode", choices=("native", "dry"))
+    mode_group = run_p.add_mutually_exclusive_group(required=True)
+    mode_group.add_argument("--fixture", action="store_true")
+    mode_group.add_argument("--sandbox", action="store_true")
+    mode_group.add_argument("--live", action="store_true")
+
+    plan = subparsers.add_parser(
+        "plan", help="Preview the fixed subset without network access"
+    )
+    plan.add_argument("--campaign", required=True)
+    plan.add_argument("--results-dir", type=Path, default=Path.cwd() / "results")
+    plan.add_argument("--suite", choices=("terminal", "humaneval"))
+    plan.add_argument("--harness", choices=("claude", "codex", "agy"))
+    plan.add_argument("--task")
+    plan.add_argument("--slots", type=int, choices=(1, 2))
+
+    rep_p = subparsers.add_parser("report", help="Rebuild report from stored JSON")
+    rep_p.add_argument("--campaign", required=True)
+    rep_p.add_argument("--results-dir", type=Path, default=Path.cwd() / "results")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 2
+        return code
+
+    try:
+        if args.command == "doctor":
+            from .doctor import run_doctor
+            from dataclasses import asdict
+
+            result = run_doctor(args.harness)
+            print(json.dumps(asdict(result), indent=2))
+            return 0 if result.allowed else 3
+        validate_campaign(args.campaign)
+        if args.command == "plan":
+            from .manifest import load_manifest, MANIFEST_SHA256
+            from .plan import expand, summarize
+            from .store import CampaignStore
+
+            store = CampaignStore(args.results_dir, args.campaign)
+            snapshot = store.load_snapshot() if store.exists() else None
+            trials = expand(
+                load_manifest(),
+                args.campaign,
+                suite=args.suite,
+                task=args.task,
+                harness=args.harness,
+            )
+            if snapshot and (
+                snapshot.plan.get("manifest_sha256") != MANIFEST_SHA256
+                or args.slots
+                and args.slots != snapshot.slots
+            ):
+                raise StoreError("Campaign settings differ from this plan")
+            records = (
+                [r.to_dict() for r in snapshot.results if r.attempt == 1]
+                if snapshot
+                else []
+            )
+            if snapshot:
+                for key, state in snapshot.plan.get("states", {}).items():
+                    pair, mode = key.rsplit(":", 1)
+                    records.append(dict(pair_id=pair, mode=mode, status=state))
+            print(
+                json.dumps(
+                    dict(
+                        slots=args.slots or (snapshot.slots if snapshot else 2),
+                        **summarize(trials, records),
+                    ),
+                    indent=2,
+                )
+            )
+            return 0
+        if args.command == "report":
+            report_path, _ = rebuild_report(args.results_dir, args.campaign)
+            print(f"Report written to {report_path}")
+            return 0
+
+        if args.command == "run":
+            if not args.fixture or any(
+                (
+                    args.harness,
+                    args.suite,
+                    args.task,
+                    args.source,
+                    args.all_selected,
+                    args.resume,
+                    args.rerun,
+                    args.mode,
+                )
+            ):
+                from .campaign import run_selected
+                import asyncio
+
+                return asyncio.run(run_selected(args))
+            from drydock_eval.agent import run_fixture_pair
+
+            results, report_path = run_fixture_pair(
+                results_root=args.results_dir,
+                campaign=args.campaign,
+                slots=args.slots or 2,
+            )
+            print(
+                f"Completed {len(results)} fixture trials for {args.campaign}. "
+                f"Report: {report_path}"
+            )
+            return 0
+    except ValueError as exc:
+        print(f"Invalid request or stored data ({type(exc).__name__})", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+    except Exception as exc:
+        print(f"Environment error: {type(exc).__name__}", file=sys.stderr)
+        return 3
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

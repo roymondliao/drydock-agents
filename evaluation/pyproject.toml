@@ -1,0 +1,18 @@
+[build-system]
+requires = ["uv_build>=0.12.0,<0.13"]
+build-backend = "uv_build"
+
+[project]
+name = "drydock-evaluation"
+version = "0.1.0"
+requires-python = ">=3.14.8"
+dependencies = [
+  "harbor==0.29.0"
+]
+
+# Keep ty scoped to this project instead of inheriting the parent exclusion.
+[tool.ty.src]
+exclude = []
+
+[tool.uv.build-backend]
+module-name = "drydock_eval"

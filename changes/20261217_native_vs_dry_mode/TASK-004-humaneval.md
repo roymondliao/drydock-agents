@@ -1,7 +1,7 @@
 ---
 id: TASK-004
 title: 隔離驗收單份 HumanEval completion
-status: todo
+status: in_progress
 depends_on: [TASK-003]
 ---
 

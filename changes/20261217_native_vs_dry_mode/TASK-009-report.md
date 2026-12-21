@@ -1,7 +1,7 @@
 ---
 id: TASK-009
 title: 重建六組報告並核對正式覆蓋率
-status: todo
+status: in_progress
 depends_on: [TASK-007, TASK-008]
 ---
 
