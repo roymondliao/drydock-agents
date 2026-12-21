@@ -311,13 +311,13 @@ def test_verify_web_hook_refuses_symlinks_hardlinks_fifos_and_cross_mount(
 
 
 def test_web_hook_version_and_platform_gate_independent_of_existing_features():
-    assert supported_web_hook_versions() == "1.5.x"
-    for version in ("1.5.0", "1.5.27", "1.5.29", "1.5.28-rc1", "1.5.28+build"):
+    assert supported_web_hook_versions() == "1.5.x, 1.6.x"
+    for version in ("1.5.0", "1.5.27", "1.5.29", "1.5.28-rc1", "1.5.28+build", "1.6.1"):
         assert supports_web_hooks(version, platform="darwin")
 
     for bad_version in (
         "1.5",
-        "1.6.0",
+        "1.7.0",
         "",
         None,
     ):
@@ -333,8 +333,8 @@ def test_web_hook_version_and_platform_gate_independent_of_existing_features():
     assert supports("agy", "browser", "1.5.28", platform="darwin") is True
     assert supports("agy", "browser", "1.5.28", platform="linux") is True
     assert supports("agy", "workspace_access", "1.5.24", platform="linux") is True
-    assert supported_versions("agy", "browser") == "1.5.x"
-    assert supported_versions("agy", "workspace_access") == "1.5.x"
+    assert supported_versions("agy", "browser") == "1.5.x, 1.6.x"
+    assert supported_versions("agy", "workspace_access") == "1.5.x, 1.6.x"
 
 
 def test_install_web_hook_fresh_merge_idempotent_and_preserves_existing_data(

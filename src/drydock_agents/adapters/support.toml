@@ -3,15 +3,15 @@
 # General dispatch has no version gate. Feature-specific native policy checks remain.
 
 [backend.agy.browser]
-minors = ["1.5"]
+minors = ["1.5", "1.6"]
 platforms = ["darwin", "linux"]
 
 [backend.agy.web_hooks]
-minors = ["1.5"]
+minors = ["1.5", "1.6"]
 platforms = ["darwin", "linux"]
 
 [backend.agy.workspace_access]
-minors = ["1.5"]
+minors = ["1.5", "1.6"]
 
 [backend.claude.browser]
 minors = ["2.1"]
