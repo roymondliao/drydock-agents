@@ -2,129 +2,94 @@
 
 [需求與驗收條件](README.md) · [目前證據與驗證順序](VALIDATION.md) · [子專案操作說明](../../evaluation/README.md)
 
-核心決策是由評測端在相同條件下啟動兩種 Agent。**Harbor 在題目環境內呼叫 Drydock**。Drydock 不需要知道 Harbor、題庫或報告的存在。除了下方明列的離線 PoC，其餘為預定設計。
+2026-12-22 設計基準。**Harbor 使用原題映像，每次啟動 Agent 時另掛載唯讀 Runtime Image。** 同平台的多題、三家 harness 與兩種模式共用工具。每次 trial 的可寫資料獨立。
+
+`7883f18` 的程式仍使用 Hybrid Image、HumanEval 獨立執行器、逐題排程與 JSON 紀錄。下文是目標設計。已驗證範圍及未放行項目見[實測紀錄](VALIDATION.md#runtime-掛載驗證)。
 
 ## 執行架構
 
 ```mermaid
 flowchart TD
-    P["固定題單、模式、版本與資源"] --> R["evaluation 依題序與模式產生工作清單"]
-    R --> C{"環境及認證檢查通過？"}
-    C -->|"否"| B["記錄受阻原因，不啟動模型"]
-    C -->|"是"| H["取得資源後建立獨立容器"]
-    H --> N["Native adapter → 原生 CLI"]
-    H --> D["DryModeAgent → dry-worker start → 原生 CLI"]
-    N --> M["保存時間、用量與執行狀態"]
-    D --> M
-    M --> V["隔離憑證後以原題驗證器評分"]
-    V --> T["保存逐次結果並清除容器資源"]
-    B --> J["JSON 紀錄"]
-    T --> J
-    J --> S["離線配對與 Markdown 報告"]
+    T[Terminal-Bench 官方 Task] --> P[核對題目與環境]
+    H[HumanEval 及其他題庫] --> A[Dataset Adapter 按需轉換]
+    A --> P
+    P --> S[Dynamic Pair-first 排程器]
+    S --> G{資源與認證檢查}
+    G -->|可執行| J[每次嘗試建立一個 Harbor Trial]
+    G -->|受阻或延後| D[(SQLite)]
+    J --> C[原題 Agent 容器]
+    R[共用 Runtime Image] -->|唯讀掛載| C
+    C --> N[NativeAgent 直接呼叫 CLI]
+    C --> W[DryModeAgent 透過 dry-worker 呼叫同一 CLI]
+    N --> V[原題驗收及容器回收]
+    W --> V
+    J -->|生命週期事件| D
+    V -->|分數與清理結果| D
+    D --> Q[進度與離線報告]
+    D -->|恢復| S
 ```
 
-同一題同一家 harness 的兩條路徑依序各跑一次，不同 harness 可並行，容器、對話與可寫目錄互不共用。任何階段發生例外或中斷都須進入收尾。無模型的檢查不計入正式題目。
-
-| 邊界 | 責任 |
-| --- | --- |
-| Repo 根目錄 | 提供指定 revision 的 Drydock。保留 CLI、MCP、profile 隔離與 adapter 的既有權限規則。 |
-| [evaluation/](../../evaluation/) | 獨立管理 uv 依賴、題單、兩種啟動器、認證策略、計時、驗收及報表。既有 [pyproject.toml](../../evaluation/pyproject.toml) 固定 Harbor 0.29.0。 |
-| Host 的 `~/.drydock-eval/` | 僅供評測的認證來源及非敏感設定。依 backend 分開管理，目錄僅帳號本人可存取。不得整個掛入容器。 |
-| Agent 執行環境 | 同一配對共用已固定的映像，每次建立新容器。只取得當次題目與必要權限。 |
-| Verifier | 在無模型憑證的環境讀取原題規定的成果並驗收。若原題要求同一容器，需先確認原生程序已回收且認證已不可讀。 |
-| 本地結果目錄 | 逐次 JSON、彙總 Markdown。預設使用 `evaluation/results/`，排除於 Git，禁止收集 profile、原始環境或含憑證的日誌。 |
+圖中兩條 Agent 路徑每次只選一條。Host 上的 [evaluation](../../evaluation/) 管理獨立 uv 環境、題單、排程與恢復。使用 [Harbor 0.29.0](../../evaluation/pyproject.toml) Python API，每個 attempt 建立一個 Trial，禁止內層重試及自動續跑整個 Job。Drydock 產品 CLI、MCP 和權限規則不變。
 
 ## 題單與對照條件
 
 題單是可追蹤的實驗輸入。HumanEval 記錄來源 commit、problem ID 和資料校驗值。Terminal-Bench 2.1 記錄 [Harbor Hub 版本](https://hub.harborframework.com/orgs/terminal-bench/datasets/terminal-bench-2-1/5/readme) `terminal-bench/terminal-bench-2-1@5`、各題 ID、revision、原始映像與驗證設定。把可用的 CPU、記憶體、架構、外網需求、時限、任務目錄及產物位置列入檢查。先固定候選與排除理由，再執行模型。
 
-每個配對的識別資料包含題庫與版本、題號、harness 與版本、實際模型、推理強度、資源、權限、兩組 profile 設定版本、Drydock revision 及評測程式版本。將這些非敏感資料正規化後產生設定指紋。不得把憑證或其雜湊納入指紋。模式和嘗試序號另列。每個 harness 在各題庫內按題序交替先跑的模式，保存實際執行順序。
+每個配對的識別資料包含題庫與版本、題號、harness 與版本、實際模型、推理強度、資源、權限、兩組 profile 設定版本、Drydock revision 及評測程式版本。將這些非敏感資料正規化後產生設定指紋。不得把憑證或其雜湊納入指紋。模式和嘗試序號另列。每個 harness 在各題庫內按題序交替優先派送的模式，保存實際執行順序。
 
 兩組都從同一份原題初始狀態建立隔離副本。Native 保留原生預設載入及固定的評測配置，Dry 經正常派工。報告區分「已配置」與「確認有載入」，不可將無法觀察的部分記為零。若官方題目要求特定工具或提供必需的 skill，事先檢查兩邊的可用性。Drydock 正常過濾導致的任務失敗保留為失敗。若是測試環境缺套件或錯誤授權，另列環境失敗。
 
-## Hybrid Image 與容器生命週期
+### 統一 Harbor Task
 
-Terminal-Bench 2.1 沿用每題的官方環境。建置器讀取原題 `task.toml`，優先解析預建映像的不可變 digest。只有建置規格時才依原題目錄建置並保存 digest。從該基底加入隔離的 Python runtime、指定 harness、Drydock 和共用計時器。保留原題的系統 Python、工作目錄、使用者、必要服務與測試。HumanEval 可跨題共用固定的 Python 執行環境，測試程式另在無憑證的隔離環境執行。
+[Harbor Task](https://docs.harborframework.com/tasks/overview) 是執行器的輸入。Adapter 依題庫版本列舉題目、驗證來源並產生單題目錄。題目快取以題庫、revision、題號、來源校驗值、adapter 與模板版本識別。只準備選中的題目，先驗證再發布快取。題單可分頁，排程與報告不假設固定題數。
 
-| 階段 | 操作與不變條件 |
-| --- | --- |
-| 建置 | 在計時與認證之前建置。快取鍵包含基底 digest、平台、建置規格、runtime 與工具版本、安裝腳本和 Drydock wheel 的校驗值。把變動較頻繁的 Drydock 放在後層。不得把 Host profile、整個 repo 或密鑰傳入 build context。 |
-| 使用 | 同題同 harness 的兩個模式必須指定**相同的最終映像 digest**。Native 直接執行原生 CLI，已安裝的 Drydock 不參與該次派工。每個 trial 都從乾淨映像建立新的容器，禁止讓上一輪的檔案或對話進入下一輪。 |
-| Harbor 接線 | 由 evaluation 準備執行用的題目副本，僅覆寫評測環境的映像引用，保留原始來源、差異紀錄、指令、資源、驗收及評分設定。核對實際啟動的映像。若無法保留原題語意，整對標為受阻。 |
-| 回收 | 容器與暫存資料每輪清除。映像只在沒有活躍使用者後才可回收，可保留給後續重跑。只管理 evaluation 自己的衍生映像，不全域清理 Docker 快取。 |
+- **Terminal-Bench** 沿用官方指令、工作目錄、使用者、服務、資源限制與 verifier。將原映像引用解析並固定到相同內容的 digest。缺少預建映像時依官方規格建置並核對結果，不添加評測工具層。
+- **HumanEval** 將原 prompt 與固定交付指示寫入 `instruction.md`，在 `task.toml` 指定共用 Python 環境、唯一交付檔及 [Separate Verifier](https://docs.harborframework.com/tasks/separate-verifier)。只傳遞 `/app/completion.py`。原始測試、entry point 與評分腳本放在 verifier 端。原參考解僅供離線驗收。報告標註為代理操作下的子集，不能視為官方完整 pass@1。
+- **新題庫** 優先沿用原生 Harbor 格式，否則依 [Harbor Adapters](https://github.com/harbor-framework/adapters) 的做法轉換。若無法保留原題測試或隔離限制，標為受阻。
 
-每題三家可各有一個衍生映像，兩個模式共用。10 題 Terminal-Bench、三家 harness、各一個版本，在沒有快取命中的一般單服務情況下，計畫是 30 個建置組合、60 次 trial。容器上限與磁碟快取數量分開管理。預設逐題準備映像，計時期間不安排下一題的建置。
+## 共用 Runtime Image Mount
+
+| 資源 | 包含內容 | 生命週期 |
+| --- | --- | --- |
+| Task Image | 原題 OS、依賴、資料與初始檔案 | 按需取得，依官方 digest 重用。不可僅因 Dockerfile 的 FROM 相同就合併 |
+| Runtime Image | 三家原生 CLI、Drydock wheel、獨立 Python、必要的 loader、函式庫及共用計時器 | 按目標平台、ABI 與工具版本建置或下載一次，使用不可變 digest，無登入狀態 |
+| Agent Container | 一份 Task Image 加一份 Runtime 唯讀掛載，僅該家專用執行狀態 | 每次嘗試新建，保存必要結果後移除 |
+| Verifier | 原題指定的 shared 或 separate 環境 | 獨立 verifier 不繼承 Runtime 或認證。共用環境必須先證明認證不可讀 |
+| Login Container | 可信 Linux 環境及指定原生登入工具 | 只在初始化或重新授權時存在，禁止執行題目 |
+
+例如 v1 十題 Terminal-Bench 使用十個不同的官方 amd64 映像。若 ABI 均相容，可共用一份 amd64 Runtime，三家兩模式共 60 個 Agent trial，額外的每題 Hybrid Image 數為零。HumanEval 選定 arm64，須另備相容 Runtime。容器數量另計 verifier 與服務。
+
+**掛載方式**。使用 Docker [Image Mount](https://docs.docker.com/engine/storage/#image-mounts) 及 [Harbor environment.mounts](https://docs.harborframework.com/jobs/configs)。Runtime 直接出現在 Agent 內的 `/opt/drydock-eval`，無須啟動工具容器。安裝與下載均在計時外完成。啟動前檢查 containerd image store、Compose、目標架構、路徑衝突、執行權限和動態相依性。Host 架構不能代替 Task 架構。預檢失敗時列出原因，不自動切換 Docker 設定、改掛可寫 Volume 或改建 Hybrid Image。
+
+**共用邊界**。只對被測程序設定工具搜尋路徑，避免覆蓋原題 Python、系統函式庫、全域 PATH 或 ENTRYPOINT。工具目錄唯讀，cache、HOME、profile 和 workspace 逐次隔離。映像不得包含題目答案、設定密鑰或 OAuth。唯讀限制寫入，無法阻止同身分程序讀取秘密。
+
+**回收**。完成後移除容器及私有暫存，保留可重用的映像。續跑先核對兩份 digest 和平台，缺失時僅按原身分取得。磁碟不足時暫停新派工，禁止對使用者共用的 Docker 資源執行全域 prune。映像快取上限與回收政策另議，不影響已保存的結果。
 
 ## 以題目與模式排程
 
-**Task 是排程邊界，Trial 是執行單位，Pair 是統計單位。** 同一題三家各有 Native 與 Dry 兩個 trial。全部執行時，題目有六筆工作、三個配對。當前題目所有工作完成、延後或明確受阻後就產生該題報告，再前往下一題。
+**Pair 決定優先順序，Trial 決定派工，Attempt 是一次實際嘗試。** 依題單順序輪替 Claude、Codex、agy，奇數題 Native 優先，偶數題 Dry 優先。篩選或續跑保留原序號。每次有資源釋放，依次選出已開啟配對的另一模式、當前題下一對、後續已就緒題目。跳過暫時無法執行者，沒有整對或整題等待屏障。
 
-下列為 evaluation 排程設定的設計範例，尚未實作。這些鍵不直接傳給 Harbor。
+以下假設每筆峰值一個容器、同來源雙模式已通過預檢。表格每列為一次回收後的狀態。
 
-```toml
-[scheduler]
-strategy = "task_first"
-max_concurrent_trials = 2
-max_concurrent_containers = 2
-max_concurrent_per_harness = 1
-max_concurrent_per_credential = 1
-mode_order = "alternating"
-harness_order = "round_robin"
-samples = 1
-max_retries = 0
-```
-
-### 產生有序清單
-
-1. 每個題庫使用已固定的題單位置，從 1 起算。奇數題優先 Native，偶數題優先 Dry。同一題的三家都採用同一先後關係。
-2. 初始順序為 Claude、Codex、agy。每往下一題循環左移一位。先按此順序排入優先模式，再按相同順序排入另一模式。最後才套用單題、單家及已完成項目篩選，避免續跑改變原順序。
-3. 第一個模式是同一家第二個模式的前置條件。其他家的第二個模式可與尚未完成的第一個模式重疊。驗收失敗仍可執行另一模式，以保留品質比較。若前一輪狀態未明、認證失效或環境不再可比，先暫停該配對。
-
-假設每個 trial 只占一個容器，資源皆足夠，且兩槽同時完成，排程如下。表格每列只示意當下可派的工作，沒有固定輪次或等待屏障。
-
-| 題目 | Slot 1 | Slot 2 |
+| 事件 | Slot 1 | Slot 2 |
 | --- | --- | --- |
-| T01 | Claude Native | Codex Native |
-| T01 | agy Native | Claude Dry |
-| T01 | Codex Dry | agy Dry |
-| T02 | Codex Dry | agy Dry |
-| T02 | Claude Dry | Codex Native |
-| T02 | agy Native | Claude Native |
+| T01 開始 | Claude Native | Claude Dry |
+| Claude Dry 先結束 | Claude Native | Codex Native |
+| Claude Native 結束 | Codex Dry | Codex Native |
+| Codex Native 結束 | Codex Dry | agy Native |
+| Codex Dry 結束 | agy Dry | agy Native |
+| agy Dry 結束且 T02 已就緒 | T02 Codex Dry | T01 agy Native |
 
-### 有空位就補工作
-
-每次啟動、完成、清理結束或限流狀態更新時，從原清單找第一個符合條件的 trial。一次原子保留所需的容器、CPU、記憶體、磁碟、harness 和認證來源，再建立執行紀錄與啟動工作。重複選取直到滿載或找不到可執行項目。若第一筆被擋住，繼續看後面的項目。沒有符合條件的工作時允許空槽。
-
-例如 T01 的 Codex Native 先完成，空位立即交給 agy Native。若 Claude Native 仍在執行而 agy Native 也完成了，Claude Dry 尚不可執行，改派 Codex Dry。整個過程不用等同一列的另一個 trial。若只剩同一家，兩個模式依序執行。
-
-| 情況 | 排程器決定 |
-| --- | --- |
-| 資源不足 | 先扣除其他服務與預留資源，再按題目要求決定是否能放入。若一筆工作單獨可跑就等空位，單獨也不符合則標記受阻，不降低官方限制。 |
-| 多容器題目 | 一個 trial 可能同時需要 agent、服務容器或獨立 verifier。按生命週期的最大同時用量預留，不把兩個 trial 當成恆等於兩個容器。需要兩個容器的 trial 獨占本機額度，超過兩個或無法確認需求時先列為受阻。 |
-| 同一認證或 harness | 不論模式都共用鎖。認證用非敏感的邏輯識別碼，別名映射到同一來源。不同 harness 若共用來源也互斥。鎖涵蓋準備登入、執行及清理，跨本機評測程序生效。 |
-| Rate limit | 已發送的 trial 保存限流結果，不自動重送。暫停該認證來源，繼續當前題目其他可執行項目。記錄可用的恢復時間。當前題無其他工作可跑時將剩餘受影響項標為延後並彙整，繼續下一題可用的來源。 |
-| 中斷或清理失敗 | 停止派新工作，等待回收並保存已完成結果。未能確認已回收的容器仍占配額。恢復時先盤點現存資源，再釋放保留或標為待人工確認。 |
-
-若所有來源都被限流，保存進度並停止，避免忙等。恢復時優先處理原題單中已解除限制且尚未啟動的項目，重新彙整受影響的題目。已啟動的失敗或未知嘗試依[重跑規則](#結果保存與重跑)處理。
-
-### 與 Harbor 的分工
-
-兩個題庫共用 evaluation 排程器。Terminal-Bench 每次只交付一個已選定的題目與 Agent 組合給 Harbor，單一呼叫固定一個樣本、零次自動重試、內部並行上限 1。以執行識別隔離 job 目錄。不要同時在外層和 Harbor 各開兩個槽。HumanEval 也須先取得相同的主機與認證額度。
-
-[Harbor Job Configs](https://docs.harborframework.com/jobs/configs) 的 agent 並行限制只涵蓋該 job 的 Agent 執行階段。跨 job、跨題庫、認證更新與額外服務的資源管理由 evaluation 統一負責。若未來改用單一 Harbor job，仍須滿足同樣的限制。
-
-### 時間比較與報告
-
-本機預設最多兩個 trial、兩個評測容器。需要減少資源競爭時將 `max_concurrent_trials` 設為 1，仍保留同一題序和模式順序。並行上限是容量限制，不是預期加速倍率。
-
-在設定指紋中加入排程策略、並行上限、資源與映像 digest。每筆記錄預定順序、實際起訖、等待時間、同時執行的其他 trial、限流或延後原因。等待、建置與清理不算入模型任務耗時。每題另列整體牆鐘時間，供檢視吞吐量。循序與並行結果分開彙總，不跨設定配對。即使設定相同，兩邊實際並行負載不一致時也要標記，不能將所有時間差解讀為 Dry Mode 的效果。
+- 全機最多兩個評測容器和兩個 trial。依實際同時存在的 Agent、sidecar、verifier 及其他輔助容器預留峰值。兩容器任務獨占，峰值未知或大於二則受阻。單槽模式排除其他批次重疊。計時期間禁止安排會干擾量測的建置。
+- 僅在兩模式可安全使用同一訂閱、隔離 refresh 且並行測試通過時，允許同一對同時執行。未驗證並行能力時按來源互斥，其他家可補位。若單筆隔離也不成立，兩模式皆受阻。
+- 限流後保留已送出結果，暫停該來源，未送出者延後，其他家可繼續。全部來源限流時保存進度退出。記錄每筆排隊時間、起訖、實際重疊時長與同對是否並行，負載不同須標記。不同並行設定分開統計。
 
 ## Harbor 如何啟動兩種模式
 
 依 [Custom agents](https://docs.harborframework.com/agents/custom-agents) 的 installed agent 介面，由 Host 的 Harbor 載入 `drydock_eval.agent:DryModeAgent`。Host 端安裝 Harbor 不會將 dry-worker 或原生 harness 安裝進題目容器。
 
-1. **準備映像**。以各題原始環境為基礎，在無憑證階段準備兩組共用的相同版本原生 CLI、Python、Drydock 及計時器。記錄映像 digest 與額外安裝內容。不能在 build 階段登入。現有 [DryModeAgent.install](../../evaluation/src/drydock_eval/agent.py) 只檢查兩個執行檔，尚未自動建置環境。
-2. **Native**。優先評估重用 Harbor 內建 Agent 的安裝與認證能力。核對實際 argv、模型、預設提示、工具授權及額外注入內容。若內建 Agent 會改變比較條件，改由評測專案直接呼叫該 harness 的非互動 CLI。不要為了共用程式碼而強制繼承三家內建 Agent。
+1. **確認掛載**。在安裝階段核對 Task 與 Runtime 實際身分、唯讀掛載、工具版本和能力。兩模式從同一份 Runtime 解析指定 CLI，禁止即席安裝。
+2. **Native**。`NativeAgent` 直接執行原生非互動 CLI，保留原生載入行為，核對 argv、模型、推理強度及工具權限。
 3. **Dry**。在容器內以 agent 帳號啟動 `dry-worker start --backend <backend> --input-format json --json --worktree <task-dir>`。經 stdin 傳遞原題及必要路徑。Native 取得相同題目和路徑資訊。Harbor 模型識別字須對應原生 CLI 可接受的模型名稱，明確核對解析後的模型與 effort。
 4. **工作目錄**。[Runner](../../src/drydock_agents/core/runner.py) 建立私有 workspace。`--worktree` 是額外授權，不能假設 worker 的 cwd 等於題目目錄，亦不能假設每一題都在 `/app`。先以無憑證環境驗證讀取、寫入和必要命令。交付成果須出現在原題要求的位置。禁止透露測試答案、調低驗收標準或繞過 sandbox。
 5. **回傳與驗收**。由兩組相同的容器內計時器記錄耗時。將可取得的 token 數回填 Harbor AgentContext。保存命令狀態、耗時及 verifier 結果。派工回傳 completed 仍須經原題驗收。
@@ -135,6 +100,8 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 
 ## 認證與生命週期
 
+`init` 建立無題目的 Login Container，由使用者在 Host 瀏覽器完成原生 OAuth。只將該家專用暫存 profile 可寫掛入，成功後銷毀登入容器，另起乾淨容器驗證並啟用新 profile。失敗保留原設定。登入成功、允許單筆評測與允許同對並行分別驗證。
+
 **共用的是評測帳號與登入來源。** 每個 trial 單獨建立執行狀態。Host 的 `~/.drydock-eval/<backend>/` 只保存必要的評測專用登入資料或安全儲存引用。容器內 Native 用各家的原生 profile，Dry 用該容器 OS 帳號下的 `~/.drydock-agents/<backend>/`。這與 Host 上日常派工的同名目錄完全隔離。
 
 [profiles.py](../../src/drydock_agents/core/profiles.py) 從 OS 帳號決定路徑，會檢查私有目錄的擁有者與權限，並清除部分環境變數。容器啟動時應確認實際 UID、帳號家目錄和私有目錄權限。單純覆寫 HOME 或把 Harbor 的原生認證參數傳給自訂 Agent，均不足以證明 Dry 使用了訂閱。
@@ -143,9 +110,9 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 
 | Harness | 已知限制 | 優先驗證方式 |
 | --- | --- | --- |
-| Claude Code | [Harbor 認證解析](https://docs.harborframework.com/agents/agent-auth-resolution) 列出 `CLAUDE_CODE_OAUTH_TOKEN`。內建 adapter 可選擇 OAuth，但 Drydock 過濾此外部變數。 | 先核對內建 OAuth 是否能在不持久化密鑰的前提下使用。Dry 另驗證隔離 Linux profile 的原生登入。不得移除產品的環境過濾。 |
-| Codex | Harbor 0.29.0 內建 adapter 可指定 `CODEX_AUTH_JSON_PATH`，會上傳至容器的 `/tmp/codex-secrets/auth.json`。上傳檔案與唯讀掛載的生命週期不同。 | 優先唯讀掛載評測專用 `auth.json`。若需寫入則只在 tmpfs 建立私有副本。只有上傳路徑、更新位置與日誌符合隔離條件時才重用內建流程。核對登入類型為 ChatGPT 訂閱。 |
-| agy | [原生登入可能依賴 OS keyring](https://antigravity.google/docs/cli/troubleshooting/)。不能假設 macOS 的 token 檔可以直接在 Linux 使用。 | 用無題目的專用 Linux 登入容器試驗，把最少必要狀態保存至外部專用儲存，立即移除登入容器。後續只讀掛載。若需要不可攜的金鑰圈或只能使用 API Key，標記受阻。 |
+| Claude Code | [Harbor 認證解析](https://docs.harborframework.com/agents/agent-auth-resolution) 列出 `CLAUDE_CODE_OAUTH_TOKEN`。內建 adapter 可選擇 OAuth，但 Drydock 過濾此外部變數。 | Login Container 透過 `claude auth login` 驗證 Linux 專用登入，兩模式分別核對。不得移除產品的環境過濾。 |
+| Codex | Harbor 0.29.0 內建 adapter 可指定 `CODEX_AUTH_JSON_PATH`，會上傳至容器的 `/tmp/codex-secrets/auth.json`。上傳檔案與唯讀掛載的生命週期不同。 | Login Container 優先驗證 `codex login --device-auth` 與檔案儲存。評測只允許專用 `auth.json` 唯讀來源。若需寫入則只在 tmpfs 建立私有副本。只有上傳路徑、更新位置與日誌符合隔離條件時才重用內建流程。核對登入類型為 ChatGPT 訂閱。 |
+| agy | [原生登入可能依賴 OS keyring](https://antigravity.google/docs/cli/troubleshooting/)。不能假設 macOS 的 token 檔可以直接在 Linux 使用。 | 在專用 Linux 登入容器試驗 `agy login --no-browser`，把最少必要狀態保存至外部專用儲存，立即移除登入容器。後續只讀掛載。若需要不可攜的金鑰圈或只能使用 API Key，標記受阻。 |
 
 ### 每輪的安全檢查
 
@@ -153,7 +120,7 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 | --- | --- |
 | 建置與登入 | 建置內容、Dockerfile、映像層、命令列、持久化環境設定和 Git 均無 token。禁止對已登入容器執行 commit。登入環境與執行公開題目的環境分離。 |
 | 注入前 | 只提供該家必需資料。檔案來源唯讀，拒絕整個家目錄、其他 harness 及日常 profile。檢查訂閱與工具使用條件。禁止自動選用 API Key、付費 gateway 或其他付款方式。 |
-| 可寫狀態 | 需要 refresh 時，將認證副本與其暫存、替換路徑都放在單輪專用 [tmpfs](https://docs.docker.com/engine/storage/tmpfs/)。核對實際掛載及 swap 風險，不依目錄名稱猜測。每個認證來源同時只跑一輪。 |
+| 可寫狀態 | 需要 refresh 時，將認證副本與其暫存、替換路徑都放在單輪專用 [tmpfs](https://docs.docker.com/engine/storage/tmpfs/)。核對實際掛載及 swap 風險，不依目錄名稱猜測。認證更新需獨占來源，禁止兩個模式競相回寫。 |
 | 執行及評分 | 唯讀來源仍可被讀取。若任務程式能以相同 UID 取得憑證，單靠掛載或檔案權限不足。必須先驗證程序或環境隔離、網路限制及 verifier 無法取得密鑰。未通過只准執行假憑證測試。 |
 | 清理與更新 | 回收子程序、移除容器與臨時資源，再檢查殘留。處理成功、失敗、逾時、取消與異常退出後的恢復。禁止把容器變更自動寫回 Host。若 refresh 使舊登入失效，停用該來源並要求重新授權。 |
 
@@ -179,13 +146,8 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 
 ## 結果保存與重跑
 
-| 逐次 JSON 欄位群組 | 內容 |
-| --- | --- |
-| 執行識別 | run ID、配對識別、模式、嘗試序號、題號、版本、設定指紋、預定與實際順序、並行上限及重疊 trial |
-| 環境 | 實際模型與 effort、工具版本、映像、資源限制、認證方式名稱及可確認的載入情況 |
-| 結果 | 狀態、已清理與否、退出碼、原題分數、驗收是否通過、失敗階段及經過濾的原因 |
-| 量測 | 單調時鐘耗時、輸入／快取／輸出、來源範圍與缺值原因。工具次數、原生費用按可用性記錄。 |
+`~/.drydock-eval/results/evaluation.db` 是唯一狀態來源。由生命週期 callback 交易式更新進度、量測和租約。每筆結束即保存，進度及部分報告隨時從資料庫重建。Markdown、CSV 和 JSON 只作匯出，不依靠報告或檔案存在與否推斷是否已派工。
 
-執行前寫入嘗試識別，啟動後記錄進行中，每次完成後原子更新結果。重新開啟時先核對原始 trial 與殘留容器，能恢復結果就沿用，無法判斷者記為未知。接續執行只處理相同設定下從未啟動的項目。明確重跑建立新嘗試，主報告僅採同一批次同一配對的第 1 次正式嘗試，其他結果另列。重跑不得補入首次缺失的一側。詳見 [LLD 的識別與恢復規則](LLD.md#識別與恢復)。缺少一邊時保留可用原始值和原因，不跨版本或跨題配對。
+Ctrl+C 停止新派工，取消未啟動的準備工作。已開始的任務依原時限完成，接著驗收、保存並回收。異常退出先盤點殘留資源。無法判定是否已送出的工作記為 unknown，不自動重送。明確重跑追加嘗試，只在附錄呈現。詳見 [LLD 的識別與恢復](LLD.md#識別與恢復)。
 
-報告從允許的欄位重建。禁止保存登入資料、提示全文、對話、完整環境、工具輸出及未過濾的錯誤訊息。Harbor 自動產生的日誌和 trajectory 也須在真實登入前檢查，不能只過濾最後的 Markdown。
+只留重建報告與判定可比性所需的設定、原始量測、分數及原因碼。禁止保存登入資料、提示全文、對話、完整環境、工具輸出及未過濾的例外。Harbor 暫存與日誌須在真實登入前通過殘留檢查。

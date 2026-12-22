@@ -11,10 +11,11 @@ depends_on: [TASK-006]
 
 ## 起點與交付
 
-[TASK-006](TASK-006-claude.md)。交付 backends/codex.py。沿用 TASK-006 的 doctor、兩題庫執行器與契約測試。Claude 可受阻。無須修改其他家模組。
+[TASK-006](TASK-006-claude.md)。交付 backends/codex.py。沿用 TASK-006 的 doctor、共用 Harbor 執行器與契約測試。Claude 可受阻。無須修改其他家模組。
 
 ## 實作範圍
 
+- 交付該家 `init --harness codex` 的一次性 Login Container。只寫專用暫存 profile，驗證新容器可用後再啟用。用量與登入檢查分開。並行 refresh 未通過則限制同來源循序。
 - 核對 [支援表](../../src/drydock_agents/adapters/support.toml) 的 workspace access 與實際 CLI 版本。對齊 codex exec 和 dry-worker 的模型、effort、任務目錄與授權。
 - 僅允許評測專用 auth.json 唯讀來源。驗證 ChatGPT 訂閱、私有 tmpfs 更新及下次登入。不得假設 Harbor 上傳到 /tmp 已符合要求。
 - doctor --harness codex 與 run 共用 [訂閱放行條件](LLD.md#訂閱放行條件)。按模式記錄初次登入、更新、再次啟動與受阻原因。禁止以測試替身成功推定可登入。
@@ -23,7 +24,7 @@ depends_on: [TASK-006]
 
 - 測錯誤登入類型、失效來源、一般可寫層更新、未支援版本。輸入已含 cached，驗證不重加。只允許新單輪 session 累計值，無法確認時標缺值。
 - 離線測替身通過與受阻兩條路。無密鑰 Docker 另測同一執行路徑的假值隔離及回收。任何一側未通過則兩側均不發送模型請求，報告列原因。
-- 僅在正式驗證獲授權且每級檢查通過後，先跑固定 Terminal-Bench 一對，再以相同批次 resume 選 HumanEval 一對。保留兩模式同映像、不同容器、實際模型、時間、用量或缺值原因、原題分數。無實測需標 E5 待驗。
+- 僅在正式驗證獲授權且每級檢查通過後，先跑固定 Terminal-Bench 一對，再以相同批次 resume 選 HumanEval 一對。保留兩模式相同 Task 與 Runtime digest、不同容器、實際模型、時間、用量或缺值原因、原題分數。無實測需標 E5 待驗。
 
 從 repo 根目錄執行本任務交付的離線測試。另依派工規則跑 pre-commit，分列實測與待驗項目。
 

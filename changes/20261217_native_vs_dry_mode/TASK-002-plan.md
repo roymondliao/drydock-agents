@@ -9,6 +9,8 @@ depends_on: [TASK-001]
 
 [派工與交接](LLD.md#派工與交接) · [操作入口](LLD.md#操作入口) · [驗收 E2](README.md#驗收條件)
 
+> 此卡記錄 `7883f18` 已完成的基線。新版介面和持久化規則見 [LLD](LLD.md)，不以舊旗標或 JSON 實作約束後續任務。
+
 ## 起點與交付
 
 [TASK-001](TASK-001-offline.md)。沿用 TASK-001 的命令入口與結果讀取器。交付 manifests/v1.json、manifest.py、plan.py 及 plan 子命令。題單是後續所有正式工作共同輸入。

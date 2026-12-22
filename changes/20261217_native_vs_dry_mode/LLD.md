@@ -2,7 +2,7 @@
 
 [需求 E1–E10](README.md#驗收條件) · [系統設計](SYSTEM_DESIGN.md) · [驗證紀錄](VALIDATION.md)
 
-本文件定義待實作的介面。第一個可展示的成果是離線跑完一對並重算報告。第一個可消耗訂閱的成果是安全檢查通過後，在固定題單中執行一題一家。正式驗收以實際證據為準。
+2026-12-22 更新，以下為目標介面。TASK-001、002 的 done 僅涵蓋 `7883f18` 的舊版驗收。第一個可展示的成果是離線跑完一對並重算報告。第一個可消耗訂閱的成果是安全檢查通過後，在固定題單中執行一題一家。正式驗收以實際證據為準。
 
 ## 開發順序
 
@@ -24,74 +24,122 @@ TASK-004、005 可分開開發。TASK-006 交付共用的訂閱檢查入口和 C
 
 ## 派工與交接
 
-- 範圍限 `evaluation/` 和本需求的驗證紀錄。根目錄產品 CLI、MCP、依賴及權限規則維持原狀。現有本地 PoC 尚未隨文件提交，首次派工須取得這些檔案或依 TASK-001 重建最小行為。後續從已驗收的上游 revision 開始。
+- 範圍限 `evaluation/` 和本需求的驗證紀錄。根目錄產品 CLI、MCP、依賴及權限規則維持原狀。程式基準為 `7883f18`。[掛載實驗](VALIDATION.md#runtime-掛載驗證) 在暫存目錄進行，尚未交付可重建的 Runtime Dockerfile。後續從已驗收的上游 revision 開始。
 - 下文模組相對於 `evaluation/src/drydock_eval/`。各任務交付 `evaluation/checks/check_<name>.py` 與操作說明，採標準庫 unittest。從 `evaluation/` 執行任務所列指令。離線測試用暫存根目錄、固定時鐘及替身，禁止讀取真實 profile、呼叫網路或自動拉取映像。
 - 從 repo 根目錄以 `.venv/bin/pre-commit run --files <本次變更檔案>` 檢查，涵蓋 evaluation 專用 ty。回報 revision、變更範圍、可重播命令、預期與實際結果、未驗證項及下一任務可依賴的輸出。驗證紀錄只留去識別證據。
 - 離線、無密鑰 Docker、真實登入、正式模型四級分列。測試及 CI 禁止自動升級。受阻路徑可驗收其防護行為，不能抵銷未跑的正向案例。任務完成與整體 E1–E10 放行分別追蹤。
 
 ## 操作入口
 
-由 `__main__.py` 提供 `uv run --locked python -m drydock_eval`。下列為預定操作，從 `evaluation/` 執行。所有 run 都需要 `--campaign`。首行只列計畫，第二行只驗證登入條件，第三行才會消耗訂閱。範例的題號須取自題單。
+[現有操作](../../evaluation/README.md) 使用 `uv run --locked python -m drydock_eval`，`run --fixture / --sandbox / --live` 屬舊版。下表是 CLI 提案。正式命令的預設行為改變前須更新 help、文件、測試和 console script。舊測試旗標不得誤觸正式評測。
 
-```sh
-uv run --locked python -m drydock_eval plan --campaign pilot
-uv run --locked python -m drydock_eval doctor --harness claude
-uv run --locked python -m drydock_eval run --campaign pilot --suite terminal --task "$TASK_ID" --harness claude --live
-uv run --locked python -m drydock_eval report --campaign pilot
-```
-
-| 操作 | 行為與輸出 |
+| 命令 | 職責 |
 | --- | --- |
-| `plan` | 離線讀題單、設定與現有批次。列出選中配對、各模式狀態、已啟動數、待檢查與最多新增 trial 數。未檢查不宣稱可執行。 |
-| `doctor --harness H` | 只檢查指定家，先查本地能力及隔離證據，再於可信環境驗證訂閱，不送模型提示。缺少登入時給出該家獨立登入指引。 |
-| `run` | 明選 `--fixture`（純離線）、`--sandbox`（Docker 替身）或 `--live`，缺少或互斥時拒絕。後兩者消耗容器額度。正式初跑及續跑需指定單題單家或明選 `--all-selected`，先列預覽。重跑的範圍由 PAIR_ID 和模式指定。 |
-| `run --resume` | 只接續既有批次。啟動過的項目即使失敗也跳過。已有批次的一般 run 拒絕寫入，提示改用 resume。 |
-| `run --rerun PAIR_ID --mode MODE`（native 或 dry） | 限既有批次內已啟動且已回收的一筆，與 resume 互斥。顯示額外消耗，結果只進附錄。 |
-| `report` | 僅讀指定批次的 JSON，輸出每題及總表。拒絕缺少批次、未知 schema 或互相衝突的紀錄，不依賴 Docker、登入或網路。 |
+| `init [--harness H]` | 在 Login Container 初始化或重新授權，不派模型任務 |
+| `doctor [--harness H]` | 回報掛載、工具、隔離、登入及雙模式並行能力，逐項標明未知原因 |
+| `dataset list / show / prepare / validate` | 列出來源、檢視題號、下載轉換、檢查正負驗收案例。後兩項可用 Docker，不呼叫模型 |
+| `plan` | 離線列出新批次的題數、配對、最多新增 trial、待檢及受阻原因，不建立正式批次 |
+| `run [--name NAME]` | 自動建立唯一 ID，可指定名稱。預覽選取範圍與訂閱消耗風險，確認後才派工。新批次以完整配對選取 |
+| `list / status ID` | 列出批次或顯示狀態、待回收項及下一步，可選 `--watch` |
+| `resume ID` | 先執行不耗額度的恢復步驟，再列出未啟動工作。沿用已凍結條件，允許從同一題單選取其他配對 |
+| `rerun ID --dataset D --task T --harness H --mode M` | 明選已結案試次，確認額外消耗後追加新 attempt，原始成績保留 |
+| `report ID [--format FORMAT]` | 離線查 SQLite，按需顯示或匯出 Markdown、CSV、JSON，禁止補跑 |
+| `smoke --offline / --docker` | 分別驗證替身與無密鑰容器，結果與正式資料分組 |
 
-`plan/run` 共用 `--suite terminal|humaneval`、`--task`（須連同題庫）、`--harness claude|codex|agy` 和 `--slots 1|2`。新批次預設 2，續跑沿用已保存的設定。拒絕空選、未知值和不合法路徑。批次名稱限英數、底線與連字號。退出碼 0 表示命令完成，包含有效的驗收失敗，2 表示輸入或設定無效，3 表示有受阻、延後、未知或環境失敗，130 表示中斷。部分結果仍可報告。
+`plan/run` 共用 `--dataset`、`--task`（連同題庫）、`--harness`、`--concurrency`（1 或 2） 與 `--config`。未指定時使用已設定的題單、harness 與雙槽上限。續跑禁止改變實驗條件。`--yes` 只略過已選範圍的互動確認，不略過安全預檢。未提供明確確認的非互動付費派工應退出。退出碼 0 為執行完畢（含試題未通過），2 為選取或設定無效，3 為受阻、延後、未知或環境失敗，130 為使用者中斷。
 
 ## 題單和計畫
 
 `manifest.py` 讀取版本化的 `evaluation/manifests/v1.json`。保存來源、選題規則、排除原因、題庫內連續序號、題號、revision、來源與驗證檔校驗值。每題列平台、CPU、記憶體、磁碟、網路、任務根目錄、交付位置、時限、同時容器峰值及評分規則。未知需求列入阻擋原因。HumanEval 只發送原 prompt 和統一交付指示，測試與參考解分開保存。
 
-`plan.py` 先依完整題單展開 `PairSpec`，每對含兩個 `TrialSpec`，再篩選。固定先 Terminal-Bench 再 HumanEval，各自重設序號。每題以 `(ordinal - 1) % 3` 左移 Claude、Codex、agy，奇數先 Native，偶數先 Dry。先列三家第一模式再列三家第二模式。篩選不重新編號。首次 run 保存全題單快照，未選項保持未執行。初次選一對，後續以同一批次 resume 擴大範圍，已完成兩筆時完整預覽最多新增 88 筆。
-
-## 識別與恢復
-
-`store.py` 使用 `results/<campaign>/plan.json`、`pairs/<pair_id>/pair.json`、`pairs/<pair_id>/<mode>/<attempt>.json` 和 `report.md`，後三者均在批次內。目錄私有。暫存檔寫完同步後同目錄原子替換。每批次同時只允許一個寫入程序，報告只讀完整快照。磁碟錯誤立即停派，先回收已啟動資源。
-
-- `plan.json` 固定 schema、批次、執行種類、題單校驗值、順序、排程及各家非敏感設定。`pair_id` 取批次、題庫版本、題號、harness 的穩定識別。未準備映像也能顯示待執行或受阻的配對。
-- `pair.json` 於首次派送前鎖定 `fingerprint`。對排序鍵、緊湊 UTF-8 JSON 取 SHA-256。涵蓋題目與驗證版本、映像 digest、平台、實際工具與模型設定、effort、權限、網路、時限、資源、兩組 profile 配置版本、訂閱來源邏輯別名、Drydock 與評測 revision、排程和並行上限。排除秘密、秘密雜湊、篩選器、時間和容器 ID。設定漂移要求另開批次，實測不符則保留證據並排除比較。
-- 每筆主鍵為 `campaign + pair_id + mode + attempt`。首次正式嘗試為 1，追加取下一號。主表只比較同批次、同指紋、同對的兩筆 #1。禁止以 #2 補 #1、跨模式選最佳值或混合替身與正式結果。
-- 未啟動項維持 `pending / blocked / deferred` 和原因，可重新預檢。取得額度後先持久化 `reserved`，送出前寫 `dispatching`，收到啟動確認後寫 `running`。結束先存結果，再標 `cleaned`。清理狀態與成績分欄。崩潰時先查租約、容器標籤和完整結果，只有能證明未送出的保留可還原 pending，保留事件另存，未送出不消耗首次嘗試序號。送出與確認間中斷記 `unknown`，禁止自動重送。
+`plan.py` 分頁讀取題單。每個題庫從 1 起算，依 `(ordinal - 1) % 3` 左移 Claude、Codex、agy。先排 pair，再在每對內依奇數 Native 優先、偶數 Dry 優先產生兩個 TrialSpec。保留原題序後才篩選。全題單固定，首次只選單對仍能在同一批次續跑其他配對。v1 完成兩筆後全選最多新增 88 筆。
 
 ## 容器與執行契約
 
-1. `images.prepare(task, harness) → PreparedTask`。按[映像規則](SYSTEM_DESIGN.md#hybrid-image-與容器生命週期)在無登入階段建置，保存來源、快取鍵、最終 digest、平台、峰值和題目副本。只允許映像引用差異。任務根目錄、官方判分或服務無法保留時阻擋。兩模式各自核對實際 digest 和不同容器 ID。
-2. `terminal.execute(spec, prepared, lease, backend) → TrialResult`。每次建立單題 Harbor job，樣本 1、內部並行 1、重試 0。只使用準備好的本地副本。`agent.py` 提供 NativeAgent 與 DryModeAgent。兩者使用相同輸入與路徑，Native 直接呼叫原生 CLI，Dry 經 JSON stdin 呼叫既有 dry-worker。共用計時器。安裝階段僅檢查工具，不在 trial 更新版本。回收認證後才交原題 verifier，保存原始分數與通過規則。
-3. `humaneval.execute` 同簽名。每次在新目錄要求一份 UTF-8 `completion.py`，只含接續 prompt 的文字。拒絕缺檔、非一般檔、連結和越界路徑。不擷取 Markdown、不重排縮排、不補答案。結束 agent 並卸除憑證後，將原 prompt、原樣 completion、原題 test 及 entry point 的 check 呼叫交給無網路、受資源限制的新容器。測試不在 Host 執行。
-4. `backend` 提供 `probe`、`native_argv`、`dry_options`、`parse_usage`。只傳非敏感設定與受控執行引用。核對 model、effort、版本、工具授權與實際工作路徑。`--worktree` 僅授權。逾時採共同單調時鐘截止點，保留原題限制，無法對齊內部時限時阻擋。逾時或取消回收整個程序群組，驗證器逾時與模型任務逾時分開。
-5. `scheduler` 收到結果立即保存，在 finally 回收程序、容器、暫存、租約，最後重建該題報告。無法證明清理完成時停止派工。Harbor 原始 job、trajectory、stdout、stderr 只允許在已驗證的短期隔離區處理，不搬入結果目錄。
+### 準備與掛載
+
+1. `datasets` 以 `list_tasks / prepare_task / validate_task` 交付 `PreparedTask`，含來源 revision、原題或轉換後的本機 Harbor 路徑、題目映像 digest、平台、交付路徑、verifier、網路及資源峰值。`terminal.py` 依選中題號處理，移除固定取 `tasks[0]` 的限制。題單的 tag 須解析成不可變引用。不得修改官方服務、工作目錄、使用者或判分。
+2. `images.py` 將舊 Hybrid 建置改為解析 `RuntimeSpec`。建置輸入限三家 Linux CLI 的版本及校驗值、Python 和相依套件、Drydock wheel、計時器、啟動腳本、平台及 ABI。禁止以整個 repo 或 HOME 為建置內容。Runtime 的鍵排除題號、模式和批次。不同版本並存，禁止原地更新。
+3. Runtime 映像根目錄下的 `bin/`、`python/`、`deps/`、`measurement/` 掛至 `/opt/drydock-eval`。檢查目標路徑不遮蔽題目內容。工具以絕對路徑或命令專用 PATH 啟動。必要時以私有 wrapper 指定對應 loader 與函式庫，避免改寫原題和 verifier 的搜尋路徑。
+4. `doctor` 先以無密鑰試掛載檢查 Docker backend、Compose、平台及可執行性。以 `--version`、`dry-worker --help` 和 `dry-worker backends --json` 核對實際版本與功能，並以校驗值驗證計時工具。失敗回報 `image_mount_unsupported`、`runtime_incompatible` 或 `capability_unsupported`，不得默默回退到其他執行方式。
+
+以下為 Harbor 0.29.0 的預定接線。`runtime_ref` 使用含 repository 和 digest 的固定引用。`prepared.path` 對應已核對的題目環境，CLI 以何種模式啟動由 Agent 決定。
+
+```python
+from harbor.models.trial.config import AgentConfig, EnvironmentConfig, TaskConfig, TrialConfig
+from harbor.trial.trial import Trial
+
+environment = EnvironmentConfig(
+    delete=True,
+    mounts=[{
+        "type": "image",
+        "source": runtime_ref,
+        "target": "/opt/drydock-eval",
+        "read_only": True,
+    }],
+)
+config = TrialConfig(
+    task=TaskConfig(path=prepared.path),
+    trial_name=execution_id,
+    trials_dir=private_runtime_dir,
+    environment=environment,
+    agent=AgentConfig(import_path=agent_path, model_name=model, kwargs=agent_kwargs),
+)
+trial = await Trial.create(config)
+for event, callback in callbacks.items():
+    trial.add_hook(event, callback)
+result = await trial.run()
+```
+
+### 派工與驗收
+
+- 兩模式均在 `install` 檢查實際容器 ID、Task 映像身分與 Runtime 掛載的類型、來源、目的地和 `RW=false`。比對相同平台的已解析映像，區分 registry manifest digest、平台子映像及容器實際 image ID，不能將不同種類的 ID 直接比較。無法核對則先停止。
+- `agent.py` 的 NativeAgent 執行原生 CLI，DryModeAgent 用 JSON stdin 呼叫 `dry-worker start`。兩者共用容器內單調計時器與任務時限。核對 `--worktree` 授權、實際 cwd、工具版本、模型及 effort。逾時清理程序群組，環境故障與驗證器逾時另列。
+- `humaneval.py` 轉為 Dataset Adapter。按需產生 `instruction.md`、`task.toml`、環境定義和 `tests/test.sh`。唯一 artifact 為原樣 UTF-8 `/app/completion.py`。拒絕缺檔、連結、特殊檔、越界或過大檔案。禁止擷取 Markdown、重排縮排或自動修補。Harbor 收集後停止 Agent，在不含 Runtime 與登入資料、無外網且有資源限制的 separate verifier 執行 prompt + completion + test + check(entry_point)。不得在 Host 執行生成內容。
+- 完成後核對實際 reward，再移除執行資源。共用環境的 verifier 必須證明任務與測試均無法讀取認證。獨立 verifier 只允許原題宣告的交付資料。回收失敗保留租約並停止受影響的派工。
 
 ## 訂閱放行條件
 
-`doctor.py` 與 run 共用預檢。`backends/<harness>.py` 按[各家策略](SYSTEM_DESIGN.md#各家策略)提供實作。檢查結果按 harness、模式、映像、CLI 版本、隔離策略與來源別名記錄。每次啟動重新確認，舊版結果不可沿用。
+`doctor.py` 與 run 共用預檢。`backends/<harness>.py` 按[各家策略](SYSTEM_DESIGN.md#各家策略)提供實作。檢查結果按 harness、模式、Task 與 Runtime digest、CLI 版本、隔離策略與來源別名記錄。每次啟動重新確認，舊版結果不可沿用。
 
 - 可信 CLI 才可讀取專用來源。任務命令、檔案工具、子程序和 verifier 均不得取得認證。先以唯一假值在相同執行路徑測試檔案、環境、輸出、網路與清理。若無法強制隔離任意工具操作，回傳 `blocked:credential_isolation`。單純唯讀掛載、不同 cwd 或掃描未發現假值均不足以放行。
-- 專用來源唯讀。若需更新，只能在經驗證的私有 tmpfs 操作，禁止同步回 Host。在無題目的可信環境依序驗證兩模式登入、更新與新容器再次登入。無法辨識訂閱、來源失效、可能回退 API 或缺乏隔離證據時不送模型。不得將 token 放入 argv、Docker 設定、映像或正式紀錄。
+- `init` 以獨占租約將單家 staging 目錄可寫掛入可信 Login Container。移除該容器並在新容器驗證成功後才切換有效 profile，失敗保留原資料。Trial 的專用來源唯讀。若需更新，只能在經驗證的私有 tmpfs 操作，禁止同步回 Host。在無題目的可信環境依序驗證兩模式登入、更新與新容器再次登入。無法辨識訂閱、來源失效、可能回退 API 或缺乏隔離證據時不送模型。不得將 token 放入 argv、Docker 設定、映像或正式紀錄。
 - 若隔離需要新增容器，納入峰值。原題工具語意或權限受影響時停止。現有 PoC 未證明任何一家能滿足此條件。只有針對該家驗證通過後才能啟用 live。
 
 ## 雙槽與持久化
 
-`capacity.py` 以同一主機帳號下的 `~/.drydock-eval/state/` 管理所有批次。以 OS 檔案鎖保護租約清單的讀取、檢查及原子更新，長時間工作在鎖外執行。租約含 owner、trial ID、資源、來源別名、容器標籤與階段。禁止僅憑 PID 消失或過期就釋放。啟動時先盤點未完成租約與帶本專案標籤的容器，只回收能確認歸屬且已失去 owner 的資源。未知歸屬保留額度並報錯。
+`store.py` 以 Python `sqlite3` 管理 `~/.drydock-eval/results/evaluation.db`。同一主機評測帳號的所有程序共用。檔案與父目錄限本人存取，啟用外鍵、明確 schema 版本與有界鎖等待。資料庫忙碌或寫入失敗時停止新派工，禁止繞過租約直接呼叫模型。舊版 JSON 結果保留為歷史紀錄，不推斷為新批次的可續跑狀態。
 
-`scheduler.drive(plan, execute, clock, capacity)` 在同批次只開一題。每次事件後重掃優先清單。
+| 資料 | 必要欄位與約束 |
+| --- | --- |
+| campaigns | ID、名稱、狀態、建立時間、執行種類、設定快照與指紋、題單校驗值、工具 revision、並行上限 |
+| campaign_tasks | 批次、題庫版本、題號、revision、順序、來源與驗證雜湊、adapter 版本、資源需求。相同批次與題庫內題號唯一 |
+| pairs | `UNIQUE(campaign_task_id, harness)`。固定 Task、Runtime 與適用的 verifier digest、平台、兩模式設定及指紋 |
+| trials | `UNIQUE(pair_id, mode)`。保存優先序及未啟動時的 pending、blocked、deferred 原因 |
+| attempts | `execution_id` 主鍵，`UNIQUE(trial_id, attempt_number)`。準備階段 attempt_number 為 NULL，送出前才分配。另存階段、派工意圖、起訖、結果、回收狀態。每個 trial 最多一個未結案 attempt |
+| metrics | 每次嘗試一筆原始量測，欄位見下節。衍生值及分組摘要查詢時計算 |
+| leases | owner 識別、execution ID、來源別名、CPU、記憶體、磁碟、容器峰值、實際容器與 Compose 識別。支援一對多容器，確認清理後刪除 |
 
-1. 跳過已啟動、來源冷卻中、前一模式尚未回收或未知的項目。已判定的任務失敗不擋第二模式。已限流的第一模式在來源重新可用且清理完成後可接續第二模式。
-2. 原子保留 trial 槽、生命週期容器峰值、CPU、記憶體、磁碟、harness 與標準化來源 ID。全機最多兩個 trial、兩個評測容器，每家和每來源各一。單槽執行要求全程不與其他批次重疊。建置、登入檢查和恢復也須納入額度，建置與正式計時互斥。
-3. 暫時放不下則找下一筆，單獨也放不下則 blocked。直到滿載或無候選才等待完成或資源事件。限流記錄來源與可恢復時間，無時間則待明確續跑及重新檢查。當題只剩冷卻項目時記 deferred、輸出部分報告，再跑下一題。全部來源冷卻時保存退出。
-4. 以 Host 時間線記錄排隊、實際順序、重疊 trial ID、每題牆鐘及原因。兩試次重疊負載不同時標示。中斷停止派工並收尾。續跑從原題單最早可用項目開始。
+`scheduler.py` 依[動態補位順序](SYSTEM_DESIGN.md#以題目與模式排程)查詢有索引的待派工作。每次資源事件重掃可執行項。`capacity.py` 在同一個 `BEGIN IMMEDIATE` 交易核對批次尚在執行、試次未占用、全機配額和來源限制，建立保留與 attempt 後提交。Docker 和網路操作在交易外執行。預留登入、準備工作、sidecar 與 verifier 的實際同時峰值，禁止第三個評測容器。暫時放不下則換下一候選，單獨也放不下則受阻。
+
+同來源預設容量一。雙模式共享訂閱的並行能力經驗證後，僅允許同一 pair 的兩個不同模式重疊，仍使用獨立 session 和私有認證暫存。來源別名須正規化。登入、更新或未知殘留獨占來源。限流保存已派工結果，冷卻其餘同來源工作，禁止自動重試。無其他可用來源時保存退出。
+
+## 識別與恢復
+
+`campaign.py` 對固定順序的非敏感設定序列化後取 SHA-256。納入題單與轉換版本、兩份映像身分、平台、CLI、Drydock、Harbor、evaluation 版本、模型與 effort、網路、工具、資源、時限、兩模式 profile 配置版本、來源邏輯 ID 和排程。排除秘密與其雜湊、選取篩選器、時間、容器 ID。初次執行鎖定配對指紋，漂移要求另開批次。每次保留前產生 execution ID，沿用至 Harbor trial_name、租約及容器對照。
+
+| 事件或邊界 | SQLite 更新及可恢復行為 |
+| --- | --- |
+| 取得租約、`START`、`ENVIRONMENT_START` | reserved → preparing。尚未派送時可安全中止，確認無殘留後回到 pending，不占首次正式序號 |
+| `AGENT_START` | 進入 dispatching。此事件早於真正 CLI 呼叫。再次檢查停止旗標與必要條件 |
+| 自訂 Agent 即將啟動 CLI | 與 Ctrl+C 停派共用交易邊界。先提交 running、正式嘗試序號及派送意圖再啟動，提交失敗不得送出。此後中斷視為可能已計費 |
+| `AGENT_END` | 保存有效耗時及 token。此事件也在例外時觸發，依實際 Agent 結果決定是否進入驗收 |
+| `VERIFICATION_START` | verifying。可信產物齊備且原題允許時，恢復可僅重做驗收 |
+| `END` 或外層例外處理 | 保存已知結果、分數、失敗階段和原因碼。核對回收後才釋放租約。`CANCEL` 單獨不能證明未派送 |
+
+Callback 依 execution ID 與合法前置階段做條件更新，重複事件無副作用，過期事件不可使進度倒退。Ctrl+C 先將批次設為 draining，再取消未送出工作。running、Agent 已完成待驗收、verifying、finalizing 依原時限收尾，禁止直接取消整個事件迴圈。落盤後標 paused。
+
+異常重啟先核對資料庫中的 owner、租約與 Docker 容器身分。禁止單憑 PID 消失就釋放。已回收且能證明未派送者可再排入，已派送但結果無法確認者落為 unknown，確認清理後可明確追加 #2。保留成功、失敗、限流與未知的 #1，主報告不以 #2 補缺。僅從已核對身分的暫存證據提取允許欄位，完成後清除。外部服務與 SQLite 無共同交易，保障範圍是避免自動重送。
 
 ## 量測與離線報告
 
@@ -100,7 +148,7 @@ uv run --locked python -m drydock_eval report --campaign pilot
 | 欄位 | 寫入與判讀 |
 | --- | --- |
 | `order, started_at, ended_at, queue_ns, overlaps` | UTC 起訖供稽核。環境建置、登入、驗證另計，不能以 Host 時差推算 CLI 耗時。 |
-| `image_digest, container_id, model, effort, versions, configured, observed` | 保存實值或未知原因，對照 pair 設定。只保存配置摘要，不保存實際 prompt。 |
+| `task_digest, runtime_digest, platform, model, effort, versions, configured, observed` | 保存實值或未知原因，對照 pair 設定。只保存配置摘要，不保存實際 prompt。 |
 | `outcome, stage, reason_code, exit_code, reward, verified` | `passed / failed_verification / failed_execution / timeout` 進品質分母。`infra_error / rate_limited / unknown / cancelled` 及未啟動項分列。驗證器故障屬 infra_error。CLI 完成不等於 passed。 |
 | `usage.input, cached, output, scope, precision, source, missing_reason` | 按[各家用量口徑](SYSTEM_DESIGN.md#計算口徑)正規化，來源分 round 或全新單輪 session。負值、快取超界或未知欄位只排除受影響指標及其衍生值。缺值用 null。 |
 

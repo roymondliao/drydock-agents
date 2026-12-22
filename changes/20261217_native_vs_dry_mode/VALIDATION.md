@@ -2,6 +2,36 @@
 
 [需求與驗收編號](README.md#驗收條件) · [系統設計](SYSTEM_DESIGN.md) · [現有 PoC](../../evaluation/README.md)
 
+## Runtime 掛載驗證
+
+2026-12-22，macOS ARM64，Docker Desktop 切換至 containerd image store 後，`docker info` 顯示 `overlayfs` 與 `io.containerd.snapshotter.v1`。Docker Compose 5.8.1，Harbor 0.29.0，repo `7883f18`。兩次實驗都沒有使用 OAuth 或模型。這些是暫存 PoC，repo 內的舊版 Docker 測試仍使用 Hybrid Image。
+
+1. **並行與唯讀**。兩個 Alpine 3.22 容器同時掛載同一份 BusyBox 1.37.0，均為 `Type=image`、`RW=false`。兩邊工具校驗值相同，寫入掛載點均失敗，各自可寫層的檔案互不可見。直接啟動失敗，使用掛載內自帶的 glibc loader 與函式庫後成功。此測試僅驗證共用機制，未證明 Alpine 可執行三家 CLI。
+2. **真實工具啟動**。以固定 CLI 安裝檔、Drydock 0.7.2 wheel、Python 3.14.8 及必要的 shared libraries 建置 `linux/amd64` 工具映像。用 Harbor 的 `EnvironmentConfig.mounts` 與 `write_mounts_compose_file` 產生 Compose overlay，逐一啟動以下三個無網路容器。掛載點 `/opt/drydock-eval`，禁止寫入。各題測畢都已移除容器，保留映像。
+
+Runtime 引用為 `drydock-eval@sha256:d55b73d972a9e6f22751866e1242c853bcee8e1fc6a280441bd346b9f1748317`。本機 tag 為 `drydock-eval:mount-poc-7883f18`，Docker 顯示 1.76 GB。未發布至 registry，該數字不代表額外磁碟寫入量。
+
+| 官方 Task | 官方映像 digest 前 12 碼 | CLI 版本檢查 | dry-worker 偵測 |
+| --- | --- | --- | --- |
+| cancel-async-tasks | `84c7fae6b256` | 三家成功 | 三家 available |
+| regex-log | `90101b2e8153` | 三家成功 | 三家 available |
+| multi-source-data-merger | `8b32782078ff` | 三家成功 | 三家 available |
+
+重播時先取得相同 digest 與平台，先核對容器 `.Image`、掛載來源、類型與唯讀屬性，再於容器執行以下命令。本機若仍保留該 Runtime，可搭配官方題目映像重播啟動檢查。全新 checkout 需先由 TASK-003 補齊可重建的工具映像和 自動化測試。
+
+```sh
+export PATH="/opt/drydock-eval/bin:$PATH"
+claude --version
+codex --version
+agy --version
+dry-worker --help
+dry-worker backends --json
+```
+
+三題皆回報 Claude Code 2.1.355、Codex 0.174.0、agy 1.6.2。前兩者 workspace access 與 browser 為 true。agy 兩項皆為 false，`available=true` 僅證明 CLI 可被辨識。[當時支援表](../../src/drydock_agents/adapters/support.toml) 的 agy workspace access 與 web hooks 限 1.5.x，不可放寬產品檢查來完成評測。
+
+**證據邊界**。本輪未經 `Trial.create/run` 派工，未測正式計時器、arm64 Runtime、所有官方題目、三家並行登入、正式驗收或執行效率。先前同 UID 可讀假憑證的問題仍存在。E9 只有部分證據，E3–E5 不因此放行。
+
 ## 2026-12-21 實作驗收
 
 以下是本機工作樹在設計提交 0ea5b1f 之後的結果。重播見 [離線操作](../../evaluation/README.md#離線操作)、[Docker 驗收](../../evaluation/README.md#無憑證-docker-驗收)。以下數據均不涉及正式模型。
@@ -36,7 +66,7 @@ PASS: Harbor factory -> DryModeAgent -> Drydock CLI -> fixture -> task file + us
 | Drydock 派工 | 使用實際 CLI、Runner、Claude adapter，透過測試入口切換至暫存帳號。驗證特殊字元及換行可原樣傳入，工作目錄與指定交付位置分開 | 真實模型的工具授權、Codex 和 agy 任務交付、Native 對照組 |
 | 用量 | [模擬 Claude](../../evaluation/smoke_harness.py) 回傳一般輸入 11、建立快取 2、讀取快取 3、輸出 7。AgentContext 收到輸入 16、快取讀取 3、輸出 7，來源為 round | 真實 token 用量、端到端時間、訂閱扣額或效能改善 |
 
-此次沒有啟動 Docker、登入任何 harness、使用真實 OAuth 或執行正式題目。E1 目前有部分證據。E2–E10 仍待驗收。
+此次沒有啟動 Docker、登入任何 harness、使用真實 OAuth 或執行正式題目。此為最早的離線證據，後續驗收進度見上方紀錄。
 
 ## 驗證順序
 
@@ -46,9 +76,9 @@ PASS: Harbor factory -> DryModeAgent -> Drydock CLI -> fixture -> task file + us
 | --- | --- | --- |
 | 1．離線與題單（E1、E2） | 從乾淨 checkout 分別安裝兩個專案。檢查產品依賴沒有 Harbor。鎖定公開題號和版本，產生全部、單一 harness、單一題目的計畫。 | 完整清單為 15 題、45 對，單題單家為 1 對。只產生計畫時沒有模型請求。 |
 | 2．無憑證容器（E3、E9） | 先用 [Cookbook simple-task](https://github.com/harbor-framework/harbor-cookbook/tree/main/harbor_cookbook/recipes/simple-task) 或等效的無模型接線測試核對安裝、cwd、產物、verifier。再放入唯一假憑證，涵蓋正常、失敗、取消、逾時和重新啟動。 | Host 來源未改寫。任務程式及驗證器讀不到假憑證，映像、一般可寫層、日誌及產物無殘留。未清除的容器可辨識並回收。 |
-| 3．逐家登入（E4） | 在可信任的最小環境分開驗證 Native、Dry 的訂閱來源、更新與下一個乾淨容器能否登入。先核對 Claude OAuth，再核對 Codex 認證檔及 agy Linux keyring。 | 只讓兩種模式都能確認訂閱且通過隔離測試的 harness 進入模型評測。其餘記錄受阻，不切換付費 API。 |
+| 3．逐家登入（E4） | 在可信任的最小環境分開驗證 Native、Dry 的訂閱來源、更新與下一個乾淨容器能否登入。透過 Login Container 分別核對 Claude OAuth、Codex 認證檔及 agy Linux keyring。 | 只讓兩種模式都能確認訂閱且通過隔離測試的 harness 進入模型評測。其餘記錄受阻，不切換付費 API。 |
 | 4．首組實測（E5） | 由正式題單挑一題 Terminal-Bench，單一支援的 harness 跑一對，再跑一題 HumanEval。核對同一計時邊界、官方驗收、用量來源及原始記錄。 | 能解釋各組結果、失敗與缺值。同一批次及設定可沿用。單槽試跑不能併入雙槽統計。 |
-| 5．報告及恢復（E6、E7、E10） | 用固定 JSON 測試正負節省、零分母、快取、缺值、單邊失敗與逾時。模擬中斷、設定變更和明確重跑。 | 不呼叫模型就能重建報告，未明及已完成項目不自動重跑。可在前幾階段先以替身開發此部分。 |
+| 5．報告及恢復（E6、E7、E10） | 用固定 SQLite 測試資料 測試正負節省、零分母、快取、缺值、單邊失敗與逾時。模擬中斷、設定變更和明確重跑。 | 不呼叫模型就能重建報告，未明及已完成項目不自動重跑。可在前幾階段先以替身開發此部分。 |
 | 6．其餘題目（E8） | 逐題執行其餘可用配對。依 harness 及題庫分列成果與受阻原因。 | 六個 harness × 題庫組合都有結果或可追溯的限制。報告如實標明覆蓋率。 |
 
 ## 映像與排程驗收案例
@@ -57,13 +87,15 @@ PASS: Harbor factory -> DryModeAgent -> Drydock CLI -> fixture -> task file + us
 
 | 案例 | 預期結果 |
 | --- | --- |
-| E9 映像共用 | 同題同家 Native、Dry 的最終 digest 相同，容器 ID 不同。第一輪寫入的檔案在第二輪看不到。核對原題 verifier、工作目錄及限制未變。 |
-| E9 快取失效 | 改動工具版本、平台或 Drydock wheel 後，不可沿用舊快取鍵或將兩版本配成一對。缺少相容架構不得默默換用其他基底。 |
-| E10 排程順序 | 3 題、3 家、2 模式產生 18 筆不重複工作。首題先 Claude Native、Codex Native，第二題先 Codex Dry、agy Dry，第三題先 agy Native、Claude Native。僅選第二題或中斷續跑仍保留原優先順序。 |
-| E10 不等時補位 | 首題 Codex 比 Claude 早完成時立即補 agy Native。若 agy 也先結束，補 Codex Dry。此時 Claude Dry 仍須等待 Claude Native 回收。 |
-| E10 容量與互斥 | 測試兩個單容器 trial、一個雙容器 trial 及超過容量的題目。多個程序同時請求同一家或同一認證別名時只有一方能啟動。含服務和 verifier 的活躍容器數始終不超過 2。 |
-| E10 限流與恢復 | 注入限流後其他家仍完成，受影響的第二模式延後，當前題輸出部分報告。恢復不重送已啟動的請求。所有來源限流時可正常結束。 |
-| E10 計時與彙總 | 並行上限改為 1 時無重疊，改為 2 時保存實際重疊與排隊時間。確認兩種設定的試次不配對、不合併計時中位數。 |
+| E9 映像共用 | 同題同家兩個容器的 Task、Runtime digest 分別相同，容器 ID 相異。確認掛載唯讀、原題設定未變、不同題可重用 Runtime，未產生每題 Hybrid Image。 |
+| E9 不相容 | 模擬 classic store、平台不符、目標路徑衝突、缺 loader、能力不符、Runtime 或 Task digest 漂移。停止受影響配對，不變更主機設定。 |
+| E9 完整接線 | 兩模式都經 Harbor Trial 交付產物，保留原題判分。HumanEval 轉換後測原參考解、無效答案與逾時。獨立 verifier 只取得宣告的 completion。 |
+| E10 同對並行 | 以可並行來源模擬三題共 18 筆。首題 Claude Native 和 Claude Dry 優先。單選第二題仍以 Codex Dry、Codex Native 開始。 |
+| E10 不等時補位 | Claude Dry 先結束並回收後，派 Codex Native。Claude Native 隨後結束，派 Codex Dry。最後一對尚有一筆執行時，允許已就緒的下一題補位。 |
+| E10 容量 | 未驗證並行時同來源及別名互斥，其他家可補位。測兩個 OS 程序、單槽獨占、雙容器獨占及未知峰值。含輔助服務與驗收的峰值不得超過 2。 |
+| E7、E10 中斷 | 在準備、派送邊界、執行和驗收時送 Ctrl+C。未啟動者可續跑，已執行者須走完驗收與清理。另測重複 callback、斷電、鎖競爭、磁碟滿及未回收租約。 |
+| E7、E10 限流與恢復 | 限流不自動重送，其他來源可執行。未明且清理已確認可手動追加 #2，#1 仍為未明。改變試次設定時拒絕續跑。 |
+| E6、E8 規模與統計 | 以大量合成題單驗證分頁派工與增量狀態更新。刪除匯出的報告後只靠 SQLite 重建，分開統計單雙槽，明列同對重疊情況。 |
 
 ## 實作前要處理的差距
 

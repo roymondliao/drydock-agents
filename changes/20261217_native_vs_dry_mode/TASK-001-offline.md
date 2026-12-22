@@ -9,9 +9,11 @@ depends_on: []
 
 [派工與交接](LLD.md#派工與交接) · [操作入口](LLD.md#操作入口) · [驗收 E1、E6](README.md#驗收條件)
 
+> 此卡記錄 `7883f18` 已完成的基線。新版介面和持久化規則見 [LLD](LLD.md)，不以舊旗標或 JSON 實作約束後續任務。
+
 ## 起點與交付
 
-無前置任務。接手工作目錄中的 pyproject.toml、uv.lock、.gitignore、smoke*.py 及 src/drydock_eval。逐檔確認後將可重現的基線納入本任務交付。缺少 PoC 時依 [離線證據](VALIDATION.md#已驗證的範圍) 重建同一案例。保留獨立 uv 專案、Harbor 0.29.0 與既有 DryModeAgent 載入點。
+無前置任務。接手工作目錄中的 pyproject.toml、uv.lock、.gitignore、smoke*.py 及 src/drydock_eval。逐檔確認後將可重現的基線納入本任務交付。缺少 PoC 時依 [離線證據](VALIDATION.md#初始-poc-紀錄) 重建同一案例。保留獨立 uv 專案、Harbor 0.29.0 與既有 DryModeAgent 載入點。
 
 ## 實作範圍
 

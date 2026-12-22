@@ -11,12 +11,12 @@ depends_on: [TASK-003]
 
 ## 起點與交付
 
-[TASK-003](TASK-003-terminal.md)。沿用 TASK-003 的準備、租約、計時與回收介面。在 humaneval.py 實作同簽名 execute，接入 --suite humaneval --sandbox。使用單筆租約契約，相容後續雙槽。
+[TASK-003](TASK-003-terminal.md)。沿用 TASK-003 的準備、租約、計時與回收介面。在 humaneval.py 將原始資料按需轉成 Harbor Task，以 smoke --docker 驗證共用的 Harbor Trial 執行器。保留現行獨立驗證邏輯作為比對基準。使用單筆租約契約，相容後續雙槽。
 
 ## 實作範圍
 
-- 題單選一題，兩模式只取得原 prompt、相同交付規則及全新工作目錄。不同題可共用同一家固定 Python 映像。
-- 按 [交付規則](LLD.md#容器與執行契約) 原樣取一份 completion.py。先回收 agent，再以獨立無網路、無密鑰容器執行原題測試。記錄判分、超時來源和清理狀態。
+- 題單選一題，兩模式只取得原 prompt、相同交付規則及全新工作目錄。不同題共用固定 Python 環境和相容的唯讀 Runtime。以來源、adapter 和模板版本核對轉換快取。
+- 按 [交付規則](LLD.md#容器與執行契約) 原樣取一份 completion.py。透過 Harbor artifacts 收集交付檔。先回收 agent，再以無網路、無密鑰且不掛 Runtime 的獨立 verifier 容器執行原題測試。記錄判分、超時來源和清理狀態。
 - 以測試替身產生一通過、一失敗。正向測試資料只供隔離測試使用，禁止將參考解或測試注入正式任務。
 
 ## 驗收
