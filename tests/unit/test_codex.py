@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from drydock_agents.adapters.codex import CodexAdapter
+from drydock_agents.adapters.codex import CodexAdapter, adapter
 from drydock_agents.core.adapter import Output
 from drydock_agents.core.schemas import (
     Status,
@@ -378,3 +378,46 @@ def test_codex_command_has_round_settings_and_preserves_native_policy(
     assert resumed.env_overrides == initial.env_overrides
     assert resumed_permissions == permissions
     assert permissions["web"] is web and permissions["web_search"] == search
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("version", ["0.178.0", "0.179.1"])
+@pytest.mark.parametrize(
+    "model,effort,expected_model,expected_effort",
+    [
+        ("gpt-6.3-astra", "backend_default", "gpt-6.3-astra", "medium"),
+        (None, "high", "profile-model", "high"),
+        (None, "backend_default", "profile-model", "medium"),
+    ],
+)
+async def test_resume_uses_profile_only_for_unset_fields(
+    task, tmp_path, monkeypatch, version, model, effort, expected_model, expected_effort
+):
+    async def query(task, cwd, config_args, method, params):
+        assert method == "config/read" and params["cwd"] == str(tmp_path)
+        return {
+            "result": {
+                "config": {"model": "profile-model", "model_reasoning_effort": "medium"}
+            }
+        }
+
+    monkeypatch.setattr(adapter, "query_app_server", query)
+    task = task.model_copy(
+        update={"version": version, "model": model, "effort": effort}
+    )
+    resolved = await adapter._resume_defaults(task, tmp_path, ())
+    assert (resolved.model, resolved.effort) == (expected_model, expected_effort)
+    assert (task.model, task.effort) == (model, effort)
+
+
+@pytest.mark.asyncio
+async def test_resume_without_profile_defaults_leaves_native_choice(
+    task, tmp_path, monkeypatch
+):
+    async def query(*args):
+        return {"result": {"config": {"model": None}}}
+
+    monkeypatch.setattr(adapter, "query_app_server", query)
+    task.version = "0.179.0"
+    resolved = await adapter._resume_defaults(task, tmp_path, ())
+    assert resolved.model is None and resolved.effort == "backend_default"

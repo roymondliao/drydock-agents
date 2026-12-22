@@ -11,7 +11,7 @@ Main agent 在本機選擇 worker，直接傳入問題或任務描述。Worker �
 | Runner | 啟動 worker、配置 workspace、監督子行程。在原生輸出與子行程退出後建立一份完成結果，供 CLI 或 MCP 交付；錯誤與執行逾時也走同一條路徑。 |
 | Worker adapter | 將 dry 工具請求、模型與 effort 轉成原生參數。Harness 持有登入、權限及 sandbox。提供初次執行與續接指定 session 的參數，從原生輸出取得 session ID、完整回覆、用量與錯誤。 |
 
-Runner 根據單一 backend 目錄和自身 PATH 分別回報安裝狀態、已知版本及派工可用性。`list_backends` 供 host 查詢，`start` 在建立 workspace 前重新確認。Phase 1 集中將模型參考快照放在 `adapters/models.toml`，首輪與續接均按欄位採用本輪明確值、帳號共用設定的 backend 偏好、原生預設。落到原生預設的欄位省略啟動參數。回覆帶回套用的 effort 與可取得的模型資訊。
+Runner 根據單一 backend 目錄和自身 PATH 分別回報安裝狀態、已知版本及派工可用性。`list_backends` 供 host 查詢，`start` 在建立 workspace 前重新確認。Phase 1 集中將模型參考快照放在 `adapters/models.toml`，首輪與續接均按欄位採用本輪明確值、帳號共用設定的 backend 偏好、原生預設。落到原生預設的欄位通常省略啟動參數。Codex 0.178.x 和 0.179.x 續接時以 `config/read` 取得已設定的原生預設值，補入未指定的欄位。回覆帶回套用的 effort 與可取得的模型資訊。
 
 Runner 的錯誤與警告共用 `code`、`severity`、`message` 與 `remedy`。呼叫端可用 code 分流、用 message 理解這次派工的狀況，再依 remedy 決定下一步。原生診斷若可用，另放在 `detail`。失敗放在 `error`，已知但可繼續處理的情況放在 `warnings`。例如 Claude 回覆中明列某工具被拒絕時，Runner 同時交回完整回答與警告，由 main agent 判斷對任務的影響。每次被拒的工具呼叫各有一則警告。Claude 提供的 Bash 指令、工具呼叫 ID 與拒絕原因會放在該則 `detail`；原生輸出沒有指明規則時，只回報原因未提供。
 
