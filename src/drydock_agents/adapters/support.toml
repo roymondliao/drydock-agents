@@ -21,8 +21,8 @@ platforms = ["darwin", "linux"]
 unrestricted = true
 
 [backend.codex.browser]
-minors = ["0.172", "0.174"]
+minors = ["0.172", "0.173", "0.174", "0.175", "0.176", "0.177", "0.178", "0.179"]
 platforms = ["darwin", "linux"]
 
 [backend.codex.workspace_access]
-minors = ["0.172", "0.174"]
+minors = ["0.172", "0.173", "0.174", "0.175", "0.176", "0.177", "0.178", "0.179"]

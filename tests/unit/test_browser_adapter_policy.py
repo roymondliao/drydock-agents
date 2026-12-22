@@ -11,6 +11,8 @@ from drydock_agents.adapters.agy.workspace_access import _global_rules
 from drydock_agents.adapters.claude.adapter import ClaudeAdapter
 from drydock_agents.adapters.codex import (
     adapter as codex,
+)
+from drydock_agents.adapters.codex import (
     workspace_access as codex_scope,
 )
 from drydock_agents.adapters.codex.plugins.browser import verified_rule_directories
@@ -19,7 +21,7 @@ from drydock_agents.core.errors import WorkerError
 from drydock_agents.core.schemas import Status, TaskResult, WorkspaceAccess
 
 VERSIONS = {"codex": "0.172.0", "claude": "2.1.335", "agy": "1.5.22"}
-LOCAL_VERSIONS = {"codex": "0.174.0", "claude": "2.1.336", "agy": "1.6.1"}
+LOCAL_VERSIONS = {"codex": "0.179.0", "claude": "2.1.336", "agy": "1.6.1"}
 
 
 @pytest.fixture
@@ -83,6 +85,8 @@ async def test_browser_policy_composes_with_web_and_resume(
 
         async def mock_query(task, cwd, config_args, method, params):
             if method == "config/read":
+                if not params["includeLayers"]:
+                    return {"result": {"config": {}}}
                 assert 'approval_policy="never"' in config_args
                 return {
                     "result": {
@@ -114,7 +118,8 @@ async def test_browser_policy_composes_with_web_and_resume(
         async def mcp_override(*_):
             return ()
 
-        monkeypatch.setattr(codex_scope, "_query", mock_query)
+        monkeypatch.setattr(codex_scope, "query_app_server", mock_query)
+        monkeypatch.setattr(codex, "query_app_server", mock_query)
         monkeypatch.setattr(codex, "_mcp_override", mcp_override)
         command, policy = await codex.CodexAdapter().prepare_command(
             task, cwd, **options
@@ -274,7 +279,7 @@ def test_agy_browser_verifies_effective_non_global_groups():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "backend,version", [("codex", "0.175.0"), ("claude", "2.2.0"), ("agy", "1.7.0")]
+    "backend,version", [("codex", "0.180.0"), ("claude", "2.2.0"), ("agy", "1.7.0")]
 )
 async def test_browser_adapters_reject_unlisted_minor(browser_paths, backend, version):
     cwd, profile, access, binding = browser_paths

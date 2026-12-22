@@ -825,10 +825,10 @@ def test_init_preference_headers_identify_worker(
         ("Select workers to enable", b" " + ENTER),
         (EDIT_DEFAULTS, DOWN + ENTER),
         ("Select Codex model", DOWN * 2 + ENTER),
-        ("Select Codex effort for gpt-6.2-sol", b"\x03"),
+        ("Select Codex effort for gpt-6.3-astra", b"\x03"),
     )
     assert code == 1, output
-    for field in ("model", "effort for gpt-6.2-sol"):
+    for field in ("model", "effort for gpt-6.3-astra"):
         assert f"Select Codex {field}" in without_sgr(output)
         colored = re.search(
             r"Select \x1b\[0;36mCodex\x1b\[[0-9;]*m " + re.escape(field), output
@@ -872,7 +872,8 @@ def test_init_can_choose_effort_only_and_keep_manual_model(
     ("selection_index", "effort_keys", "model", "reason", "effort"),
     [
         (3, DOWN + ENTER, "gemini-4-neon-xhigh", "for gemini-4-neon-xhigh", "xhigh"),
-        (26, ENTER, "gemini-pro-orchestrator-neon", "effort support unknown", None),
+        (10, DOWN + ENTER, "gemini-helium-xhigh", "for gemini-helium-xhigh", "xhigh"),
+        (23, ENTER, "gemini-pro-orchestrator-neon", "effort support unknown", None),
         (2, ENTER, "gemini-4-neon-high", "no adjustable effort in the snapshot", None),
     ],
 )

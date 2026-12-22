@@ -5,17 +5,19 @@ from drydock_agents.adapters.codex.output import parse_jsonl_result
 from drydock_agents.adapters.codex.plugins.browser import require_browser_version
 from drydock_agents.adapters.codex.plugins.web import web_search_mode
 from drydock_agents.adapters.codex.workspace_access import (
+    QUERY_ERRORS,
+    query_app_server,
     require_scoped_version,
     round_workspace_args,
 )
-from drydock_agents.core.browser.policy import browser_workspace
-from drydock_agents.core.browser.round import BrowserBinding
 from drydock_agents.core.adapter import (
     Adapter,
     Command,
     Output,
     WorkerResult,
 )
+from drydock_agents.core.browser.policy import browser_workspace
+from drydock_agents.core.browser.round import BrowserBinding
 from drydock_agents.core.errors import WorkerError, diagnostic
 from drydock_agents.core.execution import run_process
 from drydock_agents.core.profiles import profile_command
@@ -82,6 +84,44 @@ async def _mcp_override(task: TaskResult, cwd: Path) -> tuple[str, ...]:
     raise WorkerError(diagnostic("codex_dry_config_unavailable", detail=detail))
 
 
+async def _resume_defaults(
+    task: TaskResult, cwd: Path, config_args: tuple[str, ...]
+) -> TaskResult:
+    # Codex 0.178 and 0.179 inherit prior turn overrides on resume. Reapply configured
+    # profile defaults only for fields the caller and Drydock left unset.
+    if not (task.version or "").startswith(("0.178.", "0.179.")) or (
+        task.model is not None and task.effort != "backend_default"
+    ):
+        return task
+    try:
+        reply = await query_app_server(
+            task,
+            cwd,
+            config_args,
+            "config/read",
+            {"cwd": str(cwd), "includeLayers": False},
+        )
+        config = reply["result"]["config"]
+        updates = {}
+        for field, key, unset in (
+            ("model", "model", task.model is None),
+            ("effort", "model_reasoning_effort", task.effort == "backend_default"),
+        ):
+            value = config.get(key)
+            if unset and value is not None:
+                if not isinstance(value, str) or not value:
+                    raise ValueError
+                updates[field] = value
+        return task.model_copy(update=updates)
+    except QUERY_ERRORS as exc:
+        raise WorkerError(
+            diagnostic(
+                "codex_dry_config_unavailable",
+                detail="Codex could not read resume defaults.",
+            )
+        ) from exc
+
+
 class CodexAdapter(Adapter):
     login_args = ("login",)
 
@@ -143,12 +183,15 @@ class CodexAdapter(Adapter):
         if workspace_access is not None:
             require_scoped_version(task)
         mcp_override = await _mcp_override(task, cwd)
+        config_args = _config_args((*DRY_SETTINGS, *mcp_override))
+        if session_id is not None:
+            task = await _resume_defaults(task, cwd, config_args)
         workspace_args = await round_workspace_args(
             task,
             cwd,
             session_id=session_id,
             access=workspace_access,
-            config_args=_config_args((*DRY_SETTINGS, *mcp_override)),
+            config_args=config_args,
             **({"browser": browser} if browser is not None else {}),
         )
         command, permissions = self.command(

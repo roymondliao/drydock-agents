@@ -13,7 +13,7 @@ from drydock_agents.core.schemas import Status, TaskResult
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("DRY_WORKER_TEST_NATIVE_CODEX") != "1",
-    reason="opt in to Codex 0.172.0 native configuration tests",
+    reason="opt in to Codex native configuration tests",
 )
 
 
@@ -34,6 +34,8 @@ async def test_native_codex_effective_mcp_and_startup_context(
         'model = "fixture-model"\nmodel_reasoning_effort = "medium"\n'
         'sandbox_mode = "read-only"\napproval_policy = "on-request"\n'
         "features.hooks = true\n"
+        # Codex 0.179 omits descriptions by default. Keep the control visible.
+        "features.omit_skill_descriptions = false\n"
         '[mcp_servers."custom.stdio"]\ncommand="/usr/bin/false"\n'
         '[mcp_servers.off]\ncommand="/usr/bin/false"\nenabled=false\n'
         f'[projects.{json.dumps(str(cwd))}]\ntrust_level = "trusted"\n'
