@@ -63,7 +63,7 @@ async def _exchange_policy(
     return await receive(2)
 
 
-async def _query(
+async def query_app_server(
     task: TaskResult, cwd: Path, config_args: tuple[str, ...], method: str, params: dict
 ) -> dict:
     query = Command(
@@ -87,7 +87,7 @@ def _profile_id(result: dict) -> str | None:
 async def _baseline(
     task: TaskResult, cwd: Path, config_args: tuple[str, ...]
 ) -> tuple[dict, str | None]:
-    reply = await _query(
+    reply = await query_app_server(
         task,
         cwd,
         config_args,
@@ -211,7 +211,7 @@ async def round_workspace_args(
     name = f"drydock-workspace-{sha256(os.fsencode(cwd)).hexdigest()[:24]}"
     if access is None:
         try:
-            reply = await _query(
+            reply = await query_app_server(
                 task,
                 cwd,
                 config_args,
@@ -234,7 +234,7 @@ async def round_workspace_args(
     try:
         rule_directories: tuple[Path, ...] = ()
         if browser is not None:
-            reply = await _query(
+            reply = await query_app_server(
                 task,
                 cwd,
                 (*config_args, "-c", 'approval_policy="never"'),

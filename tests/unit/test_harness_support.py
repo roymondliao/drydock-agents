@@ -10,8 +10,11 @@ from drydock_agents.core.schemas import Status, TaskResult, WorkspaceAccess
 @pytest.mark.parametrize(
     "backend,versions",
     [
-        ("codex", ["0.172.0", "0.172.99", "0.174.0", "0.174.99"]),
-        ("agy", ["1.5.0", "1.5.21", "1.5.24", "1.5.999"]),
+        (
+            "codex",
+            [f"0.{minor}.{patch}" for minor in range(172, 180) for patch in (0, 99)],
+        ),
+        ("agy", ["1.5.0", "1.5.21", "1.5.24", "1.5.999", "1.6.0", "1.6.1", "1.6.999"]),
         ("claude", ["2.1.0", "2.1.335", "2.1.336", "2.1.999"]),
     ],
 )
@@ -25,10 +28,10 @@ def test_supported_minors_accept_every_patch(backend, versions, feature, platfor
 @pytest.mark.parametrize(
     "backend,version",
     [
-        ("codex", "0.173.0"),
-        ("codex", "0.175.0"),
+        ("codex", "0.171.99"),
+        ("codex", "0.180.0"),
         ("codex", "1.174.0"),
-        ("agy", "1.6.0"),
+        ("agy", "1.7.0"),
         ("agy", "2.5.24"),
         ("claude", "2.2.0"),
         ("claude", "3.1.336"),
@@ -61,10 +64,12 @@ def test_browser_still_requires_supported_platform(backend, version, platform):
 def test_unknown_backend_and_feature_fail_closed():
     assert not supports("unknown", "browser", "1.5.24")
     assert not supports("agy", "unknown", "1.5.24")
-    assert supported_versions("codex", "workspace_access") == "0.172.x, 0.174.x"
+    assert supported_versions("codex", "workspace_access") == ", ".join(
+        f"0.{minor}.x" for minor in range(172, 180)
+    )
 
 
-@pytest.mark.parametrize("backend,version", [("codex", "0.175.0"), ("agy", "1.6.0")])
+@pytest.mark.parametrize("backend,version", [("codex", "0.180.0"), ("agy", "1.7.0")])
 def test_workspace_adapter_rejects_unlisted_minor(backend, version):
     task = TaskResult(
         backend=backend,

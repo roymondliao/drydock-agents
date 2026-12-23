@@ -144,7 +144,7 @@ CLI 與 MCP 共用以下操作語意。Phase 1 提供首輪派工，Phase 2 規�
 
 ### Worker 模型與 reasoning level
 
-首輪與續接各自按欄位採用本輪明確的 `model` 或 `effort`、`~/.drydock-agents/config.toml` 的 backend 偏好、專用 profile 的原生預設。使用原生預設的欄位會省略對應參數。舊 runner 設定檔（`DRY_WORKER_CONFIG`）中的 `[backends.<name>]` 仍會忽略。[Drydock 與原生預設](./Worker-Profiles.md)
+首輪與續接各自按欄位採用本輪明確的 `model` 或 `effort`、`~/.drydock-agents/config.toml` 的 backend 偏好、專用 profile 的原生預設。使用原生預設的欄位通常會省略對應參數。Codex 0.178.x 和 0.179.x 續接時會明確傳入專用 profile 中已設定的預設值，避免沿用上一輪的覆寫。舊 runner 設定檔（`DRY_WORKER_CONFIG`）中的 `[backends.<name>]` 仍會忽略。[Drydock 與原生預設](./Worker-Profiles.md)
 
 Phase 1–4 使用原本的日常 profile。[Phase 5](../changes/20261128_phase_05_worker_profiles/LLD.md) 讓每個 backend 使用固定的專用 profile，由使用者在該環境完成原生登入、選擇模型預設並設定必要的權限。CLI 與 MCP 共用此設定。專用 profile 隔離個人客製來源；各 adapter 的逐輪工具設定、workspace 指令與管理政策仍須分別驗證。[設定指引](./Worker-Profiles.md)
 
@@ -156,19 +156,20 @@ Runner 驗證輸入格式與工作期限。Claude 原生決定模型的存取、
 
 隨套件發行的 `adapters/models.toml` 是 `init` 選單的資料來源。`[provider.<backend>]` 記錄來源、查核日期與 CLI 版本，`models` 表列出各原生 ID 的 effort。`effort_unknown_models` 提供 effort 未知但可選用的 ID，空陣列代表已知無可調 effort。手動寫入共用設定的快照外值仍會交給原生 harness 判定。
 
-以下快照供查閱與 adapter 測試使用。Claude Code 的資料取自官方模型文件，Codex 的資料取自本機 0.172.0 的 `codex debug models --bundled`（僅列 `visibility=list`），agy 的資料取自本機 1.5.18 的 `agy models` 帳號查詢。三者分別代表文件支援範圍、CLI 內建目錄和帳號當下可見選項。
+以下快照供查閱與 adapter 測試使用。Claude Code 的資料取自官方模型文件，Codex 的資料取自本機 0.179.0 的 `codex debug models --bundled`（僅列 `visibility=list`），agy 的資料取自本機 1.6.1 的 `agy models` 帳號查詢。三者分別代表文件支援範圍、CLI 內建目錄和帳號當下可見選項。
 
 **Claude Code**
 
 | 模型 | 來源列出的 reasoning levels |
 | --- | --- |
-| Fable 系列、Opus 5.5、Sonnet 5.5、Haiku 5.5、Opus 5、Sonnet 5、Opus 4.8、Opus 4.7 | low、medium、high、xhigh、max |
+| Fable 系列、Opus 5.6、Sonnet 5.6、Opus 5.5、Sonnet 5.5、Haiku 5.5、Opus 5、Sonnet 5、Opus 4.8、Opus 4.7 | low、medium、high、xhigh、max |
 | Opus 4.6、Sonnet 4.6 | low、medium、high、max |
 
 **Codex**
 
 | 模型 | 來源列出的 reasoning levels |
 | --- | --- |
+| `gpt-6.3-astra` | low、medium、high、xhigh、max、ultra、persistent |
 | `gpt-6.2-sol`、`gpt-6.2-astra`、`gpt-6-astra`、`gpt-6.1-sol`、`gpt-6.1-terra`、`gpt-6-sol`、`gpt-5.6-sol`、`gpt-5.6-terra` | low、medium、high、xhigh、max、ultra |
 | `gpt-6-luna`、`gpt-5.6-luna` | low、medium、high、xhigh、max |
 | `gpt-5.5` | low、medium、high、xhigh |
@@ -177,10 +178,11 @@ Runner 驗證輸入格式與工作期限。Claude 原生決定模型的存取、
 
 | 模型 | 來源列出的 reasoning levels |
 | --- | --- |
-| Gemini 4 Neon、Gemini 4 Hydrogen | low、medium、high、xhigh |
-| Gemini 4 Carbon、Gemini 4 Argon、Gemini 3.8 Flash、Claude Opus 5.5、Claude Sonnet 5.5 | low、medium、high |
-| GPT-OSS 120B | medium |
-| Orchestrator（Neon、Carbon、Argon） | 輸出只列模型 ID，未標示可調等級 |
+| Gemini 4 Neon、Gemini Helium、Gemini 4 Hydrogen | low、medium、high、xhigh |
+| Gemini 4 Carbon、Claude Opus 5.5、Claude Sonnet 5.5 | low、medium、high |
+| Orchestrator（Neon、Carbon） | 輸出只列模型 ID，未標示可調等級 |
+
+[Google 的模型清單](https://antigravity.google/docs/models/)依方案而異。Hydrogen 仍適用所有方案。若企業帳號可使用 Argon 或 Gemini 3.8 Flash，可執行 `agy models` 查詢原生 ID，再手動填入 `[backends.agy]` 的 `model`。
 
 未來可用原生查詢的結果列出選項。建議 CLI 提供 `dry-worker models --backend <backend>`，列出原生 ID、各模型的 effort、來源、CLI 版本與查詢時間。Pi、OpenCode 接入時也由各自的 adapter 提供這份資料。
 
@@ -224,9 +226,9 @@ Runner 查詢時逐項偵測 Codex（`codex`）、Claude Code（`claude`）和 A
 
 兩個入口共用 runner 的偵測結果。MCP 提供 `list_backends()`，CLI 提供 `dry-worker backends`。主動查詢時重新偵測，讓長時間執行的 MCP server 能看見既有 `PATH` 裡新安裝或移除的 CLI。`start` 在啟動 worker 前重新確認指定 backend；不可用時回傳 `backend_unavailable`、原因與目前可選的 backend，由呼叫端決定下一步。目前已註冊 Claude、Codex 與 agy 的 adapter。
 
-Harness 的功能版本支援集中在 [`adapters/support.toml`](../src/drydock_agents/adapters/support.toml)，由 discovery 與 adapter 共用判定。`minors` 以 `major.minor` 白名單比對，接受該 minor 的所有 patch；例如 `1.5` 包含 `1.5.21`、`1.5.24`，不包含 `1.6.0`。Codex 的 `0.172` 與 `0.174` 分別列入，未列出的 `0.173` 不會自動放行。`platforms` 限定作業系統，`unrestricted = true` 表示該功能不限制版本。這份設定隨套件發行，與模型選單的 `models.toml` 分開維護。
+Harness 的功能版本支援集中在 [`adapters/support.toml`](../src/drydock_agents/adapters/support.toml)，由 discovery 與 adapter 共用判定。`minors` 以 `major.minor` 白名單比對，接受該 minor 的所有 patch；例如 `1.6` 包含 `1.6.0`、`1.6.1`，不包含 `1.7.0`。Codex 逐一列出 `0.172` 至 `0.179`，未列出的 `0.180` 不會自動放行。`platforms` 限定作業系統，`unrestricted = true` 表示該功能不限制版本。這份設定隨套件發行，與模型選單的 `models.toml` 分開維護。
 
-目前 `workspace_access` 支援 Codex `0.172.x`、`0.174.x` 和 agy `1.5.x`，Claude 不限版本。Browser 支援 macOS 與 Linux 上的 Codex `0.172.x`、`0.174.x`、Claude Code `2.1.x` 和 agy `1.5.x`。agy 關閉 Web（含省略 `web`）支援 macOS 與 Linux 上的 `1.5.x`。其他組合會在交付任務前回報設定錯誤。明確開啟 Web 時沿用原生政策。
+目前 `workspace_access` 支援 Codex `0.172.x` 至 `0.179.x` 和 agy `1.5.x`、`1.6.x`，Claude 不限版本。Browser 支援 macOS 與 Linux 上的 Codex `0.172.x` 至 `0.179.x`、Claude Code `2.1.x` 和 agy `1.5.x`、`1.6.x`。agy 關閉 Web（含省略 `web`）支援 macOS 與 Linux 上的 `1.5.x`、`1.6.x`。其他組合會在交付任務前回報設定錯誤。明確開啟 Web 時沿用原生政策。
 
 升級 harness 後執行 `dry-worker backends --json`，或呼叫 MCP `list_backends()`，讀取 `feature_support.workspace_access` 與 `feature_support.browser`。CLI 表格也會顯示這兩欄。它們表示 CLI 已安裝且版本／平台符合政策，不代表 backend 已啟用、帳號可用或原生權限驗證完成。原生規則與權限檢查仍在派工時執行。
 
@@ -286,7 +288,7 @@ Runner 用 backend 名稱從 registry 選取 adapter。各 adapter 隨附自己�
 - 沿用本機 profile 與原生 Terminal sandbox。Adapter 從 stdout 最終 `result.response` 取得結構化答案候選，`step_update` 只供部分文字與警告。Resume 先核對 stdout 的原生 `init` ID，再送 stdin，避免未知 ID 的原生 fallback 另開對話執行。[原生驗收狀態](../changes/20261201_worker_io_contract/ACCEPTANCE.md)
 - 單輪 `--settings` 拒絕 MCP 工具呼叫，並合併原生 `/permissions` 查到的 deny。關閉 Web 時另加入 `read_url(*)` 與 `execute_url(*)` deny。開啟 Web 時沿用原生 URL 權限，使用者原有的 deny 仍然有效。
 - 每次 start、resume 都依本輪授權覆寫子程序的 `DRY_WORKER_WEB`。關閉時設為 `0`，並在查詢原生權限與交付任務前核對版本和專用 profile 的 hook。成功後回報 `request.permissions.web_search = "deny_by_hook"`。開啟時設為 `1`，由其他 hooks 和原生政策繼續判定，回報 `"native"`。
-- macOS 上的 agy 1.5.28 在本次 headless 實測只註冊了五個匹配名稱中的 `search_web`。預檢反映派工當下的設定，執行中的設定變更或 handler 失敗仍會影響結果。終端命令的網路權限由原生 sandbox 控制。自訂 rules、hooks、skills、plugins 與 MCP discovery 仍可能載入，結果維持 `context_filter=partial`。[profile 安裝與診斷](./Worker-Profiles.md#antigravity-cli) · [原生驗收](../changes/20261211_agy_web_tool_hooks/TASK-004-acceptance.md)
+- macOS 上的 agy 1.5.28 與 1.6.1 在 headless 實測只註冊了五個匹配名稱中的 `search_web`。預檢反映派工當下的設定，執行中的設定變更或 handler 失敗仍會影響結果。終端命令的網路權限由原生 sandbox 控制。自訂 rules、hooks、skills、plugins 與 MCP discovery 仍可能載入，結果維持 `context_filter=partial`。[profile 安裝與診斷](./Worker-Profiles.md#antigravity-cli) · [原生驗收](../changes/20261211_agy_web_tool_hooks/TASK-004-acceptance.md)
 
 ## 待驗證事項
 

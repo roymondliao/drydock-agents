@@ -51,20 +51,33 @@ async def test_backend_path_version_and_failure_independence(tmp_path, monkeypat
 def test_claude_package_resources():
     resource = files("drydock_agents.adapters").joinpath("models.toml")
     snapshot = tomllib.loads(resource.read_text(encoding="utf-8"))["provider"]["claude"]
-    assert snapshot["cli_version"] == "2.1.332"
+    assert snapshot["cli_version"] == "2.1.354"
     assert snapshot["source"].startswith("https://")
-    assert snapshot["models"]["claude-fable-5-2"] == [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max",
-    ]
+    for model in ("claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6"):
+        assert snapshot["models"][model] == ["low", "medium", "high", "xhigh", "max"]
     assert snapshot["models"]["claude-sonnet-4-6"] == ["low", "medium", "high", "max"]
     assert snapshot["models"].get("unlisted-model") is None
     assert (
         files("drydock_agents.adapters.claude").joinpath("dry-settings.json").is_file()
     )
+
+
+def test_astra_and_helium_effort_choices():
+    resource = files("drydock_agents.adapters").joinpath("models.toml")
+    providers = tomllib.loads(resource.read_text(encoding="utf-8"))["provider"]
+    assert providers["codex"]["models"]["gpt-6.3-astra"] == [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra",
+        "persistent",
+    ]
+    agy = providers["agy"]["models"]
+    for effort in ("low", "medium", "high", "xhigh"):
+        assert agy[f"gemini-helium-{effort}"] == [effort]
+        assert agy[f"gemini-4-hydrogen-{effort}"] == [effort]
 
 
 def test_model_snapshot_distinguishes_missing_and_explicitly_empty_efforts():
@@ -81,14 +94,14 @@ async def test_discovery_reports_feature_compatibility_after_upgrade(
 ):
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setattr("drydock_agents.core.harness_support.sys.platform", "darwin")
-    install(tmp_path, "codex", "echo 'codex-cli 0.174.0'")
-    install(tmp_path, "agy", "echo 'agy 1.5.24'")
+    install(tmp_path, "codex", "echo 'codex-cli 0.179.0'")
+    install(tmp_path, "agy", "echo 'agy 1.6.1'")
     install(tmp_path, "claude", "echo '2.1.336 (Claude Code)'")
     discovery = Discovery(BACKENDS)
     for info in await discovery.list_backends():
         assert info.available
         assert info.feature_support == {"workspace_access": True, "browser": True}
-    install(tmp_path, "codex", "echo 'codex-cli 0.175.0'")
+    install(tmp_path, "codex", "echo 'codex-cli 0.180.0'")
     codex = await discovery.find("codex")
     assert codex.available  # General dispatch is not version-gated.
     assert codex.feature_support == {"workspace_access": False, "browser": False}

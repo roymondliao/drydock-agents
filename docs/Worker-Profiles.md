@@ -25,14 +25,16 @@
 enabled_backends = ["claude", "codex", "agy"]
 
 [backends.claude]
-model = "claude-sonnet-4-6"
+model = "claude-sonnet-5-6"
 effort = "medium"
 
 [backends.codex]
 effort = "high"
 ```
 
-CLI 和 MCP 的 `start`／`resume` 各自按欄位依序採用本輪明確值、`[backends.<backend>]` 偏好、專用 profile 的原生預設。沒有 Drydock 偏好時，runner 省略該欄原生參數。本輪覆寫僅影響該輪。長駐 MCP 在收到下一次派工時讀取最新偏好，已受理的任務保留當時的值。模型和 effort 的實際支援由原生 harness 決定。原生的登入、權限與 sandbox 由下方專用 profile 設定管理。
+CLI 和 MCP 的 `start`／`resume` 各自按欄位依序採用本輪明確值、`[backends.<backend>]` 偏好、專用 profile 的原生預設。一般情況下，沒有 Drydock 偏好時，runner 省略該欄原生參數。Codex 0.178.x 和 0.179.x 續接時會沿用上一輪設定，因此 adapter 會重新讀取並傳入專用 profile 已設定的預設值。若 profile 未設定該欄，仍由 Codex 決定，可能沿用上一輪的值。長駐 MCP 在收到下一次派工時讀取最新偏好，已受理的任務保留當時的值。模型和 effort 的實際支援由原生 harness 決定。原生的登入、權限與 sandbox 由下方專用 profile 設定管理。
+
+使用 `claude-opus-5-6` 或 `claude-sonnet-5-6` 時，請使用 [Claude Code 2.1.354 或更新版本](https://code.claude.com/docs/en/model-config)。兩者都可選 `low`、`medium`、`high`、`xhigh` 或 `max`。
 
 若要讓個別 MCP server 只用 Codex，可在 host 的 `mcpServers.dry-worker` 物件加入下列 `env`。保留該 host 現有的 command 與 args。[本 repo 的 MCP 設定範例](../README.md#手動設定-mcp)
 
@@ -111,7 +113,7 @@ env -u GEMINI_API_KEY -u GOOGLE_API_KEY -u AGY_ADC_AUTH -u GOOGLE_APPLICATION_CR
 
 - **舊 profile 升級（缺少檔案或缺少 `drydock-web-tools-v1`）**：`web=false` 會在送出任務前回報 `configuration_invalid`。執行 `dry-worker init` 勾選 `agy`（已登入可直接選 `skip`）即可補裝並重試；已明確啟用 `web=true` 的輪次略過 hook 預檢，直接依原生政策執行。
 - **同名衝突（含 `enabled: false`）或無效 JSON**：`init` 與派工都會保留原檔且不把檔案內容帶入診斷。請先手動處理 `~/.drydock-agents/agy/.gemini/config/hooks.json` 的衝突或格式錯誤，必要時再重跑 `dry-worker init`。
-- **未支援的版本或平台**：`web=false` hook 預檢支援 macOS 與 Linux 上的 `agy 1.5.x`，macOS 原生驗收使用 `1.5.28`。遇到版本或平台不相容的 `configuration_invalid` 時，重跑 `dry-worker init` 無法解決；請使用 macOS 或 Linux 上的 `agy 1.5.x`，或選擇支援該需求的 backend。
+- **未支援的版本或平台**：`web=false` hook 預檢支援 macOS 與 Linux 上的 agy `1.5.x` 或 `1.6.x`，macOS 原生驗收使用 `1.5.28` 與 `1.6.1`。遇到版本或平台不相容的 `configuration_invalid` 時，重跑 `dry-worker init` 無法解決；請使用 macOS 或 Linux 上的 agy `1.5.x` 或 `1.6.x`，或選擇支援該需求的 backend。
 - **手動以專用 HOME 執行 `agy`**：受管 hook 只在 `DRY_WORKER_WEB=1` 時放行，未設定或其他值預設拒絕五個匹配的 Web 工具。若手動執行互動式 `HOME="$root/agy" agy` 需要使用這些工具，請在該次命令明確設定 `DRY_WORKER_WEB=1`。
 - **保證邊界**：`web_search: "deny_by_hook"` 代表啟動前的唯讀預檢已確認 hook 配置；若派工期間檔案遭外部改寫，或 hook handler 執行期異常（非 0 退出、無效 JSON、或 agy 忽略 hook 錯誤），Drydock 無法保證 agy 必然阻擋呼叫。終端命令的網路權限仍由原生 sandbox 控制。
 
