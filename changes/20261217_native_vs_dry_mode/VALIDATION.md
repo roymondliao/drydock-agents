@@ -28,7 +28,7 @@ dry-worker --help
 dry-worker backends --json
 ```
 
-三題皆回報 Claude Code 2.1.355、Codex 0.174.0、agy 1.6.2。前兩者 workspace access 與 browser 為 true。agy 兩項皆為 false，`available=true` 僅證明 CLI 可被辨識。[當時支援表](../../src/drydock_agents/adapters/support.toml) 的 agy workspace access 與 web hooks 限 1.5.x，不可放寬產品檢查來完成評測。
+三題皆回報 Claude Code 2.1.355、Codex 0.174.0、agy 1.6.2。前兩者 workspace access 與 browser 為 true。agy 兩項皆為 false，`available=true` 僅證明 CLI 可被辨識。[當時支援表](../../src/drydock_agents/adapters/support.toml) 的 agy workspace access 與 web hooks 限 1.5.x，不可放寬產品檢查來完成評測。2026-12-23 合併 main（`22d7d75`）後，產品支援表已含 agy 1.6 與 Codex 0.172–0.179。此結果須以新版 Drydock wheel 重建 Runtime 後重測。
 
 **證據邊界**。本輪未經 `Trial.create/run` 派工，未測正式計時器、arm64 Runtime、所有官方題目、三家並行登入、正式驗收或執行效率。先前同 UID 可讀假憑證的問題仍存在。E9 只有部分證據，E3–E5 不因此放行。
 
@@ -99,7 +99,7 @@ PASS: Harbor factory -> DryModeAgent -> Drydock CLI -> fixture -> task file + us
 
 ## 實作前要處理的差距
 
-- [版本策略](../../src/drydock_agents/adapters/support.toml) 對 Codex 的 workspace access 目前只列 0.172、0.174，agy 列 1.5。預檢要確認容器內版本，不能把「CLI 已安裝」當作權限能力已支援。agy 另有 [Web hook 預檢](../../src/drydock_agents/adapters/agy/adapter.py)。
+- 版本支援以 Drydock 的 [支援表](../../src/drydock_agents/adapters/support.toml) 為準，evaluation 不另存白名單。預檢讀取容器內 `dry-worker backends --json` 的 `feature_support`，規則見 [訂閱放行條件](LLD.md#訂閱放行條件)。「CLI 已安裝」不等於權限能力已支援。agy 的 [Web hook 預檢](../../src/drydock_agents/adapters/agy/adapter.py) 由 Drydock 在派工時檢查。
 - 現有 PoC 只傳遞 model、backend、worktree，尚未核對兩組實際 effort、權限與模型映射。它記錄的 worker_elapsed_s 僅供診斷，不能直接拿來與另一組的 Harbor 總時間比較。
 - 尚未確認哪種隔離方式能讓 harness 登入，同時讓題目程式無法讀取憑證。先以假資料驗證，若需不同執行身分或獨立執行環境，記錄對原題與公平性的影響。
 - 各家模型與推理強度、每題資源預算及認證更新方式仍待確認。[LLD](LLD.md) 定義預定介面與驗收責任。操作前須確認對應任務已交付。

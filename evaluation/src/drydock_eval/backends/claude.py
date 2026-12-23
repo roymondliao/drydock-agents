@@ -4,14 +4,11 @@ from ..doctor import (
     NormalizedUsage,
     check_scope,
     finalize_usage,
-    minor_of,
 )
 
 
 def check_mode(m: ModeEvidence) -> list[str]:
     reasons: list[str] = []
-    if not minor_of(m.cli_version):
-        reasons.append("unsupported_version")
     if m.auth_kind != "subscription":
         reasons.append("invalid_auth_kind")
     if m.extras.get("token_in_docker_config", False):

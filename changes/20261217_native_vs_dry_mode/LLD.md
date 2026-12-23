@@ -102,6 +102,10 @@ result = await trial.run()
 
 `doctor.py` 與 run 共用預檢。`backends/<harness>.py` 按[各家策略](SYSTEM_DESIGN.md#各家策略)提供實作。檢查結果按 harness、模式、Task 與 Runtime digest、CLI 版本、隔離策略與來源別名記錄。每次啟動重新確認，舊版結果不可沿用。
 
+- 版本與功能支援由 Drydock 決定。evaluation 不保存版本白名單，`backends/<harness>.py` 不判斷 CLI 版本。在同一 Runtime 的容器內執行 `dry-worker backends --json`，取該家的 `available`、`version` 及 `feature_support.workspace_access`。Dry 證據的 `cli_version` 取自同一輸出的 `version`。
+- `available` 與 `workspace_access` 皆為 true 才放行該 pair。任一為 false 回報 `dry:capability_unsupported:<欄位>`。取不到輸出、無法解析、缺該家或欄位不是布林值時回報 `dry:capability_unknown`。輸出的 `version` 與 Dry 證據的 `cli_version` 不同時回報 `dry:capability_version_mismatch`。任一情況兩模式都不送模型，避免 Native 先耗額度後 Dry 才被拒。
+- `cli_version` 仍列在兩模式比對的 `PARITY_FIELDS`，用來保證兩邊使用同一個 CLI，不代表支援判斷。Drydock 在派工時的其他檢查（例如 agy Web hook）照常生效，失敗依實際結果記錄。
+
 - 可信 CLI 才可讀取專用來源。任務命令、檔案工具、子程序和 verifier 均不得取得認證。先以唯一假值在相同執行路徑測試檔案、環境、輸出、網路與清理。若無法強制隔離任意工具操作，回傳 `blocked:credential_isolation`。單純唯讀掛載、不同 cwd 或掃描未發現假值均不足以放行。
 - `init` 以獨占租約將單家 staging 目錄可寫掛入可信 Login Container。移除該容器並在新容器驗證成功後才切換有效 profile，失敗保留原資料。Trial 的專用來源唯讀。若需更新，只能在經驗證的私有 tmpfs 操作，禁止同步回 Host。在無題目的可信環境依序驗證兩模式登入、更新與新容器再次登入。無法辨識訂閱、來源失效、可能回退 API 或缺乏隔離證據時不送模型。不得將 token 放入 argv、Docker 設定、映像或正式紀錄。
 - 若隔離需要新增容器，納入峰值。原題工具語意或權限受影響時停止。現有 PoC 未證明任何一家能滿足此條件。只有針對該家驗證通過後才能啟用 live。

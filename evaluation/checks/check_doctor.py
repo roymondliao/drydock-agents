@@ -1,7 +1,22 @@
+import json
 import unittest
 from dataclasses import replace
 from drydock_eval.backends import agy, claude, codex
-from drydock_eval.doctor import ModeEvidence, PairEvidence, run_doctor
+from drydock_eval.doctor import (
+    ModeEvidence,
+    PairEvidence,
+    drydock_backend_entry,
+    run_doctor,
+)
+
+
+def _entry(ver: str, workspace_access: bool = True, available: bool = True) -> dict:
+    return {
+        "backend": "x",
+        "version": ver,
+        "available": available,
+        "feature_support": {"workspace_access": workspace_access, "browser": False},
+    }
 
 
 def _pair(ver: str, auth: str, **extras: object) -> PairEvidence:
@@ -20,7 +35,8 @@ def _pair(ver: str, auth: str, **extras: object) -> PairEvidence:
         "sha256:a",
         dict(extras),
     )
-    return PairEvidence(base, replace(base, mode="dry", extras=dict(extras)))
+    dry = replace(base, mode="dry", extras=dict(extras), drydock_backend=_entry(ver))
+    return PairEvidence(base, dry)
 
 
 class DoctorTest(unittest.TestCase):
@@ -101,9 +117,9 @@ class DoctorTest(unittest.TestCase):
         )
         rep = run_doctor("codex", bad)
         self.assertFalse(rep.allowed)
+        self.assertFalse(any("version" in r for r in rep.reasons))
         self.assertTrue(
             {
-                "native:unsupported_version",
                 "native:invalid_auth_kind",
                 "native:writable_layer_refresh_blocked",
             }
@@ -135,7 +151,7 @@ class DoctorTest(unittest.TestCase):
 
     def test_agy_gate_and_usage(self) -> None:
         ok = _pair(
-            "1.5.2",
+            "1.6.3",
             "subscription",
             keyring_portable=True,
             readonly_external_store=True,
@@ -175,3 +191,64 @@ class DoctorTest(unittest.TestCase):
             {"inferred_input_plus_cache_read", "thinking_tokens_attribution_unknown"}
             <= set(u.notes)
         )
+
+
+class DrydockCapabilityTest(unittest.TestCase):
+    """Drydock decides version support; evaluation only reads its answer."""
+
+    def setUp(self) -> None:
+        self.ok = _pair(
+            "9.9.9",
+            "subscription",
+            external_oauth_visible=False,
+            linux_os_dedicated_login=True,
+        )
+
+    def _dry(self, entry: object) -> tuple[str, ...]:
+        pair = PairEvidence(self.ok.native, replace(self.ok.dry, drydock_backend=entry))
+        rep = run_doctor("claude", pair)
+        self.assertFalse(rep.allowed)
+        return rep.reasons
+
+    def test_any_version_drydock_supports_is_allowed(self) -> None:
+        self.assertTrue(run_doctor("claude", self.ok).allowed)
+
+    def test_unsupported_blocks_pair(self) -> None:
+        self.assertIn(
+            "dry:capability_unsupported:workspace_access",
+            self._dry(_entry("9.9.9", workspace_access=False)),
+        )
+        self.assertIn(
+            "dry:capability_unsupported:available",
+            self._dry(_entry("9.9.9", available=False)),
+        )
+
+    def test_missing_or_malformed_is_unknown(self) -> None:
+        for entry in (
+            None,
+            {},
+            {"available": True},
+            _entry("9.9.9") | {"feature_support": []},
+        ):
+            self.assertIn("dry:capability_unknown", self._dry(entry))
+
+    def test_version_must_match_dry_evidence(self) -> None:
+        self.assertIn("dry:capability_version_mismatch", self._dry(_entry("9.9.8")))
+
+    def test_native_does_not_need_drydock(self) -> None:
+        pair = PairEvidence(replace(self.ok.native, drydock_backend=None), self.ok.dry)
+        self.assertTrue(run_doctor("claude", pair).allowed)
+
+    def test_parse_backends_output(self) -> None:
+        out = json.dumps(
+            [
+                {"backend": "codex", "version": "0.179.0"},
+                {"backend": "agy", "version": "1.6.3"},
+            ]
+        )
+        self.assertEqual(
+            drydock_backend_entry(out, "agy"), {"backend": "agy", "version": "1.6.3"}
+        )
+        self.assertIsNone(drydock_backend_entry(out, "claude"))
+        for bad in ("", "not json", "{}", "[1, 2]"):
+            self.assertIsNone(drydock_backend_entry(bad, "agy"))

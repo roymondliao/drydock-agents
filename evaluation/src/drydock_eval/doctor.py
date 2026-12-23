@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass, field
 from importlib import import_module
 from types import ModuleType
@@ -26,6 +27,9 @@ class ModeEvidence:
     permissions: str = ""
     config_digest: str = ""
     extras: dict[str, Any] = field(default_factory=dict)
+    # This harness's entry from `dry-worker backends --json`, run in the same
+    # Runtime. Drydock owns version and feature support; only Dry reads it.
+    drydock_backend: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -54,13 +58,38 @@ class NormalizedUsage:
     notes: tuple[str, ...] = ()
 
 
-def minor_of(version: str) -> str | None:
-    parts = version.strip().split(".")
-    return (
-        f"{parts[0]}.{parts[1]}"
-        if len(parts) in (2, 3) and all(p.isdigit() for p in parts)
-        else None
-    )
+def drydock_backend_entry(output: str, harness: str) -> dict[str, Any] | None:
+    """Return the harness entry from `dry-worker backends --json`, else None."""
+    try:
+        entries = json.loads(output)
+    except ValueError:
+        return None
+    if not isinstance(entries, list):
+        return None
+    for entry in entries:
+        if isinstance(entry, dict) and entry.get("backend") == harness:
+            return entry
+    return None
+
+
+def drydock_capability(m: ModeEvidence) -> list[str]:
+    """Check Drydock's own support answer; evaluation keeps no version list."""
+    entry = m.drydock_backend
+    if not isinstance(entry, dict):
+        return ["capability_unknown"]
+    support = entry.get("feature_support")
+    values = {
+        "available": entry.get("available"),
+        "workspace_access": (
+            support.get("workspace_access") if isinstance(support, dict) else None
+        ),
+    }
+    if any(type(v) is not bool for v in values.values()):
+        return ["capability_unknown"]
+    reasons = [f"capability_unsupported:{k}" for k, v in values.items() if not v]
+    if entry.get("version") != m.cli_version:
+        reasons.append("capability_version_mismatch")
+    return reasons
 
 
 def load_backend(name: str) -> ModuleType:
@@ -129,6 +158,7 @@ def run_doctor(harness: str, evidence: PairEvidence | None = None) -> DoctorRepo
             *([] if m.refresh_ok else ["refresh_failed"]),
             *([] if m.restart_ok else ["restart_failed"]),
             *backend.check_mode(m),
+            *(drydock_capability(m) if expected == "dry" else []),
         ]
         modes[expected] = {
             "initial_login_ok": m.initial_login_ok,

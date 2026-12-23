@@ -1,13 +1,9 @@
 from typing import Any
-from ..doctor import ModeEvidence, NormalizedUsage, finalize_usage, minor_of
-
-ALLOWED_MINORS = frozenset({"1.5"})
+from ..doctor import ModeEvidence, NormalizedUsage, finalize_usage
 
 
 def check_mode(m: ModeEvidence) -> list[str]:
     reasons: list[str] = []
-    if minor_of(m.cli_version) not in ALLOWED_MINORS:
-        reasons.append("unsupported_version")
     if m.auth_kind != "subscription":
         reasons.append("invalid_auth_kind")
     if not m.extras.get("keyring_portable", False):
