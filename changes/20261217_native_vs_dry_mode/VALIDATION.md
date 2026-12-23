@@ -101,5 +101,5 @@ PASS: Harbor factory -> DryModeAgent -> Drydock CLI -> fixture -> task file + us
 
 - 版本支援以 Drydock 的 [支援表](../../src/drydock_agents/adapters/support.toml) 為準，evaluation 不另存白名單。預檢讀取容器內 `dry-worker backends --json` 的 `feature_support`，規則見 [訂閱放行條件](LLD.md#訂閱放行條件)。「CLI 已安裝」不等於權限能力已支援。agy 的 [Web hook 預檢](../../src/drydock_agents/adapters/agy/adapter.py) 由 Drydock 在派工時檢查。
 - 現有 PoC 只傳遞 model、backend、worktree，尚未核對兩組實際 effort、權限與模型映射。它記錄的 worker_elapsed_s 僅供診斷，不能直接拿來與另一組的 Harbor 總時間比較。
-- 尚未確認哪種隔離方式能讓 harness 登入，同時讓題目程式無法讀取憑證。先以假資料驗證，若需不同執行身分或獨立執行環境，記錄對原題與公平性的影響。
+- 隔離標準已定為：Agent 階段讀得到憑證是已接受的限制，以 Agent 階段的 `allowed_hosts` 防止外洩，驗收前移除憑證，見 [訂閱放行條件](LLD.md#訂閱放行條件)。各家必要主機、allowlist 下兩模式能否正常運作，以及撤銷單次評測登入的方式仍待實測。v1 的 Terminal-Bench 驗收腳本會從 apt、astral.sh 與 PyPI 下載工具，所以驗收階段維持原題網路。
 - 各家模型與推理強度、每題資源預算及認證更新方式仍待確認。[LLD](LLD.md) 定義預定介面與驗收責任。操作前須確認對應任務已交付。

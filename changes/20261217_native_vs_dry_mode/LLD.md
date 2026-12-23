@@ -26,7 +26,8 @@ TASK-004、005 可分開開發。TASK-006 交付共用的訂閱檢查入口和 C
 
 - 範圍限 `evaluation/` 和本需求的驗證紀錄。根目錄產品 CLI、MCP、依賴及權限規則維持原狀。程式基準為 `7883f18`。[掛載實驗](VALIDATION.md#runtime-掛載驗證) 在暫存目錄進行，尚未交付可重建的 Runtime Dockerfile。後續從已驗收的上游 revision 開始。
 - 下文模組相對於 `evaluation/src/drydock_eval/`。各任務交付 `evaluation/checks/check_<name>.py` 與操作說明，採標準庫 unittest。從 `evaluation/` 執行任務所列指令。離線測試用暫存根目錄、固定時鐘及替身，禁止讀取真實 profile、呼叫網路或自動拉取映像。
-- 從 repo 根目錄以 `.venv/bin/pre-commit run --files <本次變更檔案>` 檢查，涵蓋 evaluation 專用 ty。回報 revision、變更範圍、可重播命令、預期與實際結果、未驗證項及下一任務可依賴的輸出。驗證紀錄只留去識別證據。
+- 主 agent 以 dry-worker 將每個 TASK 派給 worker，並負責 review。worker 只修改 checkout 內的 `evaluation/` 與本需求文件，且只執行派工時指定的單一離線測試命令。Docker 建置與驗收、需要網路的下載、`pre-commit`、git 操作及 commit 都由主 agent 執行。每個 TASK 一個 commit。
+- 主 agent 從 repo 根目錄以 `.venv/bin/pre-commit run --files <本次變更檔案>` 檢查，涵蓋 evaluation 專用 ty。回報 revision、變更範圍、可重播命令、預期與實際結果、未驗證項及下一任務可依賴的輸出。驗證紀錄只留去識別證據。
 - 離線、無密鑰 Docker、真實登入、正式模型四級分列。測試及 CI 禁止自動升級。受阻路徑可驗收其防護行為，不能抵銷未跑的正向案例。任務完成與整體 E1–E10 放行分別追蹤。
 
 ## 操作入口
@@ -37,7 +38,6 @@ TASK-004、005 可分開開發。TASK-006 交付共用的訂閱檢查入口和 C
 | --- | --- |
 | `init [--harness H]` | 在 Login Container 初始化或重新授權，不派模型任務 |
 | `doctor [--harness H]` | 回報掛載、工具、隔離、登入及雙模式並行能力，逐項標明未知原因 |
-| `dataset list / show / prepare / validate` | 列出來源、檢視題號、下載轉換、檢查正負驗收案例。後兩項可用 Docker，不呼叫模型 |
 | `plan` | 離線列出新批次的題數、配對、最多新增 trial、待檢及受阻原因，不建立正式批次 |
 | `run [--name NAME]` | 自動建立唯一 ID，可指定名稱。預覽選取範圍與訂閱消耗風險，確認後才派工。新批次以完整配對選取 |
 | `list / status ID` | 列出批次或顯示狀態、待回收項及下一步，可選 `--watch` |
@@ -50,7 +50,9 @@ TASK-004、005 可分開開發。TASK-006 交付共用的訂閱檢查入口和 C
 
 ## 題單和計畫
 
-`manifest.py` 讀取版本化的 `evaluation/manifests/v1.json`。保存來源、選題規則、排除原因、題庫內連續序號、題號、revision、來源與驗證檔校驗值。每題列平台、CPU、記憶體、磁碟、網路、任務根目錄、交付位置、時限、同時容器峰值及評分規則。未知需求列入阻擋原因。HumanEval 只發送原 prompt 和統一交付指示，測試與參考解分開保存。
+題目準備不新增 evaluation 子命令。Terminal-Bench 用 `harbor download`，HumanEval 執行 adapter 的 `run_adapter.py` 產生 task 目錄，兩者都以 `harbor lint` 檢查格式。`plan` 與 `run` 只核對本機 task 目錄的 digest 與題單一致。
+
+`manifest.py` 讀取版本化的 `evaluation/manifests/v1.json`。只保存選題規則、排除原因、題庫內連續序號、題號、task 參照（Harbor task digest；HumanEval 另含來源 commit、資料校驗值與 adapter 版本）、平台及同時容器峰值。映像、CPU、記憶體、磁碟、網路、時限與 verifier 從該題的 `task.toml` 讀取，題單不重複記錄。未知需求列入阻擋原因。HumanEval 只發送原 prompt 和統一交付指示，測試與參考解分開保存。
 
 `plan.py` 分頁讀取題單。每個題庫從 1 起算，依 `(ordinal - 1) % 3` 左移 Claude、Codex、agy。先排 pair，再在每對內依奇數 Native 優先、偶數 Dry 優先產生兩個 TrialSpec。保留原題序後才篩選。全題單固定，首次只選單對仍能在同一批次續跑其他配對。v1 完成兩筆後全選最多新增 88 筆。
 
@@ -58,8 +60,8 @@ TASK-004、005 可分開開發。TASK-006 交付共用的訂閱檢查入口和 C
 
 ### 準備與掛載
 
-1. `datasets` 以 `list_tasks / prepare_task / validate_task` 交付 `PreparedTask`，含來源 revision、原題或轉換後的本機 Harbor 路徑、題目映像 digest、平台、交付路徑、verifier、網路及資源峰值。`terminal.py` 依選中題號處理，移除固定取 `tasks[0]` 的限制。題單的 tag 須解析成不可變引用。不得修改官方服務、工作目錄、使用者或判分。
-2. `images.py` 將舊 Hybrid 建置改為解析 `RuntimeSpec`。建置輸入限三家 Linux CLI 的版本及校驗值、Python 和相依套件、Drydock wheel、計時器、啟動腳本、平台及 ABI。禁止以整個 repo 或 HOME 為建置內容。Runtime 的鍵排除題號、模式和批次。不同版本並存，禁止原地更新。
+1. 由題單項目與本機 Harbor task 目錄組成 `PreparedTask`，含 task digest、本機路徑、題目映像 digest、平台、交付路徑、verifier、網路及資源峰值。資源與時限來自 `task.toml`。`terminal.py` 依選中題號處理，移除固定取 `tasks[0]` 的限制。題單的 tag 須解析成不可變引用。不得修改官方服務、工作目錄、使用者或判分。
+2. `images.py` 將舊 Hybrid 建置改為解析 `RuntimeSpec`。建置輸入限三家 Linux CLI 的版本及校驗值、Python 和相依套件、Drydock wheel、計時器、啟動腳本、平台及 ABI。取得方式依 [Runtime 內容](SYSTEM_DESIGN.md#共用-runtime-image-mount)：Claude Code 與 Codex 用官方安裝腳本並固定版本，agy 用固定版本的 GitHub release，Python 用 `uv python install`。版本、下載網址與 sha256 寫在 evaluation 內的版本清單，由 `RuntimeSpec` 讀取並納入 Runtime 的鍵。禁止以整個 repo 或 HOME 為建置內容。Runtime 的鍵排除題號、模式和批次。不同版本並存，禁止原地更新。
 3. Runtime 映像根目錄下的 `bin/`、`python/`、`deps/`、`measurement/` 掛至 `/opt/drydock-eval`。檢查目標路徑不遮蔽題目內容。工具以絕對路徑或命令專用 PATH 啟動。必要時以私有 wrapper 指定對應 loader 與函式庫，避免改寫原題和 verifier 的搜尋路徑。
 4. `doctor` 先以無密鑰試掛載檢查 Docker backend、Compose、平台及可執行性。以 `--version`、`dry-worker --help` 和 `dry-worker backends --json` 核對實際版本與功能，並以校驗值驗證計時工具。失敗回報 `image_mount_unsupported`、`runtime_incompatible` 或 `capability_unsupported`，不得默默回退到其他執行方式。
 
@@ -95,7 +97,7 @@ result = await trial.run()
 
 - 兩模式均在 `install` 檢查實際容器 ID、Task 映像身分與 Runtime 掛載的類型、來源、目的地和 `RW=false`。比對相同平台的已解析映像，區分 registry manifest digest、平台子映像及容器實際 image ID，不能將不同種類的 ID 直接比較。無法核對則先停止。
 - `agent.py` 的 NativeAgent 執行原生 CLI，DryModeAgent 用 JSON stdin 呼叫 `dry-worker start`。兩者共用容器內單調計時器與任務時限。核對 `--worktree` 授權、實際 cwd、工具版本、模型及 effort。逾時清理程序群組，環境故障與驗證器逾時另列。
-- `humaneval.py` 轉為 Dataset Adapter。按需產生 `instruction.md`、`task.toml`、環境定義和 `tests/test.sh`。唯一 artifact 為原樣 UTF-8 `/app/completion.py`。拒絕缺檔、連結、特殊檔、越界或過大檔案。禁止擷取 Markdown、重排縮排或自動修補。Harbor 收集後停止 Agent，在不含 Runtime 與登入資料、無外網且有資源限制的 separate verifier 執行 prompt + completion + test + check(entry_point)。不得在 Host 執行生成內容。
+- HumanEval 改為依 [Harbor Adapters](https://github.com/harbor-framework/adapters) 目錄慣例的 adapter，範本參考 evoeval。產生 `instruction.md`、`task.toml`、`environment/`、`tests/test.sh` 與只供 oracle 的 `solution/solve.sh`。唯一 artifact 為原樣 UTF-8 `/app/completion.py`。拒絕缺檔、連結、特殊檔、越界或過大檔案。禁止擷取 Markdown、重排縮排或自動修補。Harbor 收集後停止 Agent，在不含 Runtime 與登入資料、無外網且有資源限制的 separate verifier 執行 prompt + completion + test + check(entry_point)。不得在 Host 執行生成內容。
 - 完成後核對實際 reward，再移除執行資源。共用環境的 verifier 必須證明任務與測試均無法讀取認證。獨立 verifier 只允許原題宣告的交付資料。回收失敗保留租約並停止受影響的派工。
 
 ## 訂閱放行條件
@@ -106,7 +108,11 @@ result = await trial.run()
 - `available` 與 `workspace_access` 皆為 true 才放行該 pair。任一為 false 回報 `dry:capability_unsupported:<欄位>`。取不到輸出、無法解析、缺該家或欄位不是布林值時回報 `dry:capability_unknown`。輸出的 `version` 與 Dry 證據的 `cli_version` 不同時回報 `dry:capability_version_mismatch`。任一情況兩模式都不送模型，避免 Native 先耗額度後 Dry 才被拒。
 - `cli_version` 仍列在兩模式比對的 `PARITY_FIELDS`，用來保證兩邊使用同一個 CLI，不代表支援判斷。Drydock 在派工時的其他檢查（例如 agy Web hook）照常生效，失敗依實際結果記錄。
 
-- 可信 CLI 才可讀取專用來源。任務命令、檔案工具、子程序和 verifier 均不得取得認證。先以唯一假值在相同執行路徑測試檔案、環境、輸出、網路與清理。若無法強制隔離任意工具操作，回傳 `blocked:credential_isolation`。單純唯讀掛載、不同 cwd 或掃描未發現假值均不足以放行。
+- Agent 階段的命令讀得到憑證是已接受的限制，不列為放行條件。以下四項皆通過才放行，任一項未通過回傳 `blocked:credential_isolation`：
+  1. 憑證只在 Agent 階段放在私有 tmpfs，Agent 結束、驗收開始前移除。
+  2. Agent 階段為 `network_mode = "allowlist"`。`allowed_hosts` 是該家 harness 的主機清單加上題目說明需要的主機，皆為精確主機名稱。harness 主機清單依 CLI 版本實測後固定在 evaluation 設定中，並納入設定指紋。v1 題目的說明都不需要網路，所以 Agent 階段只有 harness 主機。
+  3. verifier 取得不到憑證。驗收階段沿用原題 `task.toml` 的網路設定。
+  4. 以唯一假值走相同執行路徑，確認未列主機連不到，且映像、一般可寫層、日誌、產物與報告都沒有殘留。
 - `init` 以獨占租約將單家 staging 目錄可寫掛入可信 Login Container。移除該容器並在新容器驗證成功後才切換有效 profile，失敗保留原資料。Trial 的專用來源唯讀。若需更新，只能在經驗證的私有 tmpfs 操作，禁止同步回 Host。在無題目的可信環境依序驗證兩模式登入、更新與新容器再次登入。無法辨識訂閱、來源失效、可能回退 API 或缺乏隔離證據時不送模型。不得將 token 放入 argv、Docker 設定、映像或正式紀錄。
 - 若隔離需要新增容器，納入峰值。原題工具語意或權限受影響時停止。現有 PoC 未證明任何一家能滿足此條件。只有針對該家驗證通過後才能啟用 live。
 

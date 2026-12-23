@@ -18,6 +18,7 @@ depends_on: [TASK-004, TASK-005]
 - 交付該家 `init --harness claude` 的一次性 Login Container。只寫專用暫存 profile，驗證新容器可用後再啟用。用量與登入檢查分開。並行 refresh 未通過則限制同來源循序。
 - 比對 Harbor 內建 OAuth 與直接 claude -p 的啟動條件，記錄選用理由。Dry 維持外部 OAuth 變數過濾，核對 Linux OS 帳號下專用登入。禁止改產品或將 token 放進 Docker 設定。
 - 實作兩模式共用的訂閱檢查、版本綁定、失效處理與禁止付費 fallback。以實際 model、effort、權限及配置摘要比對。
+- 實測並固定 Claude Code 在 Native 與 Dry 下必要的 `allowed_hosts`（模型 API、token 更新等），依 CLI 版本保存。驗證 allowlist 下兩模式都能完成登入檢查與單輪呼叫，並確認撤銷這次評測登入的方式。
 - doctor --harness claude 與 run 共用 [訂閱放行條件](LLD.md#訂閱放行條件)。按模式記錄初次登入、更新、再次啟動與受阻原因。禁止以測試替身成功推定可登入。
 
 ## 驗收

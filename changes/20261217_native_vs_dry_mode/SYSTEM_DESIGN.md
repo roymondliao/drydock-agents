@@ -33,7 +33,7 @@ flowchart TD
 
 ## 題單與對照條件
 
-題單是可追蹤的實驗輸入。HumanEval 記錄來源 commit、problem ID 和資料校驗值。Terminal-Bench 2.1 記錄 [Harbor Hub 版本](https://hub.harborframework.com/orgs/terminal-bench/datasets/terminal-bench-2-1/5/readme) `terminal-bench/terminal-bench-2-1@5`、各題 ID、revision、原始映像與驗證設定。把可用的 CPU、記憶體、架構、外網需求、時限、任務目錄及產物位置列入檢查。先固定候選與排除理由，再執行模型。
+題單是可追蹤的實驗輸入，只保存實驗本身的資訊：選題方法、題序、排除理由、各題的 task 參照與 Harbor 未記錄的排程資訊（平台、同時容器峰值）。Terminal-Bench 2.1 參照 [Harbor Hub 版本](https://hub.harborframework.com/orgs/terminal-bench/datasets/terminal-bench-2-1/5/readme) `terminal-bench/terminal-bench-2-1@5` 及各題的 Harbor task digest。HumanEval 參照來源 commit、資料校驗值、problem ID、adapter 版本，以及轉換後由 Harbor 計算的 task digest。映像、CPU、記憶體、磁碟、外網、時限與 verifier 一律讀 `task.toml`，題單不重複記錄，避免兩份資料不同步。先固定候選與排除理由，再執行模型。
 
 每個配對的識別資料包含題庫與版本、題號、harness 與版本、實際模型、推理強度、資源、權限、兩組 profile 設定版本、Drydock revision 及評測程式版本。將這些非敏感資料正規化後產生設定指紋。不得把憑證或其雜湊納入指紋。模式和嘗試序號另列。每個 harness 在各題庫內按題序交替優先派送的模式，保存實際執行順序。
 
@@ -41,11 +41,12 @@ flowchart TD
 
 ### 統一 Harbor Task
 
-[Harbor Task](https://docs.harborframework.com/tasks/overview) 是執行器的輸入。Adapter 依題庫版本列舉題目、驗證來源並產生單題目錄。題目快取以題庫、revision、題號、來源校驗值、adapter 與模板版本識別。只準備選中的題目，先驗證再發布快取。題單可分頁，排程與報告不假設固定題數。
+[Harbor Task](https://docs.harborframework.com/tasks/overview) 是執行器的輸入，也是 Harbor 統一題庫的方式：每題一個目錄，含 `task.toml`、`instruction.md`、`environment/`、`tests/` 與 `solution/`。Dataset 是以 `org/name` 加內容 digest 固定的一組 task。外部題庫由 adapter 一次轉成 task 目錄。evaluation 沿用這套格式與工具，不另建 dataset 管理命令。題單可分頁，排程與報告不假設固定題數。
 
-- **Terminal-Bench** 沿用官方指令、工作目錄、使用者、服務、資源限制與 verifier。將原映像引用解析並固定到相同內容的 digest。缺少預建映像時依官方規格建置並核對結果，不添加評測工具層。
-- **HumanEval** 將原 prompt 與固定交付指示寫入 `instruction.md`，在 `task.toml` 指定共用 Python 環境、唯一交付檔及 [Separate Verifier](https://docs.harborframework.com/tasks/separate-verifier)。只傳遞 `/app/completion.py`。原始測試、entry point 與評分腳本放在 verifier 端。原參考解僅供離線驗收。報告標註為代理操作下的子集，不能視為官方完整 pass@1。
-- **新題庫** 優先沿用原生 Harbor 格式，否則依 [Harbor Adapters](https://github.com/harbor-framework/adapters) 的做法轉換。若無法保留原題測試或隔離限制，標為受阻。
+- **Terminal-Bench** 以 `harbor download terminal-bench/terminal-bench-2-1@5` 取得，核對各題 digest 與題單一致。沿用官方指令、工作目錄、使用者、服務、資源限制與 verifier。將原映像引用解析並固定到相同內容的 digest。缺少預建映像時依官方規格建置並核對結果，不添加評測工具層。
+- **HumanEval** 依 [Harbor Adapters](https://github.com/harbor-framework/adapters) 的目錄慣例撰寫 adapter（`adapter.py`、`run_adapter.py`、`templates/`），範本參考 HumanEval 風格的 [evoeval](https://github.com/harbor-framework/adapters/tree/main/src/evoeval)。Harbor 沒有原版 HumanEval adapter。產生的 `instruction.md` 含原 prompt 與固定交付指示，`solution/solve.sh` 放原參考解，只供 oracle 驗收。與 evoeval 唯一刻意的差異是 [Separate Verifier](https://docs.harborframework.com/tasks/separate-verifier)：evoeval 在 Agent 容器內跑測試，這裡只傳遞 `/app/completion.py` 到不含 Runtime 與登入資料的 verifier，原始測試、entry point 與評分腳本只在 verifier 端。報告標註為代理操作下的子集，不能視為官方完整 pass@1。
+- **新題庫** 優先沿用原生 Harbor 格式，否則依 Harbor Adapters 的做法轉換。若無法保留原題測試或隔離限制，標為受阻。
+- **檢查**：Terminal-Bench 與 adapter 產物都以 `harbor lint` 檢查格式，再由 evaluation 核對 digest 與題單一致。不一致時停止，不自動更新題單。
 
 ## 共用 Runtime Image Mount
 
@@ -58,6 +59,18 @@ flowchart TD
 | Login Container | 可信 Linux 環境及指定原生登入工具 | 只在初始化或重新授權時存在，禁止執行題目 |
 
 例如 v1 十題 Terminal-Bench 使用十個不同的官方 amd64 映像。若 ABI 均相容，可共用一份 amd64 Runtime，三家兩模式共 60 個 Agent trial，額外的每題 Hybrid Image 數為零。HumanEval 選定 arm64，須另備相容 Runtime。容器數量另計 verifier 與服務。
+
+**Runtime 內容**。CLI 在 Runtime Image 內安裝，執行時卻是掛載到題目容器內，使用題目映像的 glibc。v1 與整個 Terminal-Bench 2.1 的題目映像都是 glibc 系統（最舊為 Debian bullseye 的 glibc 2.31），沒有 Alpine，所以 Runtime 不打包 glibc，也不需要 Node。
+
+| 元件 | 版本 | 取得方式 | 執行期依賴 |
+| --- | --- | --- | --- |
+| Claude Code | 2.1.357 | 官方 `install.sh`，以參數指定版本，腳本依官方 manifest 核對 sha256 | glibc 2.17 以上 |
+| Codex | 0.179.0 | 官方 `install.sh` 加 `--release`，腳本依 release digest 核對。保留安裝目錄結構，讓它找得到附帶的 `rg` 與 `bwrap` | 靜態連結 |
+| agy | 1.6.3 | 官方腳本無法指定版本，改下載 GitHub release 的 `agy_cli_linux_{x64,arm64}.tar.gz`，核對 release 公布的 sha256 | glibc 2.26 以上 |
+| Python | 3.14.8 | `uv python install`，使用不依賴系統函式庫的 python-build-standalone | glibc |
+| Drydock | 本 repo revision | 由本 repo 建置的 wheel，裝進上述 Python 的 venv | Python |
+
+在 Debian 建置階段依序安裝上表，全部放在 `/opt/drydock-eval` 下，因為 venv 與安裝連結會記錄絕對路徑，必須和掛載位置一致。安裝後的執行檔與連結不得指向建置時的 HOME。最終映像只含該目錄內容，amd64 與 arm64 各建一份。三家 CLI 都會自我更新，Runtime 唯讀，執行時以各家設定關閉自動更新。版本或來源變更時另建新 Runtime。
 
 **掛載方式**。使用 Docker [Image Mount](https://docs.docker.com/engine/storage/#image-mounts) 及 [Harbor environment.mounts](https://docs.harborframework.com/jobs/configs)。Runtime 直接出現在 Agent 內的 `/opt/drydock-eval`，無須啟動工具容器。安裝與下載均在計時外完成。啟動前檢查 containerd image store、Compose、目標架構、路徑衝突、執行權限和動態相依性。Host 架構不能代替 Task 架構。預檢失敗時列出原因，不自動切換 Docker 設定、改掛可寫 Volume 或改建 Hybrid Image。
 
@@ -102,7 +115,7 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 
 `init` 建立無題目的 Login Container，由使用者在 Host 瀏覽器完成原生 OAuth。只將該家專用暫存 profile 可寫掛入，成功後銷毀登入容器，另起乾淨容器驗證並啟用新 profile。失敗保留原設定。登入成功、允許單筆評測與允許同對並行分別驗證。
 
-**共用的是評測帳號與登入來源。** 每個 trial 單獨建立執行狀態。Host 的 `~/.drydock-eval/<backend>/` 只保存必要的評測專用登入資料或安全儲存引用。容器內 Native 用各家的原生 profile，Dry 用該容器 OS 帳號下的 `~/.drydock-agents/<backend>/`。這與 Host 上日常派工的同名目錄完全隔離。
+**訂閱制只有使用者本人的帳號，共用的是該帳號下另外為評測登入的一份登入資料。** 不重用日常登入，評測結束後只撤銷這份登入，不影響使用者平常的使用。各家撤銷單一登入的方式在對應 TASK 實測。每個 trial 單獨建立執行狀態。Host 的 `~/.drydock-eval/<backend>/` 只保存這份評測登入資料或安全儲存引用。容器內 Native 用各家的原生 profile，Dry 用該容器 OS 帳號下的 `~/.drydock-agents/<backend>/`。這與 Host 上日常派工的同名目錄完全隔離。
 
 [profiles.py](../../src/drydock_agents/core/profiles.py) 從 OS 帳號決定路徑，會檢查私有目錄的擁有者與權限，並清除部分環境變數。容器啟動時應確認實際 UID、帳號家目錄和私有目錄權限。單純覆寫 HOME 或把 Harbor 的原生認證參數傳給自訂 Agent，均不足以證明 Dry 使用了訂閱。
 
@@ -121,8 +134,8 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 | 建置與登入 | 建置內容、Dockerfile、映像層、命令列、持久化環境設定和 Git 均無 token。禁止對已登入容器執行 commit。登入環境與執行公開題目的環境分離。 |
 | 注入前 | 只提供該家必需資料。檔案來源唯讀，拒絕整個家目錄、其他 harness 及日常 profile。檢查訂閱與工具使用條件。禁止自動選用 API Key、付費 gateway 或其他付款方式。 |
 | 可寫狀態 | 需要 refresh 時，將認證副本與其暫存、替換路徑都放在單輪專用 [tmpfs](https://docs.docker.com/engine/storage/tmpfs/)。核對實際掛載及 swap 風險，不依目錄名稱猜測。認證更新需獨占來源，禁止兩個模式競相回寫。 |
-| 執行及評分 | 唯讀來源仍可被讀取。若任務程式能以相同 UID 取得憑證，單靠掛載或檔案權限不足。必須先驗證程序或環境隔離、網路限制及 verifier 無法取得密鑰。未通過只准執行假憑證測試。 |
-| 清理與更新 | 回收子程序、移除容器與臨時資源，再檢查殘留。處理成功、失敗、逾時、取消與異常退出後的恢復。禁止把容器變更自動寫回 Host。若 refresh 使舊登入失效，停用該來源並要求重新授權。 |
+| 執行及評分 | Agent 執行期間，模型的命令與 CLI 同一身分，讀得到憑證。這是已接受的限制，Harbor 也相同（[#4838](https://github.com/harbor-framework/harbor/issues/4838)）。外洩防線是網路：Agent 階段使用 `network_mode = "allowlist"`，`allowed_hosts` 只列該家 harness 必要主機與題目說明需要的主機，一律用精確主機名稱，不用涵蓋共用雲端服務的萬用字元。Agent 結束後先移除憑證，驗收階段再依原題網路設定執行。主機清單未經實測固定前，只准執行假憑證測試。 |
+| 清理與更新 | 回收子程序、移除容器與臨時資源，再檢查殘留。處理成功、失敗、逾時、取消與異常退出後的恢復。禁止把容器變更自動寫回 Host。若 refresh 使舊登入失效，停用該來源並要求重新授權。評測結束後撤銷該次評測登入。 |
 
 [Docker stop 後仍可保留可寫層](https://docs.docker.com/reference/cli/docker/container/run/#clean-up---rm)。[Docker commit](https://docs.docker.com/reference/cli/docker/container/commit/) 排除掛載內容，但無法保護已複製到普通檔案層的副本。驗收使用唯一假憑證檢查映像、一般可寫層、日誌、快取、報告與產物。不得靠正式題目來驗證真實憑證是否會外洩。
 

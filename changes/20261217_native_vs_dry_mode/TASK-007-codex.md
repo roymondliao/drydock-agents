@@ -18,6 +18,7 @@ depends_on: [TASK-006]
 - 交付該家 `init --harness codex` 的一次性 Login Container。只寫專用暫存 profile，驗證新容器可用後再啟用。用量與登入檢查分開。並行 refresh 未通過則限制同來源循序。
 - 依 [訂閱放行條件](LLD.md#訂閱放行條件)，由容器內 `dry-worker backends --json` 確認 Drydock 支援 Codex 的 workspace access，不另存版本清單。對齊 codex exec 和 dry-worker 的模型、effort、任務目錄與授權。
 - 僅允許評測專用 auth.json 唯讀來源。驗證 ChatGPT 訂閱、私有 tmpfs 更新及下次登入。不得假設 Harbor 上傳到 /tmp 已符合要求。
+- 實測並固定 Codex 在 Native 與 Dry 下必要的 `allowed_hosts`（模型 API、token 更新等），依 CLI 版本保存。驗證 allowlist 下兩模式都能完成登入檢查與單輪呼叫，並確認撤銷這次評測登入的方式。
 - doctor --harness codex 與 run 共用 [訂閱放行條件](LLD.md#訂閱放行條件)。按模式記錄初次登入、更新、再次啟動與受阻原因。禁止以測試替身成功推定可登入。
 
 ## 驗收

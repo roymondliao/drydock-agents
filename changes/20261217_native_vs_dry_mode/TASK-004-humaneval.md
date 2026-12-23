@@ -11,7 +11,7 @@ depends_on: [TASK-003]
 
 ## 起點與交付
 
-[TASK-003](TASK-003-terminal.md)。沿用 TASK-003 的準備、租約、計時與回收介面。在 humaneval.py 將原始資料按需轉成 Harbor Task，以 smoke --docker 驗證共用的 Harbor Trial 執行器。保留現行獨立驗證邏輯作為比對基準。使用單筆租約契約，相容後續雙槽。
+[TASK-003](TASK-003-terminal.md)。沿用 TASK-003 的準備、租約、計時與回收介面。依 [Harbor Adapters](https://github.com/harbor-framework/adapters) 的目錄慣例撰寫 HumanEval adapter，範本參考 evoeval，產生的 task 目錄以 `harbor lint` 檢查並記錄 task digest。以 smoke --docker 驗證共用的 Harbor Trial 執行器。保留現行獨立驗證邏輯作為比對基準。使用單筆租約契約，相容後續雙槽。
 
 ## 實作範圍
 

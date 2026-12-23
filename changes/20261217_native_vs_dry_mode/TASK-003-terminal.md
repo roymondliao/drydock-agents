@@ -15,9 +15,10 @@ depends_on: [TASK-002]
 
 ## 實作範圍
 
-- 依 [容器契約](LLD.md#容器與執行契約) 準備選中的原題，移除固定首題限制。交付可重建的三家共用 Runtime Image、工具校驗、計時器及唯讀掛載預檢。依 [PoC 紀錄](VALIDATION.md#runtime-掛載驗證) 重播三個環境，分開記錄 CLI 啟動與實際功能。核對差異、實際映像、工作目錄、使用者、服務及限制。只用無憑證建置內容與替身。加入容器內共同計時器。
+- 依 [題單和計畫](LLD.md#題單和計畫) 精簡 v1.json：移除已在 `task.toml` 的資源、映像、網路與時限欄位，改由 `task.toml` 讀取。題目以 `harbor download` 取得，以 `harbor lint` 與 digest 核對。
+- 依 [容器契約](LLD.md#容器與執行契約) 準備選中的原題，移除固定首題限制。依 [Runtime 內容](SYSTEM_DESIGN.md#共用-runtime-image-mount) 交付可重建的三家共用 Runtime Image（版本清單、Dockerfile 與 `images.py`）、工具校驗、計時器及唯讀掛載預檢。依 [PoC 紀錄](VALIDATION.md#runtime-掛載驗證) 重播三個環境，分開記錄 CLI 啟動與實際功能。核對差異、實際映像、工作目錄、使用者、服務及限制。只用無憑證建置內容與替身。加入容器內共同計時器。
 - 每次嘗試單一 Harbor Trial、獨立容器及暫存區。固定替身提交可辨識產物，跑原 verifier 並讀 reward，允許原題判失敗。另用無模型接線案例證明正向驗收。
-- 建立唯一假憑證的隔離檢查、標籤、清理與殘留檢查。驗證受控工具身分與 verifier 無法讀取。隔離不成立時只跑完全無憑證的接線案例，記錄受阻。
+- 建立唯一假憑證的殘留檢查、標籤與清理。依 [訂閱放行條件](LLD.md#訂閱放行條件) 驗證憑證只在 Agent 階段存在、Agent 階段的 `allowed_hosts` 生效（未列主機連不到）、verifier 讀不到憑證。任一項不成立時只跑完全無憑證的接線案例，記錄受阻。
 
 ## 驗收
 
