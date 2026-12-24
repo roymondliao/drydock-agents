@@ -123,7 +123,7 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 
 `init` 建立無題目的 Login Container，由使用者在 Host 瀏覽器完成原生 OAuth。只將該家專用暫存 profile 可寫掛入，成功後銷毀登入容器，另起乾淨容器驗證並啟用新 profile。失敗保留原設定。登入成功、允許單筆評測與允許同對並行分別驗證。
 
-**訂閱制只有使用者本人的帳號，共用的是該帳號下另外為評測登入的一份登入資料。** 不重用日常登入，評測結束後只撤銷這份登入，不影響使用者平常的使用。各家撤銷單一登入的方式在對應 TASK 實測。每個 trial 單獨建立執行狀態。Host 的 `~/.drydock-eval/<backend>/` 只保存這份評測登入資料或安全儲存引用。容器內 Native 用各家的原生 profile，Dry 用該容器 OS 帳號下的 `~/.drydock-agents/<backend>/`。這與 Host 上日常派工的同名目錄完全隔離。
+**訂閱制只有使用者本人的帳號，共用的是該帳號下另外為評測登入的一份登入資料。** 不重用日常登入，評測結束後只撤銷這份登入，不影響使用者平常的使用。各家撤銷單一登入的方式在對應 TASK 實測。每個 trial 單獨建立執行狀態。Host 的 `~/.drydock-eval/<backend>/` 只保存這份評測登入資料或安全儲存引用。Native 與 Dry 的執行時 profile 都只建立在 trial 容器內，Host 上不建立，見下節。
 
 [profiles.py](../../src/drydock_agents/core/profiles.py) 從 OS 帳號決定路徑，會檢查私有目錄的擁有者與權限，並清除部分環境變數。容器啟動時應確認實際 UID、帳號家目錄和私有目錄權限。單純覆寫 HOME 或把 Harbor 的原生認證參數傳給自訂 Agent，均不足以證明 Dry 使用了訂閱。
 
@@ -137,13 +137,13 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 | 評測登入 | Host `~/.drydock-eval/<backend>/` | 只有 `init` 產生的登入資料，以唯讀方式提供給 trial，不寫回 |
 | 執行時 profile | trial 容器內 | 設定範本、登入資料副本，以及 harness 寫入的 session 與日誌，隨容器丟棄 |
 
-Native 與 Dry 是不同 trial、不同容器，各自只建立該模式的目錄。以 Codex 為例，Native 用原生預設的 `~/.codex/`，Dry 用 `~/.drydock-agents/codex/`，由 Drydock 設定 `CODEX_HOME`。Claude Code 與 agy 依各自的原生位置與 [profiles.py](../../src/drydock_agents/core/profiles.py) 的對應目錄，細節在 TASK-006、TASK-008 實測。兩邊設定由同一份範本產生，登入資料從同一個唯讀來源複製。
+Native 與 Dry 是不同 trial、不同容器，各自只建立該模式的目錄。以下路徑都在容器內，`/home/agent` 是容器內 agent 帳號的家目錄。以 Codex 為例，Native 用原生預設的 `/home/agent/.codex/`，Dry 用 `/home/agent/.drydock-agents/codex/`，由 Drydock 設定 `CODEX_HOME`。Claude Code 與 agy 依各自的原生位置與 [profiles.py](../../src/drydock_agents/core/profiles.py) 的對應目錄，細節在 TASK-006、TASK-008 實測。兩邊設定由同一份範本產生，登入資料從同一個唯讀來源複製。
 
 每個 trial 在計時外依序：
 
 1. **建立帳號**。Harbor install 階段以 root 在容器可寫層建立 `agent` 帳號，不修改題目映像。v1 題目映像都沒有非 root 帳號，而 Drydock 以 `pwd.getpwuid` 取得家目錄，只指定 UID 不夠。
 2. **家目錄掛 tmpfs**。`/home/agent` 掛成擁有者為 agent、權限 `0700` 的 tmpfs，profile、登入副本、session 與日誌都只在記憶體，符合 Drydock 對私有目錄的要求。Docker tmpfs 預設 `noexec`，而 Codex 會在 `CODEX_HOME` 建立輔助執行檔，須明確允許執行，實測確認。
-3. **寫入 profile**。建立該模式的目錄（`0700`），寫入設定範本，複製登入資料。Dry 不放 Drydock 偏好檔 `~/.drydock-agents/config.toml`，模型與 effort 由 evaluation 在兩模式明確傳入，再由 doctor 核對實際值。
+3. **寫入 profile**。建立該模式的目錄（`0700`），寫入設定範本，複製登入資料。Dry 不放 Drydock 偏好檔 `/home/agent/.drydock-agents/config.toml`，模型與 effort 由 evaluation 在兩模式明確傳入，再由 doctor 核對實際值。
 4. **執行**受測模式。
 5. **驗收前清理**。結束 agent 帳號所有程序，刪除整個家目錄。
 
