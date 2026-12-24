@@ -127,6 +127,28 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 
 [profiles.py](../../src/drydock_agents/core/profiles.py) 從 OS 帳號決定路徑，會檢查私有目錄的擁有者與權限，並清除部分環境變數。容器啟動時應確認實際 UID、帳號家目錄和私有目錄權限。單純覆寫 HOME 或把 Harbor 的原生認證參數傳給自訂 Agent，均不足以證明 Dry 使用了訂閱。
 
+### 容器內的 profile
+
+三種資料分開放：
+
+| 資料 | 位置 | 內容 |
+| --- | --- | --- |
+| 設定範本 | evaluation repo，納入版控 | 各家共用的原生設定，例如 Codex 的 `config.toml`：sandbox 與核准設定、`web_search`、模型、effort、關閉自動更新。不含秘密，雜湊納入設定指紋 |
+| 評測登入 | Host `~/.drydock-eval/<backend>/` | 只有 `init` 產生的登入資料，以唯讀方式提供給 trial，不寫回 |
+| 執行時 profile | trial 容器內 | 設定範本、登入資料副本，以及 harness 寫入的 session 與日誌，隨容器丟棄 |
+
+Native 與 Dry 是不同 trial、不同容器，各自只建立該模式的目錄。以 Codex 為例，Native 用原生預設的 `~/.codex/`，Dry 用 `~/.drydock-agents/codex/`，由 Drydock 設定 `CODEX_HOME`。Claude Code 與 agy 依各自的原生位置與 [profiles.py](../../src/drydock_agents/core/profiles.py) 的對應目錄，細節在 TASK-006、TASK-008 實測。兩邊設定由同一份範本產生，登入資料從同一個唯讀來源複製。
+
+每個 trial 在計時外依序：
+
+1. **建立帳號**。Harbor install 階段以 root 在容器可寫層建立 `agent` 帳號，不修改題目映像。v1 題目映像都沒有非 root 帳號，而 Drydock 以 `pwd.getpwuid` 取得家目錄，只指定 UID 不夠。
+2. **家目錄掛 tmpfs**。`/home/agent` 掛成擁有者為 agent、權限 `0700` 的 tmpfs，profile、登入副本、session 與日誌都只在記憶體，符合 Drydock 對私有目錄的要求。Docker tmpfs 預設 `noexec`，而 Codex 會在 `CODEX_HOME` 建立輔助執行檔，須明確允許執行，實測確認。
+3. **寫入 profile**。建立該模式的目錄（`0700`），寫入設定範本，複製登入資料。Dry 不放 Drydock 偏好檔 `~/.drydock-agents/config.toml`，模型與 effort 由 evaluation 在兩模式明確傳入，再由 doctor 核對實際值。
+4. **執行**受測模式。
+5. **驗收前清理**。結束 agent 帳號所有程序，刪除整個家目錄。
+
+harness 在容器內更新 token 時，新 token 隨容器丟棄，不寫回 Host。若更新會使舊 token 失效，依上文停用該來源並要求重新授權，由各家 TASK 驗證。
+
 ### 各家策略
 
 | Harness | 已知限制 | 優先驗證方式 |

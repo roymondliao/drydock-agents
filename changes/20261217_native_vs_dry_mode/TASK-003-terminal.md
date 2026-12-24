@@ -19,6 +19,7 @@ depends_on: [TASK-002]
 - 依 [容器契約](LLD.md#容器與執行契約) 準備選中的原題，移除固定首題限制。依 [Runtime 內容](SYSTEM_DESIGN.md#共用-runtime-image-mount) 交付可重建的三家共用 Runtime Image（版本清單、Dockerfile 與 `images.py`）、工具校驗、計時器及唯讀掛載預檢。依 [PoC 紀錄](VALIDATION.md#runtime-掛載驗證) 重播三個環境，分開記錄 CLI 啟動與實際功能。核對差異、實際映像、工作目錄、使用者、服務及限制。只用無憑證建置內容與替身。加入容器內共同計時器。
 - 每次嘗試單一 Harbor Trial、獨立容器及暫存區。固定替身提交可辨識產物，跑原 verifier 並讀 reward，允許原題判失敗。另用無模型接線案例證明正向驗收。
 - 依 [每輪的安全檢查](SYSTEM_DESIGN.md#每輪的安全檢查) 建立容器邊界：同一個非 root agent 帳號（Harbor `[agent] user`）、`no-new-privileges`、Docker 預設 seccomp 且不加 capability，題目目錄在 Agent 階段前改為該帳號擁有。Agent 結束後結束該帳號所有程序並清空 verifier 目錄，才開始驗收。
+- 依 [容器內的 profile](SYSTEM_DESIGN.md#容器內的-profile)，在 install 階段建立 `agent` 帳號，將 `/home/agent` 掛成可執行的 `0700` tmpfs，依模式寫入設定範本與替身登入資料，驗收前刪除整個家目錄。以替身確認 Drydock 能在該帳號下選到 profile，且 tmpfs 未帶 `noexec`。
 - `agent.py` 不再寫死 `--worktree`：由各家 backend 定義宣告 Dry 是否帶 `--worktree` 與 Native 輸出格式。Native 與 Dry 傳入同一句路徑說明。
 - 建立唯一假憑證的殘留檢查、標籤與清理，涵蓋 Harbor 掛入的 verifier、agent 與 artifacts 三個 Host 目錄。依 [訂閱放行條件](LLD.md#訂閱放行條件) 驗證憑證只在 Agent 階段存在、Agent 階段的 `allowed_hosts` 生效（未列主機連不到）、verifier 讀不到憑證。另以假資料測試 agent 帳號能否替封包設定 gost 的 mark、能否以偽造 SNI 連到白名單外的 IP。任一項不成立時只跑完全無憑證的接線案例，記錄受阻。
 
