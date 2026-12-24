@@ -32,6 +32,55 @@ dry-worker backends --json
 
 **證據邊界**。本輪未經 `Trial.create/run` 派工，未測正式計時器、arm64 Runtime、所有官方題目、三家並行登入、正式驗收或執行效率。先前同 UID 可讀假憑證的問題仍存在。E9 只有部分證據，E3–E5 不因此放行。
 
+## Runtime 依賴實測
+
+2026-12-23，macOS ARM64，Docker 29.10.2（containerd image store）。使用官方發佈檔，sha256 與官方公布值一致：Claude Code 2.1.357 `linux-x64`、Codex 0.179.0 npm `linux-x64` 與 `linux-arm64`、agy 1.6.3 `linux_x64`。執行檔以唯讀 bind mount 掛入，不連網、不帶憑證。PoC 的 `drydock-eval:mount-poc-7883f18` 已不在本機。
+
+**依賴分析**。Claude Code 只依賴 glibc 核心函式庫，最低 2.17。agy 最低 2.26，另引用 `GLIBC_PRIVATE` 的 `_dl_get_tls_static_info`。Codex、其附帶的 `rg` 與 `bwrap` 皆為靜態連結。Codex 的 npm 啟動腳本只是 `execve` vendor 內的執行檔。
+
+| 映像（amd64） | glibc | bash | ps | `agy --version` | `claude --version` | `codex --version` |
+| --- | --- | --- | --- | --- | --- | --- |
+| debian:bullseye-slim | 2.31 | 有 | 缺 | 1.6.3 | 2.1.357 | 0.179.0 |
+| python:3.13-slim-bookworm | 2.36 | 有 | 缺 | 1.6.3 | 2.1.357 | 0.179.0 |
+| ubuntu:24.04 | 2.39 | 有 | 有 | 1.6.3 | 2.1.357 | 0.179.0 |
+
+**Codex sandbox**。以非 root 使用者執行 `codex sandbox -- sh -c ...`：
+
+| 條件 | 結果 |
+| --- | --- |
+| Docker 預設 seccomp（amd64 與 arm64） | 失敗：bwrap 無法建立 user namespace |
+| `seccomp=unconfined`，arm64 原生 | 成功：命令執行，寫入被唯讀政策擋下 |
+| `seccomp=unconfined`，amd64 在 ARM 主機上模擬 | 失敗：Codex 安裝自己的 seccomp 過濾器時回傳 EINVAL。推測是模擬器限制，待在原生 amd64 主機確認 |
+
+Harbor 內建的 Codex agent 以 `--dangerously-bypass-approvals-and-sandbox` 執行，不使用 sandbox。Drydock 的 Codex workspace access 依賴 Codex sandbox。另外，`CODEX_HOME` 位於 `/tmp` 時 Codex 會警告無法建立輔助程式。
+
+**未驗證**。Claude Code 的工具執行是否需要 ps、agy `--sandbox` 在容器內的行為，都需要登入後的實際派工才能確認。
+
+## Codex 容器邊界決策
+
+2026-12-24 決定 Codex 以容器為安全邊界，設計見 [Codex 以容器為邊界](SYSTEM_DESIGN.md#harbor-如何啟動兩種模式)。另以 Claude Code worker（claude-opus-5-6，effort high）審查方案，以下各點均由主 agent 再查證。
+
+**官方與社群依據**。
+
+- 官方安全文件：「When you run Linux in a containerized environment such as Docker, the sandbox may not work if the host or container configuration blocks the namespace, setuid `bwrap`, or `seccomp` operations that Codex needs.」並建議「If the container is your intended security boundary, run Codex with `--sandbox danger-full-access` inside the container」（[Agent approvals & security](https://learn.chatgpt.com/docs/agent-approvals-security.md)）。
+- [linux-sandbox README](https://github.com/openai/codex/blob/main/codex-rs/linux-sandbox/README.md)：bubblewrap 負責檔案系統與 namespace 隔離，seccomp 負責系統呼叫過濾。無法建立 user namespace 時只在啟動時警告。
+- [openai/codex#16211](https://github.com/openai/codex/issues/16211) 及其重複回報：Docker 內出現 `bwrap: No permissions to create a new namespace`。
+- amd64 模擬下的 `EINVAL` 沒有找到文件或回報，仍是推測。
+
+**Drydock 程式事實**。
+
+- Runner 以私有 workspace 為 cwd（`core/runner.py:234`）。Codex adapter 只把 `--worktree` 加入 permission profile 的可寫根目錄（`adapters/codex/workspace_access.py:162`）。原生權限不是 read-only 或 workspace-write 時拒絕授權（`:146-154`），錯誤碼為 `workspace_access_unsupported`。
+- 沒有授權且非 resume 時不加任何 sandbox 參數（`:206-209`）。一般派工只加 Dry 設定、`web_search` 與 effort（`adapters/codex/adapter.py:137-153`），不過濾 profile 的 `sandbox_mode`。Drydock 只把 `CODEX_HOME` 指向 profile（`core/profiles.py:124-150`）。
+
+**Harbor 事實**（0.29.0）。
+
+- 內建 Codex agent 以 `--dangerously-bypass-approvals-and-sandbox --skip-git-repo-check` 執行（`agents/installed/codex.py:2296-2297`）。
+- Trial 把 verifier、agent、artifacts 三個 Host 目錄可寫掛入 agent 容器（`trial/trial.py:2109-2142`）。
+- 白名單 sidecar 與 agent 容器共用網路（`environments/docker/docker.py:542`）。nftables 放行帶 mark `114514` 的封包、本機位址、`resolv.conf` 的 DNS 與 ICMP，其他 TCP 轉給 gost 依 SNI 比對白名單，其他非 TCP 拒絕（`harbor-docker-egress-control-sidecar/bin/network-policy:62-82`）。root 程序持有 `CAP_NET_RAW` 時可能自行設定 mark，因此改用非 root 帳號並加 `no-new-privileges`。gost 放行後連往 SNI 主機名稱還是原始 IP 尚未確認。
+- Task 設定支援 `[agent] user`（`models/task/config.py:345`）。
+
+**v1 Terminal-Bench 是否需要 root**。掃描十題的 `instruction.md`、`environment/Dockerfile`、`task.toml` 與 `tests/`：產物都在 `/app`，Dockerfile 沒有 `USER`，`task.toml` 未指定使用者，測試不檢查檔案擁有者，說明不要求寫入系統路徑。cancel-async-tasks 說可自行安裝套件，但 Agent 階段本來就只放行 harness 主機，與帳號無關。
+
 ## 2026-12-21 實作驗收
 
 以下是本機工作樹在設計提交 0ea5b1f 之後的結果。重播見 [離線操作](../../evaluation/README.md#離線操作)、[Docker 驗收](../../evaluation/README.md#無憑證-docker-驗收)。以下數據均不涉及正式模型。
@@ -101,5 +150,5 @@ PASS: Harbor factory -> DryModeAgent -> Drydock CLI -> fixture -> task file + us
 
 - 版本支援以 Drydock 的 [支援表](../../src/drydock_agents/adapters/support.toml) 為準，evaluation 不另存白名單。預檢讀取容器內 `dry-worker backends --json` 的 `feature_support`，規則見 [訂閱放行條件](LLD.md#訂閱放行條件)。「CLI 已安裝」不等於權限能力已支援。agy 的 [Web hook 預檢](../../src/drydock_agents/adapters/agy/adapter.py) 由 Drydock 在派工時檢查。
 - 現有 PoC 只傳遞 model、backend、worktree，尚未核對兩組實際 effort、權限與模型映射。它記錄的 worker_elapsed_s 僅供診斷，不能直接拿來與另一組的 Harbor 總時間比較。
-- 隔離標準已定為：Agent 階段讀得到憑證是已接受的限制，以 Agent 階段的 `allowed_hosts` 防止外洩，驗收前移除憑證，見 [訂閱放行條件](LLD.md#訂閱放行條件)。各家必要主機、allowlist 下兩模式能否正常運作，以及撤銷單次評測登入的方式仍待實測。v1 的 Terminal-Bench 驗收腳本會從 apt、astral.sh 與 PyPI 下載工具，所以驗收階段維持原題網路。
+- 隔離標準已定為：Agent 階段讀得到憑證是已接受的限制，以 Agent 階段的 `allowed_hosts` 防止外洩，驗收前移除憑證，見 [訂閱放行條件](LLD.md#訂閱放行條件)。容器邊界已定為非 root 帳號加 `no-new-privileges`，Codex 兩模式以 full access 執行，見 [Codex 容器邊界決策](#codex-容器邊界決策)。各家必要主機、allowlist 下兩模式能否正常運作、mark 與偽造 SNI 能否繞過白名單、Codex 在 amd64 模擬下能否執行命令，以及撤銷單次評測登入的方式仍待實測。v1 的 Terminal-Bench 驗收腳本會從 apt、astral.sh 與 PyPI 下載工具，所以驗收階段維持原題網路。
 - 各家模型與推理強度、每題資源預算及認證更新方式仍待確認。[LLD](LLD.md) 定義預定介面與驗收責任。操作前須確認對應任務已交付。

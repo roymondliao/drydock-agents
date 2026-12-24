@@ -65,7 +65,7 @@ flowchart TD
 | 元件 | 版本 | 取得方式 | 執行期依賴 |
 | --- | --- | --- | --- |
 | Claude Code | 2.1.357 | 官方 `install.sh`，以參數指定版本，腳本依官方 manifest 核對 sha256 | glibc 2.17 以上 |
-| Codex | 0.179.0 | 官方 `install.sh` 加 `--release`，腳本依 release digest 核對。保留安裝目錄結構，讓它找得到附帶的 `rg` 與 `bwrap` | 靜態連結 |
+| Codex | 0.179.0 | 官方 `install.sh` 加 `--release`，腳本依 release digest 核對。保留安裝目錄結構，讓它找得到附帶的 `rg`。附帶的 `bwrap` 在 full access 下不使用 | 靜態連結 |
 | agy | 1.6.3 | 官方腳本無法指定版本，改下載 GitHub release 的 `agy_cli_linux_{x64,arm64}.tar.gz`，核對 release 公布的 sha256 | glibc 2.26 以上 |
 | Python | 3.14.8 | `uv python install`，使用不依賴系統函式庫的 python-build-standalone | glibc |
 | Drydock | 本 repo revision | 由本 repo 建置的 wheel，裝進上述 Python 的 venv | Python |
@@ -103,8 +103,16 @@ flowchart TD
 
 1. **確認掛載**。在安裝階段核對 Task 與 Runtime 實際身分、唯讀掛載、工具版本和能力。兩模式從同一份 Runtime 解析指定 CLI，禁止即席安裝。
 2. **Native**。`NativeAgent` 直接執行原生非互動 CLI，保留原生載入行為，核對 argv、模型、推理強度及工具權限。
-3. **Dry**。在容器內以 agent 帳號啟動 `dry-worker start --backend <backend> --input-format json --json --worktree <task-dir>`。經 stdin 傳遞原題及必要路徑。Native 取得相同題目和路徑資訊。Harbor 模型識別字須對應原生 CLI 可接受的模型名稱，明確核對解析後的模型與 effort。
-4. **工作目錄**。[Runner](../../src/drydock_agents/core/runner.py) 建立私有 workspace。`--worktree` 是額外授權，不能假設 worker 的 cwd 等於題目目錄，亦不能假設每一題都在 `/app`。先以無憑證環境驗證讀取、寫入和必要命令。交付成果須出現在原題要求的位置。禁止透露測試答案、調低驗收標準或繞過 sandbox。
+3. **Dry**。在容器內以 agent 帳號啟動 `dry-worker start --backend <backend> --input-format json --json`。是否加 `--worktree <task-dir>` 由各家 backend 定義決定，見下方 Codex 段落。經 stdin 傳遞原題及必要路徑。Native 取得相同題目和同一句路徑說明。Harbor 模型識別字須對應原生 CLI 可接受的模型名稱，明確核對解析後的模型與 effort。
+4. **工作目錄**。[Runner](../../src/drydock_agents/core/runner.py) 建立私有 workspace。`--worktree` 是額外的寫入授權，不是工作目錄。不能假設 worker 的 cwd 等於題目目錄，亦不能假設每一題都在 `/app`。先以無憑證環境驗證讀取、寫入和必要命令。交付成果須出現在原題要求的位置。禁止透露測試答案、調低驗收標準，或繞過該家設定中的 sandbox 與容器邊界。
+
+**Codex 以容器為邊界**。Codex 在 Linux 以 bubblewrap 建立 user namespace，再安裝 seccomp 過濾器來隔離命令。Docker 預設的 seccomp 擋掉建立 namespace，sandbox 起不來，官方文件也指出這點，並建議把容器當安全邊界，在容器內以 `danger-full-access` 執行（[Agent approvals & security](https://learn.chatgpt.com/docs/agent-approvals-security.md)）。評測採用此做法：
+
+- 兩模式共用同一份 Codex 設定：`sandbox_mode = "danger-full-access"`、`approval_policy = "never"`、`web_search = "disabled"`。搜尋由 OpenAI 服務端執行，容器白名單管不到，所以明確關閉。設定納入設定指紋。
+- Native 在題目目錄執行 `codex exec --skip-git-repo-check --json`，輸出按 JSONL 解析。argv 不加 bypass 旗標，權限只由設定決定。
+- Dry 不帶 `--worktree`。Drydock 只在 Codex 原生權限為 read-only 或 workspace-write 時才能劃出可寫範圍，遇到 full access 會拒絕（[workspace_access.py](../../src/drydock_agents/adapters/codex/workspace_access.py)）。不帶時 Drydock 不加任何 sandbox 參數，Codex 依 profile 設定執行。Drydock 產品不為評測修改。
+- Claude Code 與 agy 的權限在工具層，不需在容器內再建 namespace，暫時保留 `--worktree`。各家實測若遇到同樣問題再比照處理。
+- 報告註明：兩模式的 Codex 都沒有原生 sandbox，隔離由容器負責。Codex 的 Dry 數據代表「不帶 `--worktree` 的 Dry」，不含 workspace access 的 `codex app-server` 權限查詢，該查詢另外量測並附註。Drydock 在無 sandbox 時仍可能把 "permission denied" 標為疑似 sandbox 失敗，不得據此歸因。
 5. **回傳與驗收**。由兩組相同的容器內計時器記錄耗時。將可取得的 token 數回填 Harbor AgentContext。保存命令狀態、耗時及 verifier 結果。派工回傳 completed 仍須經原題驗收。
 
 HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固定兩組一致的輸出擷取規則。不得自動修補模型答案。測試函式與參考解不交給模型，產生的程式只在隔離環境測試。[HumanEval 原始專案](https://github.com/openai/human-eval) 提供題目及評分參考。
@@ -134,14 +142,17 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 | 建置與登入 | 建置內容、Dockerfile、映像層、命令列、持久化環境設定和 Git 均無 token。禁止對已登入容器執行 commit。登入環境與執行公開題目的環境分離。 |
 | 注入前 | 只提供該家必需資料。檔案來源唯讀，拒絕整個家目錄、其他 harness 及日常 profile。檢查訂閱與工具使用條件。禁止自動選用 API Key、付費 gateway 或其他付款方式。 |
 | 可寫狀態 | 需要 refresh 時，將認證副本與其暫存、替換路徑都放在單輪專用 [tmpfs](https://docs.docker.com/engine/storage/tmpfs/)。核對實際掛載及 swap 風險，不依目錄名稱猜測。認證更新需獨占來源，禁止兩個模式競相回寫。 |
-| 執行及評分 | Agent 執行期間，模型的命令與 CLI 同一身分，讀得到憑證。這是已接受的限制，Harbor 也相同（[#4838](https://github.com/harbor-framework/harbor/issues/4838)）。外洩防線是網路：Agent 階段使用 `network_mode = "allowlist"`，`allowed_hosts` 只列該家 harness 必要主機與題目說明需要的主機，一律用精確主機名稱，不用涵蓋共用雲端服務的萬用字元。Agent 結束後先移除憑證，驗收階段再依原題網路設定執行。主機清單未經實測固定前，只准執行假憑證測試。 |
+| Agent 帳號 | 三家兩模式都以同一個非 root 的 agent 帳號執行（Harbor `[agent] user`），容器加 `no-new-privileges`，讓 sudo、setuid 與帶 capability 的執行檔無法升權。題目目錄在 Agent 階段前改為該帳號擁有。維持 Docker 預設 seccomp，不加 capability。v1 十題 Terminal-Bench 的產物都在 `/app`，說明、映像與測試皆不需要 root，也不檢查檔案擁有者。官方以 root 執行，報告註明通過率可能因此與官方排行榜不同。 |
+| 執行及評分 | Agent 執行期間，模型的命令與 CLI 同一身分，讀得到憑證。這是已接受的限制，Harbor 也相同（[#4838](https://github.com/harbor-framework/harbor/issues/4838)）。外洩防線是網路：Agent 階段使用 `network_mode = "allowlist"`，`allowed_hosts` 只列該家 harness 必要主機與題目說明需要的主機，一律用精確主機名稱，不用涵蓋共用雲端服務的萬用字元。主機清單未經實測固定前，只准執行假憑證測試。 |
+| 白名單的範圍 | Harbor 的 sidecar 與 agent 容器共用網路環境：TCP 一律轉給 gost 代理，依 SNI 或 HTTP Host 比對白名單；放行本機位址、`resolv.conf` 的 DNS、ICMP，以及帶 gost mark 的封包；其他非 TCP 拒絕。非 root 帳號無法替封包設定 mark。DNS 仍可夾帶資料，這是已接受的殘餘風險，評測後撤銷登入以限縮影響。sidecar 計入容器峰值。 |
+| 驗收前 | Agent 結束後，先結束 agent 帳號的所有程序，移除憑證與其副本，清空 verifier 目錄，再依原題網路設定執行驗收。Harbor 會把 verifier、agent 與 artifacts 三個 Host 目錄可寫掛入 agent 容器，殘留檢查須涵蓋這三處。 |
 | 清理與更新 | 回收子程序、移除容器與臨時資源，再檢查殘留。處理成功、失敗、逾時、取消與異常退出後的恢復。禁止把容器變更自動寫回 Host。若 refresh 使舊登入失效，停用該來源並要求重新授權。評測結束後撤銷該次評測登入。 |
 
 [Docker stop 後仍可保留可寫層](https://docs.docker.com/reference/cli/docker/container/run/#clean-up---rm)。[Docker commit](https://docs.docker.com/reference/cli/docker/container/commit/) 排除掛載內容，但無法保護已複製到普通檔案層的副本。驗收使用唯一假憑證檢查映像、一般可寫層、日誌、快取、報告與產物。不得靠正式題目來驗證真實憑證是否會外洩。
 
 ## 計算口徑
 
-**時間**。同一單調時鐘起於被測 CLI 啟動前，止於該程序退出且完整輸出讀取完畢。Dry 包含 dry-worker 自己的啟動、版本與權限預檢、harness 執行和回覆驗證。另列環境建置、登入、資料準備及官方評分。Harbor agent_execution 與 Drydock metadata.elapsed_s 可作診斷，但不得在兩組混用不同的計時起點。
+**時間**。同一單調時鐘起於被測 CLI 啟動前，止於該程序退出且完整輸出讀取完畢。Dry 包含 dry-worker 自己的啟動、版本與權限預檢、harness 執行和回覆驗證。Codex 的 Dry 不帶 `--worktree`，所以不含 workspace access 的權限查詢，見 [Codex 以容器為邊界](#harbor-如何啟動兩種模式)。另列環境建置、登入、資料準備及官方評分。Harbor agent_execution 與 Drydock metadata.elapsed_s 可作診斷，但不得在兩組混用不同的計時起點。
 
 **Token**。Native 依下表轉成共用數值，Dry 讀取 `metadata.usage`。優先採用 round。只有全新、單輪 session 才能用 session 累計值，註明來源、精度與版本。缺值不補零，遇到負數或快取大於總輸入時標示異常。
 

@@ -75,7 +75,8 @@ Native 使用可重建的評測設定，Dry 使用其專用 profile。記錄兩�
 - 評測放在同一個 repo 的 [evaluation/](../../evaluation/)，使用獨立的 uv 專案、鎖檔與虛擬環境。Drydock 不增加評測 CLI、MCP tool、執行期依賴或認證例外。
 - Host 使用 `~/.drydock-eval/<backend>/` 保存評測專用認證或安全儲存位置的引用。不可讀取日常 profile 或既有 `~/.drydock-agents/` 的登入資料作為預設值。
 - 由一次性 Login Container 執行各家原生 OAuth，登入後移除容器並以新容器核對可用性。Native 和 Dry 共用訂閱來源，各自持有獨立的執行狀態。無法確認使用訂閱時停止該組，不自動改走付費 API。
-- 禁止將 OAuth 放入 Docker Image。評測期間認證來源唯讀，可寫的認證暫存只允許使用受控的 tmpfs。Agent 執行期間，模型下的命令與 CLI 是同一個身分，讀得到憑證，這是已接受的限制。外洩的防線是網路：Agent 階段只放行該家 harness 與題目需要的主機，驗收前移除憑證。詳細規則見[認證與生命週期](SYSTEM_DESIGN.md#認證與生命週期)。
+- 禁止將 OAuth 放入 Docker Image。評測期間認證來源唯讀，可寫的認證暫存只允許使用受控的 tmpfs。Agent 執行期間，模型下的命令與 CLI 是同一個身分，讀得到憑證，這是已接受的限制。外洩的防線是網路：Agent 階段只放行該家 harness 與題目需要的主機，驗收前移除憑證。DNS 夾帶是已接受的殘餘風險。詳細規則見[認證與生命週期](SYSTEM_DESIGN.md#認證與生命週期)。
+- 容器是安全邊界。三家兩模式都以同一個非 root 帳號執行，容器禁止升權。Codex 在容器內無法建立自己的 sandbox，兩模式都以 full access 執行，Dry 不帶 `--worktree`，見 [Codex 以容器為邊界](SYSTEM_DESIGN.md#harbor-如何啟動兩種模式)。
 
 第一版不新增第三組 Native Default、不做跨模型排行榜、不依靠額外付費的 LLM judge，也不自動發布報告或上傳 Harbor Hub。
 
@@ -85,7 +86,7 @@ Native 使用可重建的評測設定，Dry 使用其專用 profile。記錄兩�
 | --- | --- |
 | E1 | 從乾淨 checkout 可分別安裝兩個 uv 專案，離線測試不需登入。只安裝 Drydock 不會帶入 Harbor。 |
 | E2 | 固定題單含 5 題 HumanEval 和 10 題 Terminal-Bench 2.1，完整計畫為 45 對。可縮小到單一配對，預覽不耗額度。 |
-| E3 | 用假憑證驗證來源唯讀、憑證只在 Agent 階段存在、Agent 階段連不到 allowed_hosts 以外的主機、verifier 讀不到憑證，且映像、一般可寫層及輸出無殘留。成功、失敗、逾時、取消均可清理。 |
+| E3 | 用假憑證驗證容器邊界：來源唯讀、Agent 以非 root 帳號執行且無法升權、憑證只在 Agent 階段存在、Agent 階段連不到 allowed_hosts 以外的主機（含設定封包 mark 與偽造 SNI）、驗收前已結束 Agent 程序並清空 verifier 目錄、verifier 讀不到憑證，且映像、一般可寫層、Harbor 掛入的 Host 目錄及輸出無殘留。成功、失敗、逾時、取消均可清理。 |
 | E4 | 三家各記錄 Native 與 Dry 的登入、更新與再次啟動結果。無法安全登入者明列受阻原因，不進行該家的模型測試。 |
 | E5 | 至少一個支援的 harness 完成真實 Terminal-Bench 配對與 HumanEval 配對，原題驗收可讀取產物，兩邊都取得時間及用量或明確的缺值原因。 |
 | E6 | 固定輸入涵蓋省時、退步、零分母、部分缺值、單邊失敗、逾時與快取。可從 SQLite 離線重算相同報告，且不顯示密鑰或完整聊天內容。 |

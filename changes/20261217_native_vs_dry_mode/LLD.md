@@ -96,7 +96,7 @@ result = await trial.run()
 ### 派工與驗收
 
 - 兩模式均在 `install` 檢查實際容器 ID、Task 映像身分與 Runtime 掛載的類型、來源、目的地和 `RW=false`。比對相同平台的已解析映像，區分 registry manifest digest、平台子映像及容器實際 image ID，不能將不同種類的 ID 直接比較。無法核對則先停止。
-- `agent.py` 的 NativeAgent 執行原生 CLI，DryModeAgent 用 JSON stdin 呼叫 `dry-worker start`。兩者共用容器內單調計時器與任務時限。核對 `--worktree` 授權、實際 cwd、工具版本、模型及 effort。逾時清理程序群組，環境故障與驗證器逾時另列。
+- `agent.py` 的 NativeAgent 執行原生 CLI，DryModeAgent 用 JSON stdin 呼叫 `dry-worker start`。兩者共用容器內單調計時器與任務時限。兩者對 stdin 傳入相同的題目和同一句路徑說明。各家 backend 定義宣告 Dry 是否帶 `--worktree`（Codex 不帶，Claude Code 與 agy 暫時帶）及 Native 輸出格式（Codex 為 JSONL），`agent.py` 不寫死。核對 `--worktree` 授權（有帶時）、實際 cwd、工具版本、模型及 effort。逾時清理程序群組，環境故障與驗證器逾時另列。
 - HumanEval 改為依 [Harbor Adapters](https://github.com/harbor-framework/adapters) 目錄慣例的 adapter，範本參考 evoeval。產生 `instruction.md`、`task.toml`、`environment/`、`tests/test.sh` 與只供 oracle 的 `solution/solve.sh`。唯一 artifact 為原樣 UTF-8 `/app/completion.py`。拒絕缺檔、連結、特殊檔、越界或過大檔案。禁止擷取 Markdown、重排縮排或自動修補。Harbor 收集後停止 Agent，在不含 Runtime 與登入資料、無外網且有資源限制的 separate verifier 執行 prompt + completion + test + check(entry_point)。不得在 Host 執行生成內容。
 - 完成後核對實際 reward，再移除執行資源。共用環境的 verifier 必須證明任務與測試均無法讀取認證。獨立 verifier 只允許原題宣告的交付資料。回收失敗保留租約並停止受影響的派工。
 
@@ -105,14 +105,16 @@ result = await trial.run()
 `doctor.py` 與 run 共用預檢。`backends/<harness>.py` 按[各家策略](SYSTEM_DESIGN.md#各家策略)提供實作。檢查結果按 harness、模式、Task 與 Runtime digest、CLI 版本、隔離策略與來源別名記錄。每次啟動重新確認，舊版結果不可沿用。
 
 - 版本與功能支援由 Drydock 決定。evaluation 不保存版本白名單，`backends/<harness>.py` 不判斷 CLI 版本。在同一 Runtime 的容器內執行 `dry-worker backends --json`，取該家的 `available`、`version` 及 `feature_support.workspace_access`。Dry 證據的 `cli_version` 取自同一輸出的 `version`。
-- `available` 與 `workspace_access` 皆為 true 才放行該 pair。任一為 false 回報 `dry:capability_unsupported:<欄位>`。取不到輸出、無法解析、缺該家或欄位不是布林值時回報 `dry:capability_unknown`。輸出的 `version` 與 Dry 證據的 `cli_version` 不同時回報 `dry:capability_version_mismatch`。任一情況兩模式都不送模型，避免 Native 先耗額度後 Dry 才被拒。
+- `available` 為 true 才放行該 pair。Dry 帶 `--worktree` 的那幾家，`workspace_access` 也須為 true；不帶的（Codex）略過此欄位。檢查的欄位為 false 時回報 `dry:capability_unsupported:<欄位>`。取不到輸出、無法解析、缺該家或檢查的欄位不是布林值時回報 `dry:capability_unknown`。輸出的 `version` 與 Dry 證據的 `cli_version` 不同時回報 `dry:capability_version_mismatch`。任一情況兩模式都不送模型，避免 Native 先耗額度後 Dry 才被拒。
 - `cli_version` 仍列在兩模式比對的 `PARITY_FIELDS`，用來保證兩邊使用同一個 CLI，不代表支援判斷。Drydock 在派工時的其他檢查（例如 agy Web hook）照常生效，失敗依實際結果記錄。
+- Codex 另在 `backends/codex.py` 的 `check_mode` 檢查實際生效的 sandbox 絕對值，不只比較兩邊是否相同。計時外，兩模式各以自己的 `CODEX_HOME`、cwd 與參數（Dry 含 Drydock 加的 `-c` 設定）啟動 `codex app-server`，讀 `config/read`（帶 `includeLayers`）與 `thread/start` 回報的 sandbox，作法同 [workspace_access.py](../../src/drydock_agents/adapters/codex/workspace_access.py) 的 `_baseline`。sandbox 不是 full access 回報 `<mode>:sandbox_unexpected`，讀不到回報 `<mode>:sandbox_unknown`，載入題目目錄的 `.codex/` 設定層回報 `<mode>:project_config_loaded`，`web_search` 不是 disabled 回報 `<mode>:web_search_enabled`。0.179.0 的實際回傳字串先記錄再寫入檢查。這是派工前的預檢，不是該次 `exec` 的直接證據。
 
-- Agent 階段的命令讀得到憑證是已接受的限制，不列為放行條件。以下四項皆通過才放行，任一項未通過回傳 `blocked:credential_isolation`：
-  1. 憑證只在 Agent 階段放在私有 tmpfs，Agent 結束、驗收開始前移除。
-  2. Agent 階段為 `network_mode = "allowlist"`。`allowed_hosts` 是該家 harness 的主機清單加上題目說明需要的主機，皆為精確主機名稱。harness 主機清單依 CLI 版本實測後固定在 evaluation 設定中，並納入設定指紋。v1 題目的說明都不需要網路，所以 Agent 階段只有 harness 主機。
-  3. verifier 取得不到憑證。驗收階段沿用原題 `task.toml` 的網路設定。
-  4. 以唯一假值走相同執行路徑，確認未列主機連不到，且映像、一般可寫層、日誌、產物與報告都沒有殘留。
+- Agent 階段的命令讀得到憑證是已接受的限制，不列為放行條件。以下五項皆通過才放行，任一項未通過回傳 `blocked:credential_isolation`：
+  1. Agent 以非 root 帳號執行，容器帶 `no-new-privileges`，未加 capability。以假資料確認該帳號無法替封包設定 gost 的 mark、無法用偽造 SNI 連到白名單外的 IP。
+  2. 憑證只在 Agent 階段放在私有 tmpfs。Agent 結束後先結束該帳號所有程序，移除憑證與副本，清空 verifier 目錄，才開始驗收。
+  3. Agent 階段為 `network_mode = "allowlist"`。`allowed_hosts` 是該家 harness 的主機清單加上題目說明需要的主機，皆為精確主機名稱。harness 主機清單依 CLI 版本實測後固定在 evaluation 設定中，並納入設定指紋。v1 題目的說明都不需要網路，所以 Agent 階段只有 harness 主機。
+  4. verifier 取得不到憑證。驗收階段沿用原題 `task.toml` 的網路設定。
+  5. 以唯一假值走相同執行路徑，確認未列主機連不到，且映像、一般可寫層、Harbor 掛入的 verifier、agent 與 artifacts 三個 Host 目錄、日誌、產物與報告都沒有殘留。DNS 夾帶是已接受的殘餘風險，不列入此項。
 - `init` 以獨占租約將單家 staging 目錄可寫掛入可信 Login Container。移除該容器並在新容器驗證成功後才切換有效 profile，失敗保留原資料。Trial 的專用來源唯讀。若需更新，只能在經驗證的私有 tmpfs 操作，禁止同步回 Host。在無題目的可信環境依序驗證兩模式登入、更新與新容器再次登入。無法辨識訂閱、來源失效、可能回退 API 或缺乏隔離證據時不送模型。不得將 token 放入 argv、Docker 設定、映像或正式紀錄。
 - 若隔離需要新增容器，納入峰值。原題工具語意或權限受影響時停止。現有 PoC 未證明任何一家能滿足此條件。只有針對該家驗證通過後才能啟用 live。
 
