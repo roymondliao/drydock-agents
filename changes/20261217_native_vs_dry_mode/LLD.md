@@ -13,14 +13,14 @@
 | [TASK-001](TASK-001-offline.md) | 無 | 離線執行 Native 與 Dry 替身，JSON 重建單對報告 | E1、E6 |
 | [TASK-002](TASK-002-plan.md) | TASK-001 | 以凍結題單預覽 90 筆或單一配對 | E2 |
 | [TASK-003](TASK-003-terminal.md) | TASK-002 | 在 Harbor 跑完一對無密鑰的 Terminal-Bench，看到原題分數與清理結果 | E3、E9 |
-| [TASK-004](TASK-004-humaneval.md) | TASK-003 | 用同一入口交付 HumanEval completion 並在隔離環境判分 | E3、E9 |
-| [TASK-005](TASK-005-schedule.md) | TASK-003 | 模擬三家雙槽補位、限流、中斷與續跑，重建部分報告 | E7、E10 |
-| [TASK-006](TASK-006-claude.md) | TASK-004、TASK-005 | Claude Code 從訂閱檢查到兩題庫配對或具體受阻紀錄 | E3、E4、E5 |
-| [TASK-007](TASK-007-codex.md) | TASK-006 | Codex 以專用認證重走同一流程，驗證 session 用量 | E3、E4、E5 |
-| [TASK-008](TASK-008-agy.md) | TASK-006 | agy 驗證 Linux 登入可攜性，輸出配對或受阻證據 | E3、E4、E5 |
-| [TASK-009](TASK-009-report.md) | TASK-007、TASK-008 | 從部分或完整批次重建六組比較及驗收清單 | E5、E6、E7、E8、E10 |
+| [TASK-004](TASK-004-claude.md) | TASK-003 | S1：Claude Code 在 `polyglot-c-py` 從登入、真實配對、原題驗收到報告一列 | E3、E4、E5 |
+| [TASK-005](TASK-005-codex.md) | TASK-004 | S2：Codex 接上同一條路徑，報告新增一列 | E3、E4、E5 |
+| [TASK-006](TASK-006-agy.md) | TASK-004 | S3：agy 接上同一條路徑，或記錄登入不可攜的受阻原因 | E3、E4、E5 |
+| [TASK-007](TASK-007-schedule.md) | TASK-004 | S4：擴大到十題 Terminal-Bench，雙槽補位、中斷與續跑，部分報告可重建 | E7、E10 |
+| [TASK-008](TASK-008-humaneval.md) | TASK-004 | S5：HumanEval adapter 接上同一條路徑，報告新增題庫分組 | E3、E9 |
+| [TASK-009](TASK-009-report.md) | TASK-007、TASK-008 | S6：完整 45 對與六組比較、驗收清單 | E5、E6、E7、E8、E10 |
 
-TASK-004、005 可分開開發。TASK-006 交付共用的訂閱檢查入口和 Claude 實作後，007、008 可分開開發。共用檔案由相應任務先交付介面，後續優先新增獨立模組。合併時重跑上游案例。
+TASK-001 至 003 是先完成的共用基礎。之後改採 vertical slice：每一片都從使用者動作走到真實結果，先讓一家、一題完整跑通（S1），再在同一條路徑上加家（S2、S3）、加題（S4）、加題庫（S5），最後整合（S6）。問題在當片暴露，不累積到最後。S2、S3、S4、S5 都只依賴 S1，可分開開發。共用檔案由 S1 先交付介面，後續優先新增獨立模組。合併時重跑上游案例。
 
 ## 派工與交接
 

@@ -137,7 +137,7 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 | 評測登入 | Host `~/.drydock-eval/<backend>/` | 只有 `init` 產生的登入資料，以唯讀方式提供給 trial，不寫回 |
 | 執行時 profile | trial 容器內 | 設定範本、登入資料副本，以及 harness 寫入的 session 與日誌，隨容器丟棄 |
 
-Native 與 Dry 是不同 trial、不同容器，各自只建立該模式的目錄。以下路徑都在容器內，`/home/agent` 是容器內 agent 帳號的家目錄。以 Codex 為例，Native 用原生預設的 `/home/agent/.codex/`，Dry 用 `/home/agent/.drydock-agents/codex/`，由 Drydock 設定 `CODEX_HOME`。Claude Code 與 agy 依各自的原生位置與 [profiles.py](../../src/drydock_agents/core/profiles.py) 的對應目錄，細節在 TASK-006、TASK-008 實測。兩邊設定由同一份範本產生，登入資料從同一個唯讀來源複製。
+Native 與 Dry 是不同 trial、不同容器，各自只建立該模式的目錄。以下路徑都在容器內，`/home/agent` 是容器內 agent 帳號的家目錄。以 Codex 為例，Native 用原生預設的 `/home/agent/.codex/`，Dry 用 `/home/agent/.drydock-agents/codex/`，由 Drydock 設定 `CODEX_HOME`。Claude Code 與 agy 依各自的原生位置與 [profiles.py](../../src/drydock_agents/core/profiles.py) 的對應目錄，細節在 TASK-004（Claude Code）、TASK-006（agy）實測。兩邊設定由同一份範本產生，登入資料從同一個唯讀來源複製。
 
 每個 trial 在計時外依序：
 

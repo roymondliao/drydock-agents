@@ -85,6 +85,8 @@ Harbor 內建的 Codex agent 以 `--dangerously-bypass-approvals-and-sandbox` �
 
 以下是本機工作樹在設計提交 0ea5b1f 之後的結果。重播見 [離線操作](../../evaluation/README.md#離線操作)、[Docker 驗收](../../evaluation/README.md#無憑證-docker-驗收)。以下數據均不涉及正式模型。
 
+2026-12-25 任務已改為 vertical slice 編號，下表為改編號前的舊版紀錄：舊 TASK-004 為 HumanEval（現 TASK-008），舊 005 為排程（現 007），舊 006、007、008 為三家（現 004、005、006）。
+
 | 任務 | 已核對 | 尚缺的證據 |
 | --- | --- | --- |
 | TASK-001、002 | 將 HEAD 與未提交的 evaluation 檔案匯入獨立暫存目錄，兩個 uv sync --locked --offline 通過。產品依賴樹不含 Harbor。核對官方 10 題來源及 tests 子樹、5 題原始資料與測試。預覽 45 對，模擬完整 90 筆後新增 0。 | 程式碼提交後仍須從該 revision 重播。 |
