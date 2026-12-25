@@ -86,7 +86,7 @@ Native 使用可重建的評測設定，Dry 使用其專用 profile。記錄兩�
 | --- | --- |
 | E1 | 從乾淨 checkout 可分別安裝兩個 uv 專案，離線測試不需登入。只安裝 Drydock 不會帶入 Harbor。 |
 | E2 | 固定題單含 5 題 HumanEval 和 10 題 Terminal-Bench 2.1，完整計畫為 45 對。可縮小到單一配對，預覽不耗額度。 |
-| E3 | 用假憑證驗證容器邊界：來源唯讀、Agent 以非 root 帳號執行且無法升權、憑證只在 Agent 階段存在、Agent 階段連不到 allowed_hosts 以外的主機（含設定封包 mark 與偽造 SNI）、驗收前已結束 Agent 程序並清空 verifier 目錄、verifier 讀不到憑證，且映像、一般可寫層、Harbor 掛入的 Host 目錄及輸出無殘留。成功、失敗、逾時、取消均可清理。 |
+| E3 | 每份 Runtime 以假憑證跑一次邊界檢查並記錄：Agent 無法升權、連不到 allowed_hosts 以外的主機（含設定封包 mark 與偽造 SNI）、刻意外洩的假值會被抓到、成功、失敗、逾時、取消後都能清理且映像與可寫層無殘留。每輪核對非 root、`no-new-privileges`、allowlist、tmpfs 家目錄、沒有 bind mount，驗收前已結束 Agent 程序並刪除家目錄，Harbor 複製出的 trial 目錄無憑證。 |
 | E4 | 三家各記錄 Native 與 Dry 的登入、更新與再次啟動結果。無法安全登入者明列受阻原因，不進行該家的模型測試。 |
 | E5 | 至少一個支援的 harness 完成真實 Terminal-Bench 配對與 HumanEval 配對，原題驗收可讀取產物，兩邊都取得時間及用量或明確的缺值原因。 |
 | E6 | 固定輸入涵蓋省時、退步、零分母、部分缺值、單邊失敗、逾時與快取。可從 SQLite 離線重算相同報告，且不顯示密鑰或完整聊天內容。 |

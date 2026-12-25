@@ -109,12 +109,11 @@ result = await trial.run()
 - `cli_version` 仍列在兩模式比對的 `PARITY_FIELDS`，用來保證兩邊使用同一個 CLI，不代表支援判斷。Drydock 在派工時的其他檢查（例如 agy Web hook）照常生效，失敗依實際結果記錄。
 - Codex 另在 `backends/codex.py` 的 `check_mode` 檢查實際生效的 sandbox 絕對值，不只比較兩邊是否相同。計時外，兩模式各以自己的 `CODEX_HOME`、cwd 與參數（Dry 含 Drydock 加的 `-c` 設定）啟動 `codex app-server`，讀 `config/read`（帶 `includeLayers`）與 `thread/start` 回報的 sandbox，作法同 [workspace_access.py](../../src/drydock_agents/adapters/codex/workspace_access.py) 的 `_baseline`。sandbox 不是 full access 回報 `<mode>:sandbox_unexpected`，讀不到回報 `<mode>:sandbox_unknown`，載入題目目錄的 `.codex/` 設定層回報 `<mode>:project_config_loaded`，`web_search` 不是 disabled 回報 `<mode>:web_search_enabled`。0.179.0 的實際回傳字串先記錄再寫入檢查。這是派工前的預檢，不是該次 `exec` 的直接證據。
 
-- Agent 階段的命令讀得到憑證是已接受的限制，不列為放行條件。以下五項皆通過才放行，任一項未通過回傳 `blocked:credential_isolation`：
-  1. Agent 以非 root 帳號執行，容器帶 `no-new-privileges`，未加 capability。以假資料確認該帳號無法替封包設定 gost 的 mark、無法用偽造 SNI 連到白名單外的 IP。
-  2. 憑證只在 Agent 階段放在私有 tmpfs。Agent 結束後先結束該帳號所有程序，移除憑證與副本，清空 verifier 目錄，才開始驗收。
-  3. Agent 階段為 `network_mode = "allowlist"`。`allowed_hosts` 是該家 harness 的主機清單加上題目說明需要的主機，皆為精確主機名稱。harness 主機清單依 CLI 版本實測後固定在 evaluation 設定中，並納入設定指紋。v1 題目的說明都不需要網路，所以 Agent 階段只有 harness 主機。
-  4. verifier 取得不到憑證。驗收階段沿用原題 `task.toml` 的網路設定。
-  5. 以唯一假值走相同執行路徑，確認未列主機連不到，且映像、一般可寫層、Harbor 掛入的 verifier、agent 與 artifacts 三個 Host 目錄、日誌、產物與報告都沒有殘留。DNS 夾帶是已接受的殘餘風險，不列入此項。
+- Agent 階段的命令讀得到憑證是已接受的限制，不列為放行條件。原題的 verifier 是固定腳本，不會讀憑證；驗收前的處理是防 Agent 留下的程序與副本。放行分兩層，任一項未通過回傳 `blocked:credential_isolation`：
+  1. 一次性邊界檢查：該 Runtime 與平台已以假憑證通過並記錄 [一次性證明](SYSTEM_DESIGN.md#每輪的安全檢查)（升權、封包 mark、偽造 SNI、未列主機、隔離反例、故障後清理、映像與可寫層殘留）。沒有紀錄或紀錄與目前 Runtime digest、Harbor 版本、安全設定不符時不放行。
+  2. 每輪設定：`docker inspect` 核對 agent 帳號非 root、`no-new-privileges`、無 capability、`network_mode = "allowlist"`、`/home/agent` 為 tmpfs、沒有 bind mount、image 掛載 RW=false。`allowed_hosts` 是該家 harness 的主機清單加上題目說明需要的主機，皆為精確主機名稱；harness 主機清單依 CLI 版本實測後固定在 evaluation 設定中，並納入設定指紋。v1 題目的說明都不需要網路，所以 Agent 階段只有 harness 主機。
+  3. 每輪驗收前：結束 agent 帳號的所有程序並刪除 `/home/agent`，確認沒有該帳號的程序才開始驗收。驗收階段沿用原題 `task.toml` 的網路設定。
+  4. 每輪結束後：掃描 Harbor 複製到 Host 的 trial 目錄（含 verifier、agent 與 artifacts）與本地紀錄，不得有憑證內容。DNS 夾帶是已接受的殘餘風險，不列入檢查。
 - `init` 以獨占租約將單家 staging 目錄可寫掛入可信 Login Container。移除該容器並在新容器驗證成功後才切換有效 profile，失敗保留原資料。Trial 的專用來源唯讀。若需更新，只能在經驗證的私有 tmpfs 操作，禁止同步回 Host。在無題目的可信環境依序驗證兩模式登入、更新與新容器再次登入。無法辨識訂閱、來源失效、可能回退 API 或缺乏隔離證據時不送模型。不得將 token 放入 argv、Docker 設定、映像或正式紀錄。
 - 若隔離需要新增容器，納入峰值。原題工具語意或權限受影響時停止。現有 PoC 未證明任何一家能滿足此條件。只有針對該家驗證通過後才能啟用 live。
 

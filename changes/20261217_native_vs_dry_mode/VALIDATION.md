@@ -75,7 +75,7 @@ Harbor 內建的 Codex agent 以 `--dangerously-bypass-approvals-and-sandbox` �
 **Harbor 事實**（0.29.0）。
 
 - 內建 Codex agent 以 `--dangerously-bypass-approvals-and-sandbox --skip-git-repo-check` 執行（`agents/installed/codex.py:2296-2297`）。
-- Trial 把 verifier、agent、artifacts 三個 Host 目錄可寫掛入 agent 容器（`trial/trial.py:2109-2142`）。
+- Trial 定義了 verifier、agent、artifacts 三個輸出目錄的綁定（`trial/trial.py:2109-2142`），但只在 `auto_mounting=True` 時才綁定到 Host，預設關閉（`environments/base.py:314-340`）。2026-12-24 Docker 驗收確認預設情況下 agent 容器沒有 bind mount，輸出改為事後複製。審查時曾誤判為預設綁定，已更正。
 - 白名單 sidecar 與 agent 容器共用網路（`environments/docker/docker.py:542`）。nftables 放行帶 mark `114514` 的封包、本機位址、`resolv.conf` 的 DNS 與 ICMP，其他 TCP 轉給 gost 依 SNI 比對白名單，其他非 TCP 拒絕（`harbor-docker-egress-control-sidecar/bin/network-policy:62-82`）。root 程序持有 `CAP_NET_RAW` 時可能自行設定 mark，因此改用非 root 帳號並加 `no-new-privileges`。gost 放行後連往 SNI 主機名稱還是原始 IP 尚未確認。
 - Task 設定支援 `[agent] user`（`models/task/config.py:345`）。
 

@@ -167,10 +167,13 @@ harness 在容器內更新 token 時，新 token 隨容器丟棄，不寫回 Hos
 | Agent 帳號 | 三家兩模式都以同一個非 root 的 agent 帳號執行（Harbor `[agent] user`），容器加 `no-new-privileges`，讓 sudo、setuid 與帶 capability 的執行檔無法升權。題目目錄在 Agent 階段前改為該帳號擁有。維持 Docker 預設 seccomp，不加 capability。v1 十題 Terminal-Bench 的產物都在 `/app`，說明、映像與測試皆不需要 root，也不檢查檔案擁有者。官方以 root 執行，報告註明通過率可能因此與官方排行榜不同。 |
 | 執行及評分 | Agent 執行期間，模型的命令與 CLI 同一身分，讀得到憑證。這是已接受的限制，Harbor 也相同（[#4838](https://github.com/harbor-framework/harbor/issues/4838)）。外洩防線是網路：Agent 階段使用 `network_mode = "allowlist"`，`allowed_hosts` 只列該家 harness 必要主機與題目說明需要的主機，一律用精確主機名稱，不用涵蓋共用雲端服務的萬用字元。主機清單未經實測固定前，只准執行假憑證測試。 |
 | 白名單的範圍 | Harbor 的 sidecar 與 agent 容器共用網路環境：TCP 一律轉給 gost 代理，依 SNI 或 HTTP Host 比對白名單；放行本機位址、`resolv.conf` 的 DNS、ICMP，以及帶 gost mark 的封包；其他非 TCP 拒絕。非 root 帳號無法替封包設定 mark。DNS 仍可夾帶資料，這是已接受的殘餘風險，評測後撤銷登入以限縮影響。sidecar 計入容器峰值。 |
-| 驗收前 | Agent 結束後，先結束 agent 帳號的所有程序，移除憑證與其副本，清空 verifier 目錄，再依原題網路設定執行驗收。Harbor 會把 verifier、agent 與 artifacts 三個 Host 目錄可寫掛入 agent 容器，殘留檢查須涵蓋這三處。 |
+| 驗收前 | Harbor 在同一個容器內執行原題的 `tests/test.sh`，再把 `/logs` 複製到 Host 的 trial 目錄讀取 reward。`test.sh` 是原題的固定腳本，不會讀憑證；會讀憑證的只有 Agent。要防的是 Agent 留下的東西：仍在執行的背景程序（驗收階段沿用原題網路設定，不再受白名單限制），以及複製到 `/app` 或 `/logs` 的憑證副本（會隨 Harbor 複製進 Host 的結果）。因此 Agent 結束後先結束 agent 帳號的所有程序並刪除 `/home/agent`，才開始驗收。複製回 Host 的內容只留必要結果：`agent.exclude_logs = ["*"]` 不帶回 `/logs/agent`，`verifier.include_logs` 只留 `reward.txt`、`reward.json`、`ctrf.json`，題目不宣告 artifacts。Harbor 自己寫的 `result.json`、`exception.txt`、`trial.log` 在 agent 命令失敗時會含 agent 的 stdout/stderr，因此結束後掃描整個 trial 目錄（篩選後只剩幾個小檔案）。Harbor 只在 `auto_mounting=True` 時把輸出目錄綁定到 Host，預設關閉；評測不開啟，agent 容器不得有任何 bind mount。 |
 | 清理與更新 | 回收子程序、移除容器與臨時資源，再檢查殘留。處理成功、失敗、逾時、取消與異常退出後的恢復。禁止把容器變更自動寫回 Host。若 refresh 使舊登入失效，停用該來源並要求重新授權。評測結束後撤銷該次評測登入。 |
 
-[Docker stop 後仍可保留可寫層](https://docs.docker.com/reference/cli/docker/container/run/#clean-up---rm)。[Docker commit](https://docs.docker.com/reference/cli/docker/container/commit/) 排除掛載內容，但無法保護已複製到普通檔案層的副本。驗收使用唯一假憑證檢查映像、一般可寫層、日誌、快取、報告與產物。不得靠正式題目來驗證真實憑證是否會外洩。
+**每輪做的事與一次性證明**。上表的條件分兩種落實方式，避免每輪重複證明同一件事：
+
+- 每輪：以設定落實並用 `docker inspect` 核對，不另跑探測。執行前只核對各 CLI `--version` 等於版本清單，Runtime 以 digest 記錄在結果中，不逐檔比對 repo 與 Runtime 的內容；修改 sandbox 檔案後由使用者重建 Runtime。非 root agent 帳號、`no-new-privileges`、不加 capability、allowlist 網路、`/home/agent` 為 tmpfs、沒有 bind mount、Task 與 Runtime digest、image 掛載 RW=false。驗收前結束 agent 程序並刪除 `/home/agent`。結束後由 Harbor 移除容器，再掃描 Host 的 trial 目錄。容器與 sidecar 以標籤追蹤，異常結束後由 `--recover` 移除。
+- 一次性：每份 Runtime 與平台以假憑證跑一次邊界檢查，通過並記錄後，才允許該 Runtime 執行 live。內容為 sudo 與 setuid 無法升權、無法設定封包 mark、偽造 SNI 與未列主機連不到、刻意外洩的假值會被抓到（隔離反例），以及錯誤、逾時、取消後的清理與殘留。[Docker stop 後仍可保留可寫層](https://docs.docker.com/reference/cli/docker/container/run/#clean-up---rm)，所以這次檢查另掃描映像、一般可寫層與日誌。不得靠正式題目來驗證真實憑證是否會外洩。Runtime、Harbor、Docker 或安全設定改變時重跑。
 
 ## 計算口徑
 
@@ -197,3 +200,5 @@ harness 在容器內更新 token 時，新 token 隨容器丟棄，不寫回 Hos
 Ctrl+C 停止新派工，取消未啟動的準備工作。已開始的任務依原時限完成，接著驗收、保存並回收。異常退出先盤點殘留資源。無法判定是否已送出的工作記為 unknown，不自動重送。明確重跑追加嘗試，只在附錄呈現。詳見 [LLD 的識別與恢復](LLD.md#識別與恢復)。
 
 只留重建報告與判定可比性所需的設定、原始量測、分數及原因碼。禁止保存登入資料、提示全文、對話、完整環境、工具輸出及未過濾的例外。Harbor 暫存與日誌須在真實登入前通過殘留檢查。
+
+Harbor 的 trial 目錄是暫存區：成功的 trial 讀出結果、掃描後刪除。失敗的 trial 在掃描確認沒有憑證後保留，放在 evaluation 的私有狀態目錄（`0700`），資料庫記下路徑，供除錯使用；其中的 `exception.txt`、`trial.log` 可能含 agent 的輸出，只供本機查看，不納入報告或匯出。保留的目錄不作為進度判斷依據，可隨時手動刪除。掃描未通過時一律刪除並記為 `blocked:credential_isolation`。
