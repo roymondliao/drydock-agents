@@ -2,7 +2,7 @@
 id: TASK-004
 title: Claude Code 端到端首對（S1）
 status: todo
-depends_on: [TASK-003]
+depends_on: [TASK-003, TASK-010]
 ---
 
 # TASK-004 Claude Code 端到端首對（S1）

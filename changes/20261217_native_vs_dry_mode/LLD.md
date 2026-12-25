@@ -13,7 +13,8 @@
 | [TASK-001](TASK-001-offline.md) | 無 | 離線執行 Native 與 Dry 替身，JSON 重建單對報告 | E1、E6 |
 | [TASK-002](TASK-002-plan.md) | TASK-001 | 以凍結題單預覽 90 筆或單一配對 | E2 |
 | [TASK-003](TASK-003-terminal.md) | TASK-002 | 在 Harbor 跑完一對無密鑰的 Terminal-Bench，看到原題分數與清理結果 | E3、E9 |
-| [TASK-004](TASK-004-claude.md) | TASK-003 | S1：Claude Code 在 `polyglot-c-py` 從登入、真實配對、原題驗收到報告一列 | E3、E4、E5 |
+| [TASK-010](TASK-010-tests-ci.md) | TASK-003 | evaluation 自己的 `tests/`（pytest）、CI 測試 job，執行資料統一到 `evaluation/.eval-run/` | E1 |
+| [TASK-004](TASK-004-claude.md) | TASK-010 | S1：Claude Code 在 `polyglot-c-py` 從登入、真實配對、原題驗收到報告一列 | E3、E4、E5 |
 | [TASK-005](TASK-005-codex.md) | TASK-004 | S2：Codex 接上同一條路徑，報告新增一列 | E3、E4、E5 |
 | [TASK-006](TASK-006-agy.md) | TASK-004 | S3：agy 接上同一條路徑，或記錄登入不可攜的受阻原因 | E3、E4、E5 |
 | [TASK-007](TASK-007-schedule.md) | TASK-004 | S4：擴大到十題 Terminal-Bench，雙槽補位、中斷與續跑，部分報告可重建 | E7、E10 |
@@ -119,7 +120,7 @@ result = await trial.run()
 
 ## 雙槽與持久化
 
-`store.py` 以 Python `sqlite3` 管理 `~/.drydock-eval/results/evaluation.db`。同一主機評測帳號的所有程序共用。檔案與父目錄限本人存取，啟用外鍵、明確 schema 版本與有界鎖等待。資料庫忙碌或寫入失敗時停止新派工，禁止繞過租約直接呼叫模型。舊版 JSON 結果保留為歷史紀錄，不推斷為新批次的可續跑狀態。
+`store.py` 以 Python `sqlite3` 管理 `evaluation/.eval-run/evaluation.db`，目錄配置見 [結果保存與重跑](SYSTEM_DESIGN.md#結果保存與重跑)。同一 checkout 的所有程序共用；跨 checkout 的 Docker 占用由預約前查詢 evaluation 標籤的容器擋下。檔案與父目錄限本人存取，啟用外鍵、明確 schema 版本與有界鎖等待。資料庫忙碌或寫入失敗時停止新派工，禁止繞過租約直接呼叫模型。舊版 JSON 結果保留為歷史紀錄，不推斷為新批次的可續跑狀態。
 
 | 資料 | 必要欄位與約束 |
 | --- | --- |

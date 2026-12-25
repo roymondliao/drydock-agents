@@ -129,12 +129,12 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 
 ### 容器內的 profile
 
-三種資料分開放：
+以下三種資料分開放。執行結果另放在 evaluation 的執行目錄，見 [結果保存與重跑](#結果保存與重跑)。
 
 | 資料 | 位置 | 內容 |
 | --- | --- | --- |
 | 設定範本 | evaluation repo，納入版控 | 各家共用的原生設定，例如 Codex 的 `config.toml`：sandbox 與核准設定、`web_search`、模型、effort、關閉自動更新。不含秘密，雜湊納入設定指紋 |
-| 評測登入 | Host `~/.drydock-eval/<backend>/` | 只有 `init` 產生的登入資料，以唯讀方式提供給 trial，不寫回 |
+| 評測登入 | Host `~/.drydock-eval/<backend>/` | 只有 `init` 產生的登入資料，以唯讀方式提供給 trial，不寫回。此目錄不放結果或日誌 |
 | 執行時 profile | trial 容器內 | 設定範本、登入資料副本，以及 harness 寫入的 session 與日誌，隨容器丟棄 |
 
 Native 與 Dry 是不同 trial、不同容器，各自只建立該模式的目錄。以下路徑都在容器內，`/home/agent` 是容器內 agent 帳號的家目錄。以 Codex 為例，Native 用原生預設的 `/home/agent/.codex/`，Dry 用 `/home/agent/.drydock-agents/codex/`，由 Drydock 設定 `CODEX_HOME`。Claude Code 與 agy 依各自的原生位置與 [profiles.py](../../src/drydock_agents/core/profiles.py) 的對應目錄，細節在 TASK-004（Claude Code）、TASK-006（agy）實測。兩邊設定由同一份範本產生，登入資料從同一個唯讀來源複製。
@@ -195,10 +195,22 @@ harness 在容器內更新 token 時，新 token 隨容器丟棄，不寫回 Hos
 
 ## 結果保存與重跑
 
-`~/.drydock-eval/results/evaluation.db` 是唯一狀態來源。由生命週期 callback 交易式更新進度、量測和租約。每筆結束即保存，進度及部分報告隨時從資料庫重建。Markdown、CSV 和 JSON 只作匯出，不依靠報告或檔案存在與否推斷是否已派工。
+執行資料都放在 `evaluation/.eval-run/`（權限 `0700`，列入 `evaluation/.gitignore`），與只放登入資料的 `~/.drydock-eval/` 分開：
+
+| 路徑 | 內容 |
+| --- | --- |
+| `evaluation.db` | SQLite，唯一狀態來源 |
+| `leases/` | 租約 |
+| `trials/` | Harbor 的 `trials_dir`，暫存 |
+| `retained-trials/` | 掃描通過後保留的失敗 trial |
+| `boundary/` | 一次性邊界檢查紀錄 |
+
+放在 evaluation 專案內，跟著該專案的程式與設定走，根專案不需要知道它。結果跟著 checkout 走，刪除 worktree 前先匯出需要的報告。租約只存在該 checkout，因此預約前另查 Docker 是否有任何 checkout 留下、帶 evaluation 標籤的容器，有則不派工，避免兩個 checkout 同時占用 Docker。
+
+`evaluation.db` 是唯一狀態來源。由生命週期 callback 交易式更新進度、量測和租約。每筆結束即保存，進度及部分報告隨時從資料庫重建。Markdown、CSV 和 JSON 只作匯出，不依靠報告或檔案存在與否推斷是否已派工。
 
 Ctrl+C 停止新派工，取消未啟動的準備工作。已開始的任務依原時限完成，接著驗收、保存並回收。異常退出先盤點殘留資源。無法判定是否已送出的工作記為 unknown，不自動重送。明確重跑追加嘗試，只在附錄呈現。詳見 [LLD 的識別與恢復](LLD.md#識別與恢復)。
 
 只留重建報告與判定可比性所需的設定、原始量測、分數及原因碼。禁止保存登入資料、提示全文、對話、完整環境、工具輸出及未過濾的例外。Harbor 暫存與日誌須在真實登入前通過殘留檢查。
 
-Harbor 的 trial 目錄是暫存區：成功的 trial 讀出結果、掃描後刪除。失敗的 trial 在掃描確認沒有憑證後保留，放在 evaluation 的私有狀態目錄（`0700`），資料庫記下路徑，供除錯使用；其中的 `exception.txt`、`trial.log` 可能含 agent 的輸出，只供本機查看，不納入報告或匯出。保留的目錄不作為進度判斷依據，可隨時手動刪除。掃描未通過時一律刪除並記為 `blocked:credential_isolation`。
+Harbor 的 trial 目錄是暫存區：成功的 trial 讀出結果、掃描後刪除。失敗的 trial 在掃描確認沒有憑證後保留，放在 `evaluation/.eval-run/retained-trials/`，資料庫記下路徑，供除錯使用；其中的 `exception.txt`、`trial.log` 可能含 agent 的輸出，只供本機查看，不納入報告或匯出。保留的目錄不作為進度判斷依據，可隨時手動刪除。掃描未通過時一律刪除並記為 `blocked:credential_isolation`。
