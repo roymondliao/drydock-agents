@@ -213,4 +213,4 @@ Ctrl+C 停止新派工，取消未啟動的準備工作。已開始的任務依�
 
 只留重建報告與判定可比性所需的設定、原始量測、分數及原因碼。禁止保存登入資料、提示全文、對話、完整環境、工具輸出及未過濾的例外。Harbor 暫存與日誌須在真實登入前通過殘留檢查。
 
-Harbor 的 trial 目錄是暫存區：成功的 trial 讀出結果、掃描後刪除。失敗的 trial 在掃描確認沒有憑證後保留，放在 `evaluation/.eval-run/retained-trials/`，資料庫記下路徑，供除錯使用；其中的 `exception.txt`、`trial.log` 可能含 agent 的輸出，只供本機查看，不納入報告或匯出。保留的目錄不作為進度判斷依據，可隨時手動刪除。掃描未通過時一律刪除並記為 `blocked:credential_isolation`。
+Harbor 的 trial 目錄是暫存區：驗收正常完成的 trial（不論 reward 是 1、0 或部分分數）讀出結果、掃描後刪除；答錯是模型的結果，不是框架的問題，分數已記在資料庫。執行出問題的 trial（Harbor 例外、agent 出錯或逾時、取消、驗收未產生 reward）在掃描確認沒有憑證後保留，放在 `evaluation/.eval-run/retained-trials/`，資料庫記下路徑，供除錯使用；其中的 `exception.txt`、`trial.log` 可能含 agent 的輸出，只供本機查看，不納入報告或匯出。保留的目錄不作為進度判斷依據，可隨時手動刪除。掃描未通過時一律刪除並記為 `blocked:credential_isolation`。

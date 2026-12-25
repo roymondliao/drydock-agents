@@ -13,7 +13,7 @@ depends_on: [TASK-003]
 
 [TASK-003](TASK-003-terminal.md)。evaluation 是 monorepo 內獨立的 uv 專案，依賴 Harbor，不能放進根目錄的 `tests/`：根專案的環境沒有 Harbor，而且只安裝 Drydock 時不能帶入 Harbor（E1）。目前 evaluation 的測試散在 `checks/` 與專案根目錄的 `smoke.py`、`smoke_harness.py`，也沒有在 CI 上執行。執行資料則散在 `.smoke-leases/` 與 `results/`。本任務把測試整理成 evaluation 自己的 `tests/`，改用 pytest 執行，在 CI 新增 evaluation 的測試 job，並把執行資料統一到 `evaluation/.eval-run/`。排在 S1（[TASK-004](TASK-004-claude.md)）之前，之後各任務的測試直接寫在新位置。
 
-只搬位置、接上 CI 與加上跨 checkout 的 Docker 檢查，不改測試內容與其他行為。
+只搬位置、接上 CI、加上跨 checkout 的 Docker 檢查，並把失敗 trial 的保留範圍縮小為執行出問題者，其餘測試內容與行為不變。
 
 ## 實作範圍
 
@@ -39,6 +39,7 @@ depends_on: [TASK-003]
   - 現有 JSON 批次資料由 `results/<campaign>/` 移到 `.eval-run/results/<campaign>/`，之後由 SQLite `evaluation.db` 取代。
   - 路徑由同一個常數取得，測試可指向暫存目錄。`evaluation/.gitignore` 改為忽略 `/.eval-run/`，移除 `/.smoke-leases/` 與 `/results/`。
   - `~/.drydock-eval/` 只放登入資料，程式不得在該處寫入結果、日誌或租約。
+- 保留範圍改為只留執行出問題的 trial：Harbor 例外、agent 出錯或逾時、取消、驗收未產生 reward。驗收正常完成者不論 reward 是 1、0 或部分分數，都在掃描後刪除。
 - 預約前查詢 Docker 是否有帶 evaluation 標籤的容器（不論來自哪個 checkout），有則回報 `Capacity unavailable or cleanup pending`，不派工。
 - 同步更新 `evaluation/README.md`、[LLD 的測試慣例](LLD.md#派工與交接)，以及 TASK-004 至 009 的測試指令。
 
@@ -48,7 +49,8 @@ depends_on: [TASK-003]
 - 根目錄 `uv run pytest -q` 的收集數與搬移前相同，不包含 `evaluation/tests/`。
 - `checks/`、`smoke.py`、`smoke_harness.py` 已不存在，repo 內沒有殘留引用。
 - 程式與文件不再引用 `.smoke-leases/`、`results/<campaign>/` 或 `~/.drydock-eval/results/`。離線測試涵蓋：已有帶 evaluation 標籤的容器時不派工。
-- Docker 重播一次 `polyglot-c-py` 接線配對與 error 反例，暫存與保留目錄出現在 `.eval-run/` 下，`--recover` 正常。
+- 離線測試涵蓋保留判斷：reward 1、reward 0、部分分數皆不保留；Harbor 例外、逾時、取消、缺 reward 皆保留。
+- Docker 重播一次 `polyglot-c-py` 接線配對、替身配對（reward 0）與 error 反例：前兩者不保留，error 反例保留在 `.eval-run/retained-trials/`，`--recover` 正常。
 - pre-commit 通過。CI 的 evaluation job 在 PR 上實際執行通過（需 push 後才能驗證，未 push 前列為待驗）。
 
 ```sh
