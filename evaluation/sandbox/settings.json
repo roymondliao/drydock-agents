@@ -1,0 +1,11 @@
+{
+  "claude": {
+    "settings.json": "{\"env\":{\"DISABLE_AUTOUPDATER\":\"1\"}}"
+  },
+  "codex": {
+    "config.toml": "sandbox_mode = \"danger-full-access\"\napproval_policy = \"never\"\nweb_search = \"disabled\"\ncheck_for_update_on_startup = false\n"
+  },
+  "agy": {
+    ".gemini/antigravity-cli/settings.json": "{\"autoUpdate\":false}"
+  }
+}

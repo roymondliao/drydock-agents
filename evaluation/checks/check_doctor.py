@@ -104,10 +104,19 @@ class DoctorTest(unittest.TestCase):
         ok = _pair(
             "0.174.1",
             "chatgpt_subscription",
+            sandbox="danger-full-access",
+            project_config_loaded=False,
+            web_search="disabled",
             readonly_auth_source=True,
             private_tmpfs_refresh=True,
         )
-        self.assertTrue(run_doctor("codex", ok).allowed)
+        dry = replace(ok.dry, drydock_backend=_entry("0.174.1", workspace_access=False))
+        self.assertTrue(run_doctor("codex", PairEvidence(ok.native, dry)).allowed)
+        unsafe = replace(dry, extras={**dry.extras, "sandbox": "workspace-write"})
+        self.assertIn(
+            "dry:sandbox_unexpected",
+            run_doctor("codex", PairEvidence(ok.native, unsafe)).reasons,
+        )
         bad = _pair(
             "0.173.0",
             "oauth",

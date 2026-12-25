@@ -1,3 +1,4 @@
 /jobs/
 /results/
 /.env
+/.smoke-leases/

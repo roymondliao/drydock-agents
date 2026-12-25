@@ -169,7 +169,7 @@ def verify(
 def execute(source: Path, row: dict, mode: str, digest: str) -> dict:
     """Run the fixed delivery double, then verify in a separate container."""
     from .manifest import load_manifest
-    from .terminal import docker, verify_identity
+    from .terminal import docker
     from tempfile import TemporaryDirectory
 
     problem = load_problem(source, load_manifest(), row)
@@ -223,10 +223,13 @@ def execute(source: Path, row: dict, mode: str, digest: str) -> dict:
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             check=True,
-            timeout=row["timeout_s"],
+            timeout=900,
         )
         data = json.loads(proc.stdout)
-        if verify_identity(data["container_id"], digest) != cid:
+        if (
+            data["container_id"] != cid[:12]
+            or docker("inspect", "--format", "{{.Image}}", cid) != digest
+        ):
             raise RuntimeError("Container mismatch")
         with TemporaryDirectory() as tmp:
             docker("cp", cid + ":/app/completion.py", tmp)
@@ -256,7 +259,7 @@ def execute(source: Path, row: dict, mode: str, digest: str) -> dict:
         problem,
         completion,
         "python@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7",
-        row["verifier_s"],
+        10,
     )
     if result.status not in ("passed", "failed") or not result.cleaned:
         raise RuntimeError("Verifier unavailable")

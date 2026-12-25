@@ -1,6 +1,16 @@
 from typing import Any
 from ..doctor import ModeEvidence, NormalizedUsage, finalize_usage
 
+DRY_WORKTREE = True
+NATIVE_FORMAT = "jsonl"
+
+
+def native_argv(model: str | None) -> list[str]:
+    args = ["agy", "--output-format", "stream-json"]
+    if model:
+        args.append("--model=" + model)
+    return args
+
 
 def check_mode(m: ModeEvidence) -> list[str]:
     reasons: list[str] = []

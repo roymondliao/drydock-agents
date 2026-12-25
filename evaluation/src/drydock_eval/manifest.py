@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 MANIFEST_SCHEMA = 1
-MANIFEST_SHA256 = "ebbd292f29204efbc81258996ebee6e0ec3c2bb5126ea1ed02d216aa5b39a1f0"
+MANIFEST_SHA256 = "b7f9e22e59cad61eebd46027b2add677ff750fc2d305c272ba11d3ea54789760"
 MANIFEST_PATH = Path(__file__).resolve().parents[2] / "manifests" / "v1.json"
 SUITES: tuple[str, ...] = ("terminal", "humaneval")
 _REQUIRED_STR_FIELDS: tuple[str, ...] = (

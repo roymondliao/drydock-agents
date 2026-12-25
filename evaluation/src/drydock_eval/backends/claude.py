@@ -6,6 +6,16 @@ from ..doctor import (
     finalize_usage,
 )
 
+DRY_WORKTREE = True
+NATIVE_FORMAT = "json"
+
+
+def native_argv(model: str | None) -> list[str]:
+    args = ["claude", "-p", "--output-format", "json"]
+    if model:
+        args.extend(["--model", model])
+    return args
+
 
 def check_mode(m: ModeEvidence) -> list[str]:
     reasons: list[str] = []

@@ -6,9 +6,28 @@ from ..doctor import (
     finalize_usage,
 )
 
+DRY_WORKTREE = False
+NATIVE_FORMAT = "jsonl"
+
+
+def native_argv(model: str | None) -> list[str]:
+    args = ["codex", "exec", "--skip-git-repo-check", "--json"]
+    if model:
+        args.extend(["--model", model])
+    return [*args, "-"]
+
 
 def check_mode(m: ModeEvidence) -> list[str]:
     reasons: list[str] = []
+    sandbox = m.extras.get("sandbox")
+    if not sandbox:
+        reasons.append("sandbox_unknown")
+    elif sandbox != "danger-full-access":
+        reasons.append("sandbox_unexpected")
+    if m.extras.get("project_config_loaded") is not False:
+        reasons.append("project_config_loaded")
+    if m.extras.get("web_search") != "disabled":
+        reasons.append("web_search_enabled")
     if m.auth_kind != "chatgpt_subscription":
         reasons.append("invalid_auth_kind")
     if not m.extras.get("readonly_auth_source", False):

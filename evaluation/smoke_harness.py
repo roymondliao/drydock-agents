@@ -19,7 +19,7 @@ if "--add-dir" in sys.argv:
     assert Path(os.environ["CLAUDE_CONFIG_DIR"]) == root / ".drydock-agents/claude"
     assert "--safe-mode" in sys.argv
     payload = json.load(sys.stdin)
-    assert str(task) in payload["context"]
+    assert str(task) in payload["task"]
     instruction = payload["task"]
 else:
     task = Path.cwd()

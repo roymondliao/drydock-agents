@@ -1,3 +1,6 @@
+from dataclasses import dataclass
+import subprocess
+import sys
 import hashlib
 import json
 import os
@@ -16,7 +19,6 @@ _CACHE_KEYS = (
     "revision",
     "source_sha256",
     "verifier_sha256",
-    "image",
     "platform",
 )
 
@@ -135,3 +137,159 @@ def prepare_task(
     shutil.copytree(source, dest, symlinks=False)
     (dest / "task.toml").write_text(updated, encoding="utf-8")
     return dest
+
+
+SANDBOX = Path(__file__).resolve().parents[2] / "sandbox"
+MOUNT = "/opt/drydock-eval"
+INPUTS = (
+    "Dockerfile",
+    "versions.json",
+    "install.sh",
+    "measure.py",
+    "boundary.py",
+    "settings.json",
+)
+
+
+@dataclass(frozen=True)
+class RuntimeSpec:
+    platform: str
+    versions: dict[str, Any]
+    key: str
+
+    @classmethod
+    def read(cls, platform: str, wheel: Path, root: Path = SANDBOX):
+        if platform not in ("linux/amd64", "linux/arm64"):
+            raise ValueError("runtime_incompatible")
+        versions = json.loads((root / "versions.json").read_bytes())
+        digest = hashlib.sha256(f"{platform}:glibc".encode())
+        for path in [
+            wheel,
+            wheel.with_name("requirements.txt"),
+            *(root / name for name in INPUTS),
+        ]:
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("unsafe runtime input")
+            digest.update(
+                path.name.encode() + hashlib.sha256(path.read_bytes()).digest()
+            )
+        return cls(platform, versions, digest.hexdigest())
+
+
+@dataclass(frozen=True)
+class PreparedTask:
+    path: Path
+    digest: str
+    image: str
+    platform: str
+    workdir: str
+    environment: dict[str, Any]
+    verifier: dict[str, Any]
+    timeout: float
+    peak: int
+
+
+def prepare_terminal(
+    row, source: Path, dest: Path, image: str, label: str, wiring: bool = False
+) -> PreparedTask:
+    from harbor.publisher.packager import Packager
+
+    if row.get("peak") != 2 or type(row["peak"]) is not int:
+        raise ValueError("unknown or unsafe peak")
+    verify_task_source(row, source)
+    digest = "sha256:" + Packager.compute_content_hash(source)[0]
+    if digest != row["revision"]:
+        raise ValueError("Harbor task digest mismatch")
+    path = prepare_task(row, source, dest, validate_image_ref(image))
+    config = path / "task.toml"
+    original = config.read_text()
+    task = tomllib.loads(original)
+    env = task["environment"]
+    if env.get("gpus") or env.get("mcp_servers") or task.get("steps"):
+        raise ValueError("unsupported services")
+    if any(env[k] <= 0 for k in ("cpus", "memory_mb", "storage_mb")):
+        raise ValueError("unknown resources")
+    policy = (
+        'user = "agent"\nnetwork_mode = "allowlist"\nallowed_hosts = ["example.com"]'
+    )
+    if wiring:
+        # A distinct, unscored control. Never report this verifier as the benchmark.
+        path = dest.parent / "wiring"
+        path.mkdir()
+        (path / "environment").mkdir()
+        (path / "environment/Dockerfile").write_text(f"FROM {image}\n")
+        (path / "instruction.md").write_text("Write the delivery marker.")
+        (path / "tests").mkdir()
+        test = path / "tests/test.sh"
+        test.write_text(
+            '#!/bin/sh\nset -eu\ntest "$(cat /app/.delivery-marker)" = fixture\n'
+            'test -z "$(ls -A /home/agent)"\necho 1 > /logs/verifier/reward.txt\n'
+        )
+        test.chmod(0o755)
+        config = path / "task.toml"
+        original = original.replace(task["task"]["name"], "evaluation/wiring")
+        task = tomllib.loads(original)
+        policy = 'user = "agent"\nnetwork_mode = "no-network"'
+    updated = original.replace("[agent]\n", f"[agent]\n{policy}\n", 1)
+    task["agent"].update(tomllib.loads(policy))
+    if tomllib.loads(updated) != task:
+        raise ValueError("unexpected task diff")
+    config.write_text(updated)
+    overlay = path / "environment/docker-compose.yaml"
+    with overlay.open("x") as stream:
+        json.dump(
+            {
+                "services": {
+                    "main": {
+                        "platform": row["platform"],
+                        "init": True,
+                        "labels": {"drydock.smoke": label},
+                        "security_opt": ["no-new-privileges:true"],
+                        "tmpfs": [
+                            "/home/agent:rw,exec,nosuid,nodev,uid=21001,gid=21001,mode=0700"
+                        ],
+                    }
+                }
+            },
+            stream,
+        )
+    if wiring:
+        digest = "wiring"
+    return PreparedTask(
+        path,
+        digest,
+        image,
+        row["platform"],
+        "/app",
+        env,
+        task["verifier"],
+        task["agent"]["timeout_sec"],
+        2,
+    )
+
+
+def build_spec(context: Path, platform: str) -> RuntimeSpec:
+    (wheel,) = context.glob("*.whl")
+    allowed = {wheel, context / "requirements.txt", context / ".gitignore"}
+    if any(
+        p not in allowed or p.is_symlink() or not p.is_file() for p in context.iterdir()
+    ):
+        raise ValueError("unexpected build context")
+    (context / ".gitignore").unlink(missing_ok=True)
+    return RuntimeSpec.read(platform, wheel)
+
+
+if __name__ == "__main__":
+    context = Path(sys.argv[2])
+    spec = build_spec(context, "linux/" + sys.argv[1])
+    for name in INPUTS:
+        shutil.copyfile(SANDBOX / name, context / name)
+    tag = "drydock-eval:" + spec.key
+    if subprocess.run(
+        ["docker", "image", "inspect", tag], capture_output=True
+    ).returncode:
+        subprocess.run(
+            ["docker", "build", "--platform", spec.platform, "-t", tag, str(context)],
+            check=True,
+        )
+    print(tag)

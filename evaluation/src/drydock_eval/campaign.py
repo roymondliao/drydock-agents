@@ -5,8 +5,6 @@ from collections import defaultdict
 from time import monotonic_ns
 from datetime import UTC, datetime
 from itertools import groupby
-from pathlib import Path
-from .capacity import reserve
 from .manifest import MANIFEST_SHA256, load_manifest
 from .measure import compute_fingerprint, Usage, TrialResult
 from .plan import expand, TrialSpec
@@ -42,6 +40,8 @@ async def run_selected(args) -> int:
         not args.source or len({t.pair_id for t in selected}) != 1
     ):
         raise StoreError("Sandbox requires a single pair and --source")
+    if kind == "sandbox" and selected[0].suite == "terminal":
+        raise StoreError("Use smoke --docker with a pinned runtime")
     with store.write_lock():
         if store.exists() != bool(args.resume or args.rerun):
             raise StoreError("Use --resume only for an existing campaign")
@@ -81,25 +81,28 @@ async def run_selected(args) -> int:
             from .terminal import docker
 
             first = selected[0]
-            if first.harness == "claude" and (
-                first.suite != "terminal" or first.ordinal == 1
-            ):
-                tag = "offline-v1" if first.suite == "terminal" else "human-v1"
+            if first.harness == "claude":
+                from .humaneval import load_problem
+
                 digests[first.suite] = docker(
-                    "image", "inspect", "--format", "{{.Id}}", "drydock-eval:" + tag
+                    "image", "inspect", "--format", "{{.Id}}", "drydock-eval:human-v1"
                 )
-                if first.suite == "terminal":
-                    from .images import verify_task_source
-
-                    verify_task_source(rows[first.suite, first.task], args.source)
-                else:
-                    from .humaneval import load_problem
-
-                    load_problem(args.source, m, rows[first.suite, first.task])
+                load_problem(args.source, m, rows[first.suite, first.task])
         order = sum(len(v) for v in history.values())
         status = 0
         active: set[str] = set()
         overlaps = defaultdict(set)
+
+        isolation = {}
+        if kind == "live":
+            from .proof import require_record, BLOCKED
+
+            for platform in {rows[t.suite, t.task]["platform"] for t in selected}:
+                try:
+                    require_record(args.runtime, platform)
+                except RuntimeError:
+                    print(BLOCKED)
+                    isolation[platform] = BLOCKED
 
         async def execute(t: TrialSpec):
             nonlocal order, status
@@ -108,15 +111,21 @@ async def run_selected(args) -> int:
             from .doctor import run_doctor
 
             if (
-                (kind == "live" and not run_doctor(t.harness).allowed)
+                (
+                    kind == "live"
+                    and (
+                        row["platform"] in isolation
+                        or not run_doctor(t.harness).allowed
+                    )
+                )
                 or kind == "sandbox"
-                and (t.harness != "claude" or t.suite == "terminal" and t.ordinal != 1)
+                and t.harness != "claude"
             ):
                 states[key] = "blocked"
                 status = 3
                 return ExecResult(
                     "blocked",
-                    reason="isolation_unverified"
+                    reason=isolation.get(row["platform"], "isolation_unverified")
                     if kind == "live"
                     else "unsupported_image",
                 )
@@ -168,20 +177,11 @@ async def run_selected(args) -> int:
             try:
                 data: dict
                 if kind == "sandbox":
-                    with reserve(
-                        Path.home() / ".drydock-eval/state/leases",
-                        t.harness,
-                        t.harness,
-                        slots=slots,
-                    ):
-                        if t.suite == "terminal":
-                            from .terminal import execute as terminal
+                    from .capacity import exclusive
+                    from .humaneval import execute as human
 
-                            data = await terminal(args.source, t.mode, digest)
-                        else:
-                            from .humaneval import execute as human
-
-                            data = human(args.source, row, t.mode, digest)
+                    with exclusive(row["peak"]):
+                        data = human(args.source, row, t.mode, digest)
                 else:
                     await asyncio.sleep(0)
                     data = dict(

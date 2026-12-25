@@ -31,23 +31,56 @@ uv run --locked python -m drydock_eval report --campaign demo
 
 ## 無憑證 Docker 驗收
 
-目前提供首題 Terminal-Bench 與 HumanEval 的假 Claude。兩邊刻意寫入無效答案，預期結果為 failed_verification。只在信任已核對的測試映像及公開題目來源時執行。建置與 Terminal-Bench 原 verifier 會連網。首題使用 amd64，本機需能執行該架構。HumanEval 的 agent 和 verifier 固定 arm64。
+從 evaluation/ 執行。Terminal-Bench 以 smoke --docker 取代舊 run --sandbox，僅啟動替身。下載、建置、TLS 探測和原題 verifier 需要網路。兩模式依題序逐一執行，分別產生新容器。每次最多有 main 和 Harbor egress sidecar。只有 image store 支援 containerd 且 Compose 支援 image mount 時才可執行。
 
 ```sh
+export LITELLM_LOCAL_MODEL_COST_MAP=True
 sources=$(mktemp -d)
 uv run --locked harbor download terminal-bench/terminal-bench-2-1@5 -o "$sources"
-git clone https://github.com/openai/human-eval.git "$sources/human-eval"
-git -C "$sources/human-eval" checkout --detach b9453e8f1865df0a0057a1383767caa400acfbcf
-bash sandbox/build.sh terminal
-docker pull --platform linux/arm64 python@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
-bash sandbox/build.sh humaneval
-export LITELLM_LOCAL_MODEL_COST_MAP=True
-DOCKER_DEFAULT_PLATFORM=linux/amd64 uv run --locked python -m drydock_eval run --campaign pilot --sandbox --suite terminal --task cancel-async-tasks --harness claude --source "$sources/terminal-bench-2-1/cancel-async-tasks"
-uv run --locked python -m drydock_eval run --campaign pilot --resume --sandbox --suite humaneval --task HumanEval/0 --harness claude --source "$sources/human-eval/data/HumanEval.jsonl.gz"
-uv run --locked python -m checks.probe_isolation
+runtime=$(bash sandbox/build.sh amd64 | tail -1)
+arm=$(bash sandbox/build.sh arm64 | tail -1)
+docker image inspect "$runtime" "$arm" --format '{{.Architecture}} {{.RepoDigests}}'
+for t in cancel-async-tasks regex-log multi-source-data-merger; do
+    uv run --locked harbor lint --ignore shared-verifier "$sources/terminal-bench-2-1/$t"
+    docker pull --platform linux/amd64 "alexgshaw/$t:20251031"
+done
+smoke_pair() {
+    uv run --locked python -m drydock_eval smoke --docker --runtime "$runtime" \
+        --task "$1" --source "$sources/terminal-bench-2-1/$1" --harness "$2" "${@:3}"
+}
+smoke_pair cancel-async-tasks claude --wiring
+smoke_pair cancel-async-tasks claude
+smoke_pair regex-log codex
+smoke_pair multi-source-data-merger agy
 ```
 
-最後一行只產生隨機假值。兩張測試映像目前均顯示同 UID 子程序能讀取唯讀掛載。`doctor --harness claude` 等預檢回傳 3，`run --live` 只記錄受阻，不接受登入資料。不可把真實認證掛入這些容器。若異常中斷，先確認 Docker 殘留與 `~/.drydock-eval/state/leases/` 的保留紀錄，未確認清理前不能自動釋放。
+建置使用固定 digest 的 uv，從 repo 根目錄的 uv.lock 匯出非開發相依套件並核對雜湊，再以 --no-deps 安裝 wheel。requirements.txt 納入 Runtime 快取鍵。官方題目採共享 verifier，因此 lint 只忽略 shared-verifier。
+
+**變更 `sandbox/` 內的 Runtime 檔案後，請重新執行上方 `bash sandbox/build.sh amd64` 或對應平台的建置命令，並使用新映像。** 預檢依 `versions.json` 核對 CLI 版本，每筆結果記錄 Runtime digest。執行時不比對 repo 檔案與映像內副本的位元組。若本機缺少題目映像，依錯誤提示執行 `docker pull --platform <platform> <image>`。
+
+**每輪檢查**。每對只預檢一次 CLI 與掛載相容性。每次 Trial 以 Harbor 設定核對 agent 帳號與階段網路政策，以 Docker 標籤取得容器 ID，透過 docker inspect 檢查 Task 映像、Runtime image mount 的 Name 與 RW=false、no-new-privileges、沒有額外 capability、sidecar 網路、可執行的 0700 家目錄 tmpfs 和沒有 bind mount。Harbor 0.29.0 維持 auto_mounting=False。兩模式在 Harbor 恢復原題網路前結束 agent 程序、清空 /home/agent 並確認程序已消失。一般替身與接線不需要邊界紀錄，也不執行升權、網路或映像殘留探測。
+
+**結果下載與掃描**。計時器透過 stdout 回報。Harbor 0.29.0 以 `fnmatch` 比對相對路徑，`*` 也匹配 `/`，因此 agent 的 `exclude_logs=["*"]` 排除所有檔案。Verifier 的 `include_logs=["reward.txt", "reward.json", "ctrf.json"]` 只保留根目錄的三個檔名，Harbor 另以 `protect` 保留兩個 reward 檔。v1 題目維持 `artifacts = []`。容器回收後一次掃描整個 Host trial 目錄，包含 verifier 回傳檔及 Harbor 寫出的 `result.json`、`exception.txt`、`trial.log`、`config.json`，涵蓋失敗時可能記錄的命令輸出。
+
+**失敗 trial 的本機除錯**。成功時掃描後刪除。Harbor 例外、agent 出錯或逾時、驗收失敗（含 reward 0）或取消時，掃描通過的 trial 會移到 `.smoke-leases/retained-trials/<trial_name>/`，父目錄與 trial 目錄權限皆為 `0700`。結果或錯誤輸出以 `retained_trial` 顯示路徑。掃描失敗時刪除並回報 `blocked:credential_isolation`，一次性邊界檢查的預期故障也不留存。日誌可能包含 agent 輸出，只供本機查看，不納入報告或匯出。保留目錄不參與進度判斷，`--recover` 會忽略它，可隨時手動刪除。
+
+接線題只使用獨立的 marker verifier，無憑證，預期兩筆 reward=1。原題沿用官方評分，替身只交付 /app/.delivery-marker，reward=0 也可完成。兩筆應有不同 container_id、相同 task/image/runtime、rw=false。startup 與 capability 僅代表啟動與產品偵測。實際執行由 tmpfs 內的替身回覆，Dry 經 dry-worker。Codex 兩模式以容器隔離，Dry 不帶 --worktree。每題採非 root 帳號，結果與官方 root 環境可能不同。
+
+**一次性邊界驗證**。沿用上方建置及下載結果，每個 Runtime 和平台執行一次。只有本命令會做主動探測，全部使用假資料，預設選用 Claude 替身。
+
+```bash
+uv run --locked python -m drydock_eval smoke --docker --boundary \
+    --runtime "$runtime" --task cancel-async-tasks \
+    --source "$sources/terminal-bench-2-1/cancel-async-tasks"
+```
+
+依序建立獨立 Trial，涵蓋正常、可寫層外洩、Host 輸出外洩、錯誤、逾時與模擬取消。正常案例檢查 sudo、setuid、封包 mark、未列主機、偽造 SNI，以及映像、可寫層與日誌。TLS 使用 Runtime 的 certifi，以 example.com 作對照。兩個反例分別在容器 `/tmp` 與 Host trial 目錄直接寫入假值，驗證可寫層與 Host 掃描都能抓到殘留。預期每個案例印出 boundary passed，最後回傳 passed=true。
+
+全部通過才寫入被忽略的 `.smoke-leases/boundary/`。Runtime digest、平台、Harbor 或 Docker Engine 版本、安全設定指紋變動時須重跑。live 使用紀錄中的不可變 Runtime 引用，缺少匹配紀錄時回報 blocked:credential_isolation。通過仍須滿足訂閱與正式主機清單等條件，目前未開啟正式派工。
+
+預檢失敗且尚未派工時會釋放租約。派工中斷或失敗後用 `uv run --locked python -m drydock_eval smoke --docker --recover` 回收已退出程序留下的容器、sidecar 和暫存區。檢查失敗會保留租約，禁止全域 prune。
+
+舊 HumanEval 測試獨立使用 `bash sandbox/build.sh humaneval` 和 `run --sandbox --suite humaneval`，尚待 adapter 任務接入。
 
 ## 評測專用認證
 
@@ -74,7 +107,7 @@ Host 以 `~/.drydock-eval/<backend>/` 管理評測專用登入，與日常及 `~
 
 首題由評測端將**指向衍生映像的本地單題副本**交給 Harbor，依 [Custom agents](https://docs.harborframework.com/agents/custom-agents) 指定 `drydock_eval.agent:DryModeAgent`、backend、容器內 worktree 和已映射的模型。直接指定上游 dataset 和題號會選到原始環境，無法保證使用已準備的映像。正式入口與檢查順序見 [LLD](../changes/20261217_native_vs_dry_mode/LLD.md)。
 
-Host 的 uv 只安裝評測工具。當前 adapter 的 install 僅檢查 sandbox 內的 dry-worker 和 harness 是否已在 PATH。原始題目映像若缺少工具，需先提供安裝步驟或衍生映像。使用者必須在隔離執行帳號下配置專用 profile，不能只覆寫 HOME，Drydock 依 OS 帳號定位 profile。未驗證訂閱認證前不要啟動付費模型。以原題 verifier 判定成功，CLI completed 只代表派工完成。
+Host 的 uv 只安裝評測工具。Terminal-Bench 由容器內共用 Runtime 執行，原題 verifier 決定 reward。
 
 ## 第一版範圍
 
@@ -89,7 +122,7 @@ Host 的 uv 只安裝評測工具。當前 adapter 的 install 僅檢查 sandbox
 
 ## 映像與並行規劃
 
-第一版採用 [Hybrid Image 與 Task-first 排程](../changes/20261217_native_vs_dry_mode/SYSTEM_DESIGN.md#以題目與模式排程)，離線支援完整排程，Docker 目前一次選一對。Terminal-Bench 以每題官方映像衍生各家執行環境，HumanEval 可跨題共用 Python 環境。每一對共用相同映像 digest，容器逐次重建。
+第一版採用[共用 Runtime Image 唯讀掛載](../changes/20261217_native_vs_dry_mode/SYSTEM_DESIGN.md#共用-runtime-image-mount)。Terminal-Bench 沿用原題官方映像，每對共用相同的 Task 與 Runtime digest，容器逐次重建。離線支援完整排程，Docker 目前一次選一對。
 
 以題目為主，按題序交替 Native／Dry 優先模式及輪替 harness 順序。本機最多兩個執行槽、兩個評測容器，另依資源降載。同一 harness 或認證來源一次一筆，其他家可動態補位。可調成單槽模式，兩種設定分開統計。每筆保存、每題彙整、每對比較。
 

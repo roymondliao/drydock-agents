@@ -77,7 +77,11 @@ async def smoke(root: Path) -> None:
     assert isinstance(agent, BaseInstalledAgent)
     await agent.install(env)
     await agent.run(instruction, env, context)
-    assert json.loads((task / "result.json").read_text()) == instruction
+    from drydock_eval.agent import request
+
+    assert json.loads((task / "result.json").read_text()) == request(
+        instruction, str(task)
+    )
     assert (
         context.n_input_tokens,
         context.n_cache_tokens,

@@ -72,7 +72,7 @@ def drydock_backend_entry(output: str, harness: str) -> dict[str, Any] | None:
     return None
 
 
-def drydock_capability(m: ModeEvidence) -> list[str]:
+def drydock_capability(m: ModeEvidence, worktree: bool = True) -> list[str]:
     """Check Drydock's own support answer; evaluation keeps no version list."""
     entry = m.drydock_backend
     if not isinstance(entry, dict):
@@ -84,6 +84,8 @@ def drydock_capability(m: ModeEvidence) -> list[str]:
             support.get("workspace_access") if isinstance(support, dict) else None
         ),
     }
+    if not worktree:
+        del values["workspace_access"]
     if any(type(v) is not bool for v in values.values()):
         return ["capability_unknown"]
     reasons = [f"capability_unsupported:{k}" for k, v in values.items() if not v]
@@ -158,7 +160,7 @@ def run_doctor(harness: str, evidence: PairEvidence | None = None) -> DoctorRepo
             *([] if m.refresh_ok else ["refresh_failed"]),
             *([] if m.restart_ok else ["restart_failed"]),
             *backend.check_mode(m),
-            *(drydock_capability(m) if expected == "dry" else []),
+            *(drydock_capability(m, backend.DRY_WORKTREE) if expected == "dry" else []),
         ]
         modes[expected] = {
             "initial_login_ok": m.initial_login_ok,

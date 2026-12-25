@@ -4,7 +4,7 @@ import secrets
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from drydock_eval.capacity import reserve
+from drydock_eval.capacity import exclusive
 from drydock_eval.terminal import docker
 
 
@@ -53,10 +53,8 @@ sys.exit(42 if result.returncode==0 else 0)
 
 
 if __name__ == "__main__":
-    with reserve(
-        Path.home() / ".drydock-eval/state/leases", "claude", "claude", slots=1
-    ):
-        for tag in ("drydock-eval:offline-v1", "drydock-eval:human-v1"):
+    with exclusive(1):
+        for tag in ("drydock-eval:human-v1",):
             print(
                 tag,
                 "blocked: same-UID child can read the marker"

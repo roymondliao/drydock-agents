@@ -1,72 +1,570 @@
-"""Credential-free Harbor trial for the pinned delivery fixture."""
+"""Single-attempt Harbor smoke. Only synthetic data crosses the Docker boundary."""
 
-from pathlib import Path
+import asyncio
+import hashlib
+import json
+import re
 import subprocess
-from tempfile import TemporaryDirectory
+import sys
+import tomllib
+from pathlib import Path
+import shutil
+from contextlib import contextmanager
 from uuid import uuid4
 
-from .images import prepare_task
+from .capacity import LEASES, exclusive
+from .doctor import drydock_backend_entry, load_backend
+from .images import (
+    MOUNT,
+    SANDBOX,
+    prepare_terminal,
+    validate_image_ref,
+    verify_task_source,
+)
 from .manifest import load_manifest
+from .store import _ensure_private_dir
+
+PYTHON = MOUNT + "/venv/bin/python"
+BOUNDARY = MOUNT + "/measurement/boundary.py"
 
 
 def docker(*args: str) -> str:
-    return subprocess.check_output(["docker", *args], text=True, timeout=20).strip()
+    return subprocess.check_output(["docker", *args], text=True, timeout=90).strip()
 
 
-def verify_identity(hostname: str, digest: str) -> str:
-    import re
+def marker(label: str) -> bytes:
+    return hashlib.sha256(("synthetic:" + label).encode()).hexdigest().encode()
 
-    if not re.fullmatch("[a-f0-9]{12}", hostname):
-        raise RuntimeError("Unexpected container hostname")
-    cid, actual = docker("inspect", "--format", "{{.Id}} {{.Image}}", hostname).split()
-    if actual != digest:
-        raise RuntimeError("Image mismatch")
+
+class Residue(RuntimeError):
+    pass
+
+
+def scan(stream, needle: bytes):
+    tail = b""
+    while block := stream.read(1024 * 1024):
+        data = tail + block
+        if needle in data:
+            raise Residue("blocked:credential_isolation")
+        tail = data[-len(needle) :]
+
+
+def scan_tree(root: Path, needle: bytes):
+    for entry in root.iterdir():
+        if entry.is_symlink() or needle in entry.name.encode():
+            raise RuntimeError("blocked:credential_isolation")
+        if entry.is_dir():
+            scan_tree(entry, needle)
+        elif entry.is_file():
+            with entry.open("rb") as stream:
+                scan(stream, needle)
+        else:
+            raise RuntimeError("unexpected output type")
+
+
+def inspect_image(ref, platform):
+    (info,) = json.loads(docker("image", "inspect", ref))
+    if info["Os"] + "/" + info["Architecture"] != platform:
+        raise RuntimeError("runtime_incompatible")
+    return info
+
+
+def resolve(ref, platform):
+    info = inspect_image(ref, platform)
+    if "@" in ref:
+        return validate_image_ref(ref)
+    repo = ref.rsplit(":", 1)[0]
+    matches = [
+        r
+        for r in info["RepoDigests"]
+        if r.removeprefix("docker.io/library/")
+        .removeprefix("docker.io/")
+        .startswith(repo + "@")
+    ]
+    if len(matches) != 1:
+        raise RuntimeError("ambiguous image digest")
+    pinned = validate_image_ref(matches[0])
+    if inspect_image(pinned, platform)["Id"] != info["Id"]:
+        raise RuntimeError("image digest mismatch")
+    return pinned
+
+
+def check_mount(info, task_id, runtime_ref, runtime_id):
+    host = info["HostConfig"]
+    if any(m["Type"] == "bind" for m in info["Mounts"]):
+        raise RuntimeError("unexpected host bind mount")
+    mounts = [m for m in info["Mounts"] if m["Destination"] == MOUNT]
+    if len(mounts) != 1 or info["Image"] != task_id:
+        raise RuntimeError("image identity mismatch")
+    mount = mounts[0]
+    if (
+        mount["Type"] != "image"
+        or mount["RW"] is not False
+        or mount.get("Name") not in (runtime_ref, runtime_id, runtime_ref.split("@")[1])
+    ):
+        raise RuntimeError("image_mount_unsupported")
+    options = (host.get("Tmpfs") or {}).get("/home/agent", "").split(",")
+    if (
+        "noexec" in options
+        or not {"exec", "uid=21001", "gid=21001", "mode=0700"}.issubset(options)
+        or host["Privileged"]
+        or host["CapAdd"]
+        or not host["NetworkMode"].startswith("container:")
+        or host["SecurityOpt"]
+        not in (["no-new-privileges:true"], ["no-new-privileges"])
+    ):
+        raise RuntimeError("blocked:credential_isolation")
+
+
+def container(label):
+    cid = docker("ps", "-q", "--no-trunc", "--filter", "label=drydock.smoke=" + label)
+    if not re.fullmatch("[0-9a-f]{64}", cid):
+        raise RuntimeError("missing or ambiguous agent")
     return cid
 
 
-async def execute(source: Path, mode: str, digest: str):
-    from harbor.trial.trial import Trial
-    from harbor.models.trial.config import TrialConfig, AgentConfig, TaskConfig
+def boundary(cid, action, *args, data=b"", user="root"):
+    home = "/root" if user == "root" else "/home/agent"
+    subprocess.run(
+        [
+            "docker",
+            "exec",
+            "-i",
+            "-u",
+            user,
+            "-e",
+            f"HOME={home}",
+            cid,
+            PYTHON,
+            "-I",
+            BOUNDARY,
+            action,
+            *args,
+        ],
+        input=data,
+        timeout=40,
+        check=True,
+    )
 
-    row = load_manifest()["tasks"][0]
+
+async def install(environment, identity, backend, mode):
+    cid = container(identity["label"])
+    (info,) = json.loads(docker("inspect", cid))
+    check_mount(info, identity["task_id"], identity["runtime"], identity["runtime_id"])
+    if environment.default_user != "agent" or environment.auto_mounting:
+        raise RuntimeError("unexpected Harbor user")
+    host = info["HostConfig"]
+    services = project_containers(identity["label"])
+    if len(services) != 2 or set(services) != {
+        cid,
+        host["NetworkMode"].split(":", 1)[1],
+    }:
+        raise RuntimeError("unexpected service count")
+    if (
+        info["Config"]["WorkingDir"] != "/app"
+        or host["Memory"] != identity["memory"]
+        or host["NanoCpus"] != identity["cpus"]
+    ):
+        raise RuntimeError("task limits changed")
+    docker(
+        "exec",
+        "-u",
+        "root",
+        cid,
+        "sh",
+        "-ec",
+        """
+        groupadd -g 21001 agent
+        useradd -M -u 21001 -g agent -d /home/agent -s /bin/sh agent
+        chown -R agent:agent /app
+        chown agent:agent /home/agent
+        chmod 700 /home/agent
+    """,
+    )
+    data = b"" if identity["wiring"] else marker(identity["label"])
+    boundary(cid, "setup", backend, mode, user="agent", data=data)
+
+
+def check_tools(task, platform, runtime, backend):
+    prefix = (
+        "run",
+        "--rm",
+        "--network=none",
+        "--platform",
+        platform,
+        "--mount",
+        f"type=image,source={runtime},target={MOUNT},readonly",
+        task,
+        "sh",
+        "-ec",
+    )
+
+    output = docker(
+        *prefix,
+        f"""export PATH={MOUNT}/bin:$PATH
+dry-worker --help >/dev/null
+python --version
+claude --version
+codex --version
+agy --version
+dry-worker backends --json""",
+    )
+    python, *rest = output.splitlines()
+    versions = json.loads((SANDBOX / "versions.json").read_text())
+    if python != "Python " + versions["python"]:
+        raise RuntimeError("runtime_incompatible")
+    entries = "\n".join(rest[3:])
+    for cli, startup in zip(("claude", "codex", "agy"), rest[:3], strict=True):
+        version = versions[cli]["version"]
+        actual = re.search(r"\d+\.\d+\.\d+(?:[-+][\w.-]+)?", startup)
+        if not actual or actual[0] != version:
+            raise RuntimeError("runtime_incompatible")
+        entry = drydock_backend_entry(entries, cli)
+        print(json.dumps(dict(cli=cli, startup=version, capability=entry)))
+        if cli == backend and (
+            not entry
+            or entry.get("available") is not True
+            or entry.get("version") != version
+            or load_backend(cli).DRY_WORKTREE
+            and entry.get("feature_support", {}).get("workspace_access") is not True
+        ):
+            raise RuntimeError("capability_unsupported")
+
+
+def timed(backend, mode, args, identity):
+    if identity["proof"]:
+        from .proof import probe
+
+        probe(container(identity["label"]), backend, mode, identity["fault"])
+    if identity["fault"] == "timeout":
+        return ["sleep", "120"]
+    if identity["fault"] == "error":
+        raise RuntimeError("synthetic failure")
+    fmt = load_backend(backend).NATIVE_FORMAT if mode == "native" else "json"
+    return [
+        "env",
+        "HOME=/home/agent",
+        PYTHON,
+        "-I",
+        MOUNT + "/measurement/measure.py",
+        "--fixture",
+        fmt,
+        *args,
+    ]
+
+
+def preflight(row, source, runtime):
+    if row.get("peak") != 2 or type(row["peak"]) is not int:
+        raise RuntimeError("unknown or unsafe peak")
+    if "io.containerd.snapshotter.v1" not in docker(
+        "info", "--format", "{{json .DriverStatus}}"
+    ):
+        raise RuntimeError("image_mount_unsupported")
+    docker("compose", "version")
+    verify_task_source(row, source)
+    subprocess.run(
+        ["harbor", "lint", "--ignore", "shared-verifier", str(source)], check=True
+    )
+    env = tomllib.loads((source / "task.toml").read_text())["environment"]
+    platform = row["platform"]
+    image = env["docker_image"]
+    try:
+        task = resolve(image, platform)
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(
+            f"Task image {image} unavailable locally. Run docker pull --platform {platform} {image}"
+        ) from exc
+    runtime = resolve(runtime, platform)
+    config = inspect_image(task, platform)["Config"]
+    if config["WorkingDir"] != "/app" or config.get("User", "") not in (
+        "",
+        "root",
+        "0",
+    ):
+        raise RuntimeError("unsupported task defaults")
+    docker(
+        "run",
+        "--rm",
+        "--network=none",
+        "--platform",
+        platform,
+        task,
+        "sh",
+        "-ec",
+        f"test ! -e {MOUNT} && test ! -L {MOUNT} && test ! -e /home/agent",
+    )
+    return task, runtime
+
+
+def project_containers(label):
+    return docker(
+        "ps",
+        "-aq",
+        "--no-trunc",
+        "--filter",
+        "label=com.docker.compose.project=" + label + "__env",
+    ).split()
+
+
+def recover(root):
+    if root.is_symlink() or not re.fullmatch("eval-[0-9a-f]{32}", root.name):
+        raise RuntimeError("unsafe recovery path")
+    needle = marker(root.name)
+    containers = project_containers(root.name)
+    for cid in containers:
+        (info,) = json.loads(docker("inspect", cid))
+        if info["Config"]["Labels"].get("drydock.smoke") == root.name:
+            docker("stop", cid)
+    try:
+        scan_tree(root, needle)
+    except (OSError, RuntimeError) as exc:
+        if (root / "trials").is_dir():
+            shutil.rmtree(root / "trials")
+        raise RuntimeError("blocked:credential_isolation") from exc
+    for cid in containers:
+        docker("rm", "-f", cid)
+    if project_containers(root.name):
+        raise RuntimeError("cleanup pending")
+    shutil.rmtree(root)
+
+
+@contextmanager
+def attempt(label, fault, outcome=None):
+    root = LEASES / label
+    root.mkdir(mode=0o700)
+    trial_dir = root / "trials" / label
+    failed = True
+    try:
+        yield root
+        failed = outcome is not None and outcome.get("reward", 1) != 1
+    finally:
+        if project_containers(label):
+            raise RuntimeError("cleanup pending")
+        try:
+            if trial_dir.is_dir():
+                scan_tree(trial_dir, marker(label))
+        except Residue:
+            shutil.rmtree(root)
+            if fault != "host":
+                raise
+        except (OSError, RuntimeError) as exc:
+            shutil.rmtree(root)
+            raise RuntimeError("blocked:credential_isolation") from exc
+        else:
+            if failed and fault is None and trial_dir.is_dir():
+                retained = LEASES / "retained-trials"
+                _ensure_private_dir(retained)
+                trial_dir.chmod(0o700)
+                path = trial_dir.rename(retained / label)
+                if outcome is not None:
+                    outcome["retained_trial"] = str(path)
+                print(f"retained_trial={path}", file=sys.stderr)
+            shutil.rmtree(root)
+            if fault == "host":
+                raise RuntimeError("host negative control missed")
+
+
+async def execute(
+    source,
+    row,
+    mode,
+    backend,
+    task,
+    runtime,
+    *,
+    wiring=False,
+    fault=None,
+    proof=False,
+    live=False,
+):
+    from harbor.trial.trial import Trial
+    from harbor.trial.hooks import TrialEvent
+    from harbor.models.trial.config import (
+        TrialConfig,
+        AgentConfig,
+        EnvironmentConfig,
+        TaskConfig,
+        VerifierConfig,
+    )
+
+    if live:
+        from .proof import require_record
+
+        require_record(runtime, row["platform"])
+        raise RuntimeError("Live transport is disabled")
+    label = "eval-" + uuid4().hex
+    needle = marker(label)
     cls = {"dry": "DryModeAgent", "native": "NativeAgent"}[mode]
-    with TemporaryDirectory() as tmp:
-        root = Path(tmp).resolve()
-        path = prepare_task(row, source, root / row["task"], digest)
+    outcome = {}
+    with attempt(label, fault if proof else None, None if proof else outcome) as root:
+        prepared = prepare_terminal(
+            row, source, root / row["task"], task, label, wiring
+        )
+        identity = dict(
+            label=label,
+            runtime=runtime,
+            wiring=wiring,
+            fault=fault,
+            proof=proof,
+            runtime_id=inspect_image(runtime, prepared.platform)["Id"],
+            task_id=inspect_image(task, prepared.platform)["Id"],
+            memory=prepared.environment["memory_mb"] * 1024**2,
+            cpus=int(prepared.environment["cpus"] * 1e9),
+        )
         config = TrialConfig(
-            task=TaskConfig(path=path),
+            task=TaskConfig(path=prepared.path),
             trials_dir=root / "trials",
-            trial_name="eval-" + uuid4().hex[:12],
+            trial_name=label,
+            environment=EnvironmentConfig(
+                delete=True,
+                mounts=[
+                    {
+                        "type": "image",
+                        "source": runtime,
+                        "target": MOUNT,
+                        "read_only": True,
+                    }
+                ],
+            ),
+            verifier=VerifierConfig(
+                include_logs=["reward.txt", "reward.json", "ctrf.json"]
+            ),
             agent=AgentConfig(
+                exclude_logs=["*"],
                 import_path=f"drydock_eval.agent:{cls}",
                 model_name="fixture-model",
-                kwargs={
-                    "backend": "claude",
-                    "worktree": row["root"],
-                    "sandbox_digest": digest,
-                },
+                extra_allowed_hosts=[] if wiring else ["example.com"],
+                override_timeout_sec=1 if fault == "timeout" else None,
+                kwargs=dict(
+                    backend=backend, worktree=prepared.workdir, sandbox_digest=identity
+                ),
             ),
         )
         trial = await Trial.create(config)
-        result = await trial.run()
+        policy = trial.task.config.agent
+        if (
+            policy.user != "agent"
+            or policy.network_mode != ("no-network" if wiring else "allowlist")
+            or (policy.allowed_hosts or []) != config.agent.extra_allowed_hosts
+        ):
+            raise RuntimeError("blocked:credential_isolation")
+        cid = None
+
+        async def agent_end(event):
+            nonlocal cid
+            current = getattr(trial.agent, "cleaned_container", None)
+            if not current:
+                return
+            if proof:
+                from .proof import scan_container
+
+                scan_container(current, needle, fault, task, runtime)
+            cid = current
+
+        async def verify(event):
+            if not cid:
+                raise RuntimeError("blocked:credential_isolation")
+
+        trial.add_hook(TrialEvent.AGENT_END, agent_end)
+        trial.add_hook(TrialEvent.VERIFICATION_START, verify)
+        try:
+            result = await trial.run()
+        except asyncio.CancelledError as exc:
+            if (
+                proof
+                and cid
+                and fault == "cancel"
+                and str(exc) == "boundary cancellation"
+            ):
+                return dict(container_id=cid, fault=fault)
+            raise
+        finally:
+            verify_task_source(row, source)
+            if docker("ps", "-aq", "--filter", "label=drydock.smoke=" + label):
+                raise RuntimeError("cleanup pending")
+        if proof and fault == "cancel":
+            raise RuntimeError("expected cancellation not observed")
+        if proof and cid and fault in ("error", "timeout"):
+            failure = result.exception_info
+            if failure and (
+                (fault == "timeout" and failure.exception_type == "AgentTimeoutError")
+                or (
+                    fault == "error"
+                    and "synthetic failure" in failure.exception_message
+                )
+            ):
+                return dict(container_id=cid, fault=fault)
+            raise RuntimeError("expected fault not observed")
         if result.exception_info:
-            raise RuntimeError(result.exception_info.exception_type)
+            failure = result.exception_info
+            reason = failure.exception_message.partition("\nstdout:")[0].partition(
+                "\nstderr:"
+            )[0]
+            raise RuntimeError(f"{failure.exception_type}: {reason}")
         agent = result.agent_result
         if (
-            not result.verifier_result
-            or not result.verifier_result.rewards
+            not cid
             or not agent
+            or not result.verifier_result
+            or not result.verifier_result.rewards
         ):
             raise RuntimeError("missing_result")
+        if wiring and result.verifier_result.rewards["reward"] != 1:
+            raise RuntimeError("wiring failed")
+        if proof and fault == "host":
+            (config.trials_dir / label / "negative-control").write_bytes(needle)
         meta = agent.metadata or {}
-        cid = meta["container_id"]
-        if docker("ps", "-aq", "--filter", "id=" + cid):
-            raise RuntimeError("Container cleanup incomplete")
-        return dict(
+        outcome.update(
             container_id=cid,
             elapsed_ns=meta["elapsed_ns"],
+            task=prepared.digest,
+            image=task,
+            runtime=runtime,
+            rw=False,
+            mode=mode,
             reward=result.verifier_result.rewards["reward"],
             input=agent.n_input_tokens,
             cached=agent.n_cache_tokens,
             output=agent.n_output_tokens,
         )
+    return outcome
+
+
+async def smoke(
+    source: Path,
+    task: str,
+    backend: str,
+    runtime: str,
+    *,
+    wiring=False,
+    fault=None,
+    prove=False,
+):
+    (row,) = [
+        r
+        for r in load_manifest()["tasks"]
+        if r["suite"] == "terminal" and r["task"] == task
+    ]
+    with exclusive(row["peak"]):
+        try:
+            images = preflight(row, source, runtime)
+            check_tools(images[0], row["platform"], images[1], backend)
+        except Exception as exc:
+            # Exit the lease normally when no trial was dispatched.
+            failure = exc
+        else:
+            if prove:
+                from .proof import certify
+
+                return await certify(source, row, backend, *images)
+            modes = ("native", "dry") if row["ordinal"] % 2 else ("dry", "native")
+            pair = [
+                await execute(
+                    source, row, mode, backend, *images, wiring=wiring, fault=fault
+                )
+                for mode in modes
+            ]
+            if pair[0]["container_id"] == pair[1]["container_id"]:
+                raise RuntimeError("container reused")
+            return pair
+    raise failure

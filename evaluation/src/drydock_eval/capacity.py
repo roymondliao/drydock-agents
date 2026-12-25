@@ -14,7 +14,7 @@ from .store import _atomic_write_json, _ensure_private_dir
 def reserve(
     root: Path, harness: str, source: str, *, peak: int = 1, slots: int = 2
 ) -> Generator[None]:
-    if peak not in (1, 2) or slots not in (1, 2):
+    if type(peak) is not int or peak not in (1, 2) or slots not in (1, 2):
         raise ValueError("Invalid reservation")
     _ensure_private_dir(root)
     path = root / (uuid4().hex + ".json")
@@ -36,3 +36,29 @@ def reserve(
         # Retain the lease on exception until orphaned resources have been checked.
         fcntl.flock(guard, fcntl.LOCK_EX)
         path.unlink()
+
+
+LEASES = Path(__file__).resolve().parents[2] / ".smoke-leases"
+
+
+def exclusive(peak: int):
+    return reserve(LEASES, "smoke", "docker", peak=peak, slots=1)
+
+
+def recover_smoke(cleanup):
+    """Reclaim only a dead smoke owner's lease, after its resources pass inspection."""
+    _ensure_private_dir(LEASES)
+    with (LEASES / "capacity.lock").open("a") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        for path in LEASES.glob("*.json"):
+            lease = json.loads(path.read_text())
+            if lease["harness"] != "smoke" or lease["source"] != "docker":
+                raise RuntimeError("unrelated reservation")
+            try:
+                os.kill(lease["owner"], 0)
+            except ProcessLookupError:
+                for root in LEASES.glob("eval-*"):
+                    cleanup(root)
+                path.unlink()
+            else:
+                raise RuntimeError("owner still alive")

@@ -16,11 +16,26 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="drydock_eval")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    smoke = subparsers.add_parser(
+        "smoke", help="Synthetic Docker pair without inference"
+    )
+    smoke.add_argument("--docker", action="store_true", required=True)
+    action = smoke.add_mutually_exclusive_group()
+    action.add_argument("--recover", action="store_true")
+    action.add_argument("--wiring", action="store_true")
+    action.add_argument("--boundary", action="store_true")
+    action.add_argument("--fault", choices=("error", "timeout"))
+    smoke.add_argument("--task")
+    smoke.add_argument("--source", type=Path)
+    smoke.add_argument("--runtime")
+    smoke.add_argument("--harness", choices=("claude", "codex", "agy"))
+
     doctor = subparsers.add_parser(
         "doctor", help="Show subscription eligibility without accessing credentials"
     )
     doctor.add_argument("--harness", required=True, choices=("claude", "codex", "agy"))
     run_p = subparsers.add_parser("run", help="Run an evaluation campaign")
+    run_p.add_argument("--runtime")
     run_p.add_argument("--campaign", required=True)
     run_p.add_argument("--results-dir", type=Path, default=Path.cwd() / "results")
     run_p.add_argument("--slots", type=int, choices=(1, 2))
@@ -62,6 +77,31 @@ def main(argv: Sequence[str] | None = None) -> int:
         return code
 
     try:
+        if args.command == "smoke":
+            import asyncio
+            from .terminal import recover, smoke
+            from .capacity import recover_smoke
+
+            if args.recover:
+                recover_smoke(recover)
+                return 0
+            if args.boundary:
+                args.harness = args.harness or "claude"
+            if not all((args.source, args.task, args.harness, args.runtime)):
+                return 2
+            pair = asyncio.run(
+                smoke(
+                    args.source,
+                    args.task,
+                    args.harness,
+                    args.runtime,
+                    wiring=args.wiring,
+                    prove=args.boundary,
+                    fault=args.fault,
+                )
+            )
+            print(json.dumps(pair))
+            return 0
         if args.command == "doctor":
             from .doctor import run_doctor
             from dataclasses import asdict
@@ -149,7 +189,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 130
     except Exception as exc:
-        print(f"Environment error: {type(exc).__name__}", file=sys.stderr)
+        detail = f": {exc}" if args.command == "smoke" else ""
+        print(f"Environment error: {type(exc).__name__}{detail}", file=sys.stderr)
         return 3
     return 2
 

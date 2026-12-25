@@ -27,6 +27,7 @@ from drydock_eval.measure import (
     compute_fingerprint,
     redact_secrets,
 )
+from drydock_eval.doctor import load_backend
 from drydock_eval.report import render_campaign_report
 from drydock_eval.store import CampaignStore, StoreError
 
@@ -34,12 +35,39 @@ FIXTURE_INSTRUCTION = "Keep '$HOME' and $(echo hello) literal.\n第二行"
 
 
 def _validate_agent_args(backend: str, worktree: str) -> str:
-    if backend not in {"claude", "codex", "agy"}:
-        raise ValueError("Expected claude, codex or agy")
+    load_backend(backend)
     path = PurePosixPath(worktree)
     if not path.is_absolute() or ".." in path.parts or not path.name:
         raise ValueError("Provide an absolute task directory inside the sandbox")
     return str(path)
+
+
+def request(instruction: str, path: str) -> str:
+    return f"{instruction}\n\nWork in {path}. Use the task's original output paths."
+
+
+async def _dispatch(agent, environment, args, payload):
+    identity = agent.sandbox_digest
+    try:
+        if identity:
+            from .terminal import timed
+
+            args = timed(agent.backend, agent.name(), args, identity)
+        start = agent.clock.monotonic_ns()
+        result = await agent.exec_as_agent(
+            environment,
+            command=f"printf '%s' {shlex.quote(payload)} | {shlex.join(args)}",
+            cwd=agent.worktree,
+        )
+        return result, agent.clock.monotonic_ns() - start
+    finally:
+        # Harbor restores the task network before AGENT_END, so clean up here.
+        if identity:
+            from .terminal import boundary, container
+
+            cid = container(identity["label"])
+            boundary(cid, "clean")
+            agent.cleaned_container = cid
 
 
 class DryModeAgent(BaseInstalledAgent):
@@ -52,7 +80,7 @@ class DryModeAgent(BaseInstalledAgent):
         *,
         backend: str,
         worktree: str,
-        sandbox_digest: str | None = None,
+        sandbox_digest: dict[str, Any] | None = None,
         clock: Clock | None = None,
         backend_impl: Backend | None = None,
         **kwargs: Any,
@@ -66,6 +94,11 @@ class DryModeAgent(BaseInstalledAgent):
 
     async def install(self, environment: BaseEnvironment) -> None:
         # Require a prepared image. Do not download code or transfer host credentials.
+        if self.sandbox_digest:
+            from .terminal import install
+
+            await install(environment, self.sandbox_digest, self.backend, self.name())
+            return
         await self.exec_as_agent(
             environment,
             command=f"command -v dry-worker && command -v {self.backend}",
@@ -83,33 +116,16 @@ class DryModeAgent(BaseInstalledAgent):
             "--json",
             "--input-format",
             "json",
-            "--worktree",
-            self.worktree,
         ]
+        if load_backend(self.backend).DRY_WORKTREE:
+            args.extend(["--worktree", self.worktree])
         if self.model_name:
             args.extend(["--model", self.model_name])
         # The worker starts in a private directory even when --worktree is set.
-        payload = json.dumps(
-            {
-                "task": instruction,
-                "context": f"Work in {self.worktree}. Use the task's original output paths.",
-            }
-        )
-        if self.sandbox_digest:
-            args = ["python3", "/opt/measure.py", *args]
-        start_ns = self.clock.monotonic_ns()
-        result = await self.exec_as_agent(
-            environment,
-            command=f"printf '%s' {shlex.quote(payload)} | {shlex.join(args)}",
-            cwd=self.worktree,
-        )
-        elapsed_ns = self.clock.monotonic_ns() - start_ns
+        payload = json.dumps({"task": request(instruction, self.worktree)})
+        result, elapsed_ns = await _dispatch(self, environment, args, payload)
         data = json.loads(result.stdout or "{}")
         if self.sandbox_digest:
-            from .terminal import verify_identity
-
-            cid = verify_identity(data["container_id"], self.sandbox_digest)
-            context.metadata = {"container_id": cid}
             elapsed_ns = data["elapsed_ns"]
             data = data["reply"]
         if data.get("status") != "completed" or data.get("backend") != self.backend:
@@ -144,7 +160,7 @@ class NativeAgent(BaseInstalledAgent):
         *,
         backend: str,
         worktree: str,
-        sandbox_digest: str | None = None,
+        sandbox_digest: dict[str, Any] | None = None,
         clock: Clock | None = None,
         backend_impl: Backend | None = None,
         **kwargs: Any,
@@ -157,6 +173,11 @@ class NativeAgent(BaseInstalledAgent):
         self.backend_impl: Backend = backend_impl or FixtureBackend(name=backend)
 
     async def install(self, environment: BaseEnvironment) -> None:
+        if self.sandbox_digest:
+            from .terminal import install
+
+            await install(environment, self.sandbox_digest, self.backend, self.name())
+            return
         await self.exec_as_agent(
             environment,
             command=f"command -v {self.backend}",
@@ -166,32 +187,18 @@ class NativeAgent(BaseInstalledAgent):
     async def run(
         self, instruction: str, environment: BaseEnvironment, context: AgentContext
     ) -> None:
-        spec = TrialSpec(
-            campaign="native",
-            pair_id="native",
-            suite="fixture",
-            task_id="fixture",
-            ordinal=1,
-            harness=self.backend,
-            mode="native",
-            model=self.model_name or "",
+        args = load_backend(self.backend).native_argv(self.model_name)
+        result, elapsed_ns = await _dispatch(
+            self, environment, args, request(instruction, self.worktree)
         )
-        args = self.backend_impl.native_argv(spec)
+        output = result.stdout or "{}"
+        if (
+            not self.sandbox_digest
+            and load_backend(self.backend).NATIVE_FORMAT == "jsonl"
+        ):
+            output = output.strip().splitlines()[-1]
+        data = json.loads(output)
         if self.sandbox_digest:
-            args = ["python3", "/opt/measure.py", *args]
-        start_ns = self.clock.monotonic_ns()
-        result = await self.exec_as_agent(
-            environment,
-            command=f"printf '%s' {shlex.quote(instruction)} | {shlex.join(args)}",
-            cwd=self.worktree,
-        )
-        elapsed_ns = self.clock.monotonic_ns() - start_ns
-        data = json.loads(result.stdout or "{}")
-        if self.sandbox_digest:
-            from .terminal import verify_identity
-
-            cid = verify_identity(data["container_id"], self.sandbox_digest)
-            context.metadata = {"container_id": cid}
             elapsed_ns = data["elapsed_ns"]
             data = data["reply"]
         if data.get("is_error"):
@@ -247,7 +254,7 @@ class FixtureEnvironment:
 
 
 def _prepare_fixture_account(
-    root: Path, *, mode: str, harness_script: Path | None = None
+    root: Path, *, mode: str, harness: str, harness_script: Path | None = None
 ) -> Path:
     eval_dir = Path(__file__).resolve().parents[2]
     repo = eval_dir.parent
@@ -261,13 +268,13 @@ def _prepare_fixture_account(
     tools.mkdir()
 
     scripts: list[tuple[str, Path]] = [
-        ("claude", harness_script or (eval_dir / "smoke_harness.py")),
+        (harness, harness_script or (eval_dir / "smoke_harness.py")),
     ]
     if mode == "dry":
         profiles = root / ".drydock-agents"
         profiles.mkdir(mode=0o700)
-        (profiles / "claude").mkdir(mode=0o700)
-        (profiles / "config.toml").write_text('enabled_backends = ["claude"]')
+        (profiles / harness).mkdir(mode=0o700)
+        (profiles / "config.toml").write_text(f'enabled_backends = ["{harness}"]')
         scripts.append(("dry-worker", repo / "tests/fixtures/cli_entry.py"))
 
     for name, script in scripts:
@@ -303,7 +310,7 @@ async def _execute_fixture_trial(
         output=None,
         scope=None,
         precision="unknown",
-        source="claude_json" if spec.mode == "native" else "drydock_json",
+        source=f"{spec.harness}_json" if spec.mode == "native" else "drydock_json",
         missing_reason="not_completed",
     )
 
@@ -311,7 +318,10 @@ async def _execute_fixture_trial(
     with TemporaryDirectory() as temp_dir:
         temp_path = Path(temp_dir).resolve()
         task = _prepare_fixture_account(
-            temp_path, mode=spec.mode, harness_script=harness_script
+            temp_path,
+            mode=spec.mode,
+            harness=spec.harness,
+            harness_script=harness_script,
         )
         import_path = (
             "drydock_eval.agent:NativeAgent"
@@ -350,9 +360,8 @@ async def _execute_fixture_trial(
             exit_code = 0
             stage = "verify"
             result_file = task / "result.json"
-            if (
-                result_file.is_file()
-                and json.loads(result_file.read_text()) == FIXTURE_INSTRUCTION
+            if result_file.is_file() and json.loads(result_file.read_text()) == request(
+                FIXTURE_INSTRUCTION, str(task)
             ):
                 verified = True
                 reward = 1.0
@@ -413,7 +422,7 @@ def run_fixture_pair(
 
     active_clock: Clock = clock or FakeClock(auto_step_ns=1_000_000_000)
     active_backend: Backend = backend or FixtureBackend()
-    pair_id = "fixture-smoke-001-claude"
+    pair_id = f"fixture-smoke-001-{active_backend.name}"
     fingerprint = compute_fingerprint(
         {
             "suite": "fixture",
