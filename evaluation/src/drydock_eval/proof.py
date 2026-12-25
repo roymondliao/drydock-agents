@@ -7,12 +7,11 @@ import subprocess
 from importlib.metadata import version
 from pathlib import Path
 
-from .capacity import LEASES
+from . import store
 from .images import SANDBOX, validate_image_ref
 from .store import _atomic_write_json
 from .terminal import Residue, boundary, docker, execute, scan
 
-RECORDS = LEASES / "boundary"
 BLOCKED = "blocked:credential_isolation"
 
 
@@ -39,7 +38,7 @@ def evidence(runtime, platform):
 
 def record_path(runtime, platform):
     key = hashlib.sha256(f"{runtime}:{platform}".encode()).hexdigest()
-    return RECORDS / (key + ".json")
+    return store.RUN_ROOT / "boundary" / (key + ".json")
 
 
 def require_record(runtime, platform):

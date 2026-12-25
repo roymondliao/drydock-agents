@@ -1,7 +1,7 @@
 ---
 id: TASK-010
 title: evaluation 測試目錄、CI 與執行目錄
-status: todo
+status: done
 depends_on: [TASK-003]
 ---
 
@@ -57,3 +57,11 @@ depends_on: [TASK-003]
 cd evaluation
 LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked pytest -q
 ```
+
+## Review 後驗證紀錄
+
+2026-12-26 Reviewer 重播：
+
+- 離線：`uv run --locked --offline pytest -q` 為 `66 passed`（原 63 項加接線、Docker 標籤、保留判斷三項）。根目錄 `pytest --collect-only` 為 1241，與搬移前相同。
+- Docker（Runtime `ef2dbe53…`，`polyglot-c-py`）：接線配對 reward 1 與替身配對 reward 0 皆未保留；error 反例保留於 `.eval-run/retained-trials/<trial>/`（`0700`）並印出路徑；`--recover` 清除租約、不動保留目錄。另建一個帶 `drydock.smoke` 標籤的停止容器模擬其他 checkout，接線配對回報 `Capacity unavailable or cleanup pending` 且未留下租約。
+- 待驗：CI 的 evaluation job 需 push 後在 PR 上確認。

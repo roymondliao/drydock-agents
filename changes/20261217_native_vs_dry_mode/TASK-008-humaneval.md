@@ -30,5 +30,5 @@ depends_on: [TASK-004]
 
 ```sh
 cd evaluation
-LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked python -m unittest checks.check_humaneval
+LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked pytest -q tests/unit/test_humaneval.py
 ```

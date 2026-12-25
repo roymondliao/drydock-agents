@@ -1,4 +1,4 @@
-"""Synthetic CLI for smoke.py and offline fixture runs. No model, network or real user profile."""
+"""Synthetic CLI for smoke tests and offline fixture runs. No model, network or real user profile."""
 
 import json
 import os

@@ -55,3 +55,25 @@ jobs:
           version: "0.12.0"
       - name: Verify plugin distribution
         run: uv run --no-project scripts/sync_plugin_distribution.py --check
+
+  evaluation:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.12.0"
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Install evaluation dependencies
+        run: uv sync --locked --directory evaluation
+      - name: Run offline evaluation tests
+        env:
+          LITELLM_LOCAL_MODEL_COST_MAP: "True"
+        run: uv run --no-sync --directory evaluation pytest -q

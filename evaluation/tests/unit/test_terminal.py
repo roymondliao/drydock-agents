@@ -18,7 +18,7 @@ from harbor.models.agent.context import AgentContext
 from harbor.publisher.packager import Packager
 from harbor.utils.path_filter import filter_paths_by_patterns
 
-from drydock_eval import capacity, terminal, proof
+from drydock_eval import capacity, terminal, proof, store
 from drydock_eval.agent import DryModeAgent, NativeAgent
 from drydock_eval.images import (
     MOUNT,
@@ -39,6 +39,45 @@ class TerminalChecks(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        self.enterContext(patch.object(store, "RUN_ROOT", self.root))
+        self.docker = self.enterContext(
+            patch.object(capacity, "docker", return_value="")
+        )
+
+    def test_other_checkout_blocks_dispatch(self):
+        self.docker.return_value = "foreign-container"
+        with (
+            self.assertRaisesRegex(
+                RuntimeError, "^Capacity unavailable or cleanup pending$"
+            ),
+            capacity.exclusive(1),
+        ):
+            self.fail("dispatched")
+        self.docker.assert_called_once_with(
+            "ps", "-aq", "--filter", "label=drydock.smoke"
+        )
+        self.assertFalse(list((self.root / "leases").glob("*.json")))
+
+    def test_execution_failures_retained(self):
+        with patch.object(terminal, "project_containers", return_value=[]):
+            errors = (RuntimeError("Harbor"), TimeoutError(), asyncio.CancelledError())
+            for error in errors:
+                label = "eval-" + uuid4().hex
+                with (
+                    self.assertRaises(type(error)),
+                    terminal.attempt(label, None, {}) as root,
+                ):
+                    (root / "trials" / label).mkdir(parents=True)
+                    raise error
+                self.assertTrue((self.root / "retained-trials" / label).is_dir())
+            label = "eval-" + uuid4().hex
+            outcome = {}
+            with terminal.attempt(label, None, outcome) as root:
+                (root / "trials" / label).mkdir(parents=True)
+            path = Path(outcome["retained_trial"])
+            self.assertEqual(path.parent, self.root / "retained-trials")
+            for directory in (path, path.parent):
+                self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
 
     def test_source_and_contract(self):
         src = self.root / "task"
@@ -71,27 +110,26 @@ class TerminalChecks(unittest.TestCase):
             prepare_terminal(row, src, self.root / "drift", REF, "test")
 
     def test_recovery_requires_dead_owner_and_clean_scan(self):
-        with patch.object(capacity, "LEASES", self.root):
-            with self.assertRaises(RuntimeError), capacity.exclusive(2):
-                raise RuntimeError()
-            attempt = self.root / ("eval-" + uuid4().hex)
-            attempt.mkdir()
+        with self.assertRaises(RuntimeError), capacity.exclusive(2):
+            raise RuntimeError()
+        attempt = self.root / "trials" / ("eval-" + uuid4().hex)
+        attempt.mkdir(parents=True)
+        with self.assertRaises(RuntimeError):
+            capacity.recover_smoke(terminal.recover)
+        with (
+            patch.object(capacity.os, "kill", side_effect=ProcessLookupError),
+            patch.object(terminal, "project_containers", return_value=[]),
+        ):
+            log = attempt / "trials" / attempt.name / "trial.log"
+            log.parent.mkdir(parents=True)
+            log.write_bytes(terminal.marker(attempt.name))
             with self.assertRaises(RuntimeError):
                 capacity.recover_smoke(terminal.recover)
-            with (
-                patch.object(capacity.os, "kill", side_effect=ProcessLookupError),
-                patch.object(terminal, "project_containers", return_value=[]),
-            ):
-                log = attempt / "trials" / attempt.name / "trial.log"
-                log.parent.mkdir(parents=True)
-                log.write_bytes(terminal.marker(attempt.name))
-                with self.assertRaises(RuntimeError):
-                    capacity.recover_smoke(terminal.recover)
-                self.assertTrue(list(self.root.glob("*.json")))
-                self.assertFalse(log.exists())
-                capacity.recover_smoke(terminal.recover)
-                self.assertFalse(list(self.root.glob("*.json")))
-                self.assertFalse(attempt.exists())
+            self.assertTrue(list((self.root / "leases").glob("*.json")))
+            self.assertFalse(log.exists())
+            capacity.recover_smoke(terminal.recover)
+            self.assertFalse(list((self.root / "leases").glob("*.json")))
+            self.assertFalse(attempt.exists())
 
     def test_harbor_hooks_and_reward(self):
         from harbor.trial.hooks import TrialEvent
@@ -173,7 +211,6 @@ class TerminalChecks(unittest.TestCase):
             )
 
         with (
-            patch.object(terminal, "LEASES", self.root),
             patch.object(terminal, "inspect_image", return_value={"Id": "fixture"}),
             patch.object(terminal, "docker", return_value=""),
             patch.object(proof, "scan_docker") as scans,
@@ -192,7 +229,7 @@ class TerminalChecks(unittest.TestCase):
                 self.assertEqual(data["reward"], 1)
                 self.assertEqual(data["task"], "wiring" if wiring else row["revision"])
             self.assertEqual(factory.await_count, 2)
-            self.assertFalse(list(self.root.glob("eval-*")))
+            self.assertFalse(list((self.root / "trials").glob("eval-*")))
             self.assertFalse((self.root / "retained-trials").exists())
             self.assertEqual(
                 [call.args[1] for call in boundary.call_args_list],
@@ -204,17 +241,14 @@ class TerminalChecks(unittest.TestCase):
                     source, row, "native", "codex", REF, REF, proof=True, fault="host"
                 )
             )
-            reward = 0
-            with redirect_stderr(io.StringIO()) as errors:
-                failed = asyncio.run(
+            for reward in (0, 0.5):
+                data = asyncio.run(
                     terminal.execute(source, row, "native", "codex", REF, REF)
                 )
-            path = Path(failed["retained_trial"])
-            self.assertTrue(path.is_dir())
-            self.assertIn(str(path), errors.getvalue())
-            self.assertEqual(path.parent, self.root / "retained-trials")
-            for directory in (path, path.parent):
-                self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(data["reward"], reward)
+                self.assertNotIn("retained_trial", data)
+                self.assertFalse((self.root / "retained-trials").exists())
+                self.assertFalse(list((self.root / "trials").glob("eval-*")))
             simulate_error = True
             with (
                 redirect_stderr(io.StringIO()) as errors,
@@ -262,17 +296,16 @@ class TerminalChecks(unittest.TestCase):
             )
 
     def test_exclusive_and_restart(self):
-        with patch.object(capacity, "LEASES", self.root):
-            for peak in (None, True, 3, 0):
-                with self.assertRaises(ValueError), capacity.exclusive(cast(Any, peak)):
-                    self.fail()
-            with capacity.exclusive(1):
-                with self.assertRaises(RuntimeError), capacity.exclusive(1):
-                    self.fail()
-            with self.assertRaises(asyncio.CancelledError), capacity.exclusive(2):
-                raise asyncio.CancelledError
+        for peak in (None, True, 3, 0):
+            with self.assertRaises(ValueError), capacity.exclusive(cast(Any, peak)):
+                self.fail()
+        with capacity.exclusive(1):
             with self.assertRaises(RuntimeError), capacity.exclusive(1):
                 self.fail()
+        with self.assertRaises(asyncio.CancelledError), capacity.exclusive(2):
+            raise asyncio.CancelledError
+        with self.assertRaises(RuntimeError), capacity.exclusive(1):
+            self.fail()
 
     def test_residue(self):
         value = terminal.marker(uuid4().hex)
@@ -288,7 +321,6 @@ class TerminalChecks(unittest.TestCase):
 
     def test_trial_scan_covers_harbor_files(self):
         with (
-            patch.object(terminal, "LEASES", self.root),
             patch.object(terminal, "project_containers", return_value=[]),
         ):
             for name in (
@@ -534,8 +566,6 @@ class TerminalChecks(unittest.TestCase):
 
     def test_retention_and_recovery(self):
         with (
-            patch.object(terminal, "LEASES", self.root),
-            patch.object(capacity, "LEASES", self.root),
             patch.object(terminal, "project_containers", return_value=[]),
             redirect_stderr(io.StringIO()) as errors,
         ):
@@ -569,7 +599,6 @@ class TerminalChecks(unittest.TestCase):
 
     def test_host_control_requires_copy_and_cleans(self):
         with (
-            patch.object(terminal, "LEASES", self.root),
             patch.object(terminal, "project_containers", return_value=[]),
         ):
             label = "eval-" + uuid4().hex
@@ -588,7 +617,6 @@ class TerminalChecks(unittest.TestCase):
         row = {"platform": "linux/amd64"}
         args = (self.root, row, "native", "claude", REF, REF)
         with (
-            patch.object(proof, "RECORDS", self.root),
             patch.object(proof, "docker", return_value="engine") as docker,
             patch.object(proof, "execute", AsyncMock()) as execute,
         ):
@@ -616,13 +644,13 @@ class TerminalChecks(unittest.TestCase):
         from unittest.mock import AsyncMock
 
         with (
-            patch.object(proof, "RECORDS", self.root),
             patch.object(proof, "docker", return_value="engine"),
             patch.object(
                 proof, "execute", AsyncMock(side_effect=RuntimeError("missed"))
             ),
         ):
             path = proof.record_path(REF, "linux/amd64")
+            path.parent.mkdir(exist_ok=True)
             path.write_text(json.dumps(proof.evidence(REF, "linux/amd64")))
             with self.assertRaisesRegex(RuntimeError, "missed"):
                 asyncio.run(
@@ -636,7 +664,6 @@ class TerminalChecks(unittest.TestCase):
         from drydock_eval.__main__ import main
 
         with (
-            patch.object(capacity, "LEASES", self.root),
             patch.object(
                 terminal, "preflight", side_effect=RuntimeError("runtime_incompatible")
             ),

@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from drydock_eval.report import rebuild_report
+from drydock_eval import store as storage
 from drydock_eval.store import StoreError, validate_campaign
 
 
@@ -37,7 +38,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p = subparsers.add_parser("run", help="Run an evaluation campaign")
     run_p.add_argument("--runtime")
     run_p.add_argument("--campaign", required=True)
-    run_p.add_argument("--results-dir", type=Path, default=Path.cwd() / "results")
+    run_p.add_argument("--results-dir", type=Path, default=storage.RUN_ROOT / "results")
     run_p.add_argument("--slots", type=int, choices=(1, 2))
     run_p.add_argument("--suite", choices=("terminal", "humaneval"))
     run_p.add_argument("--task")
@@ -56,7 +57,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "plan", help="Preview the fixed subset without network access"
     )
     plan.add_argument("--campaign", required=True)
-    plan.add_argument("--results-dir", type=Path, default=Path.cwd() / "results")
+    plan.add_argument("--results-dir", type=Path, default=storage.RUN_ROOT / "results")
     plan.add_argument("--suite", choices=("terminal", "humaneval"))
     plan.add_argument("--harness", choices=("claude", "codex", "agy"))
     plan.add_argument("--task")
@@ -64,7 +65,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     rep_p = subparsers.add_parser("report", help="Rebuild report from stored JSON")
     rep_p.add_argument("--campaign", required=True)
-    rep_p.add_argument("--results-dir", type=Path, default=Path.cwd() / "results")
+    rep_p.add_argument("--results-dir", type=Path, default=storage.RUN_ROOT / "results")
     return parser
 
 

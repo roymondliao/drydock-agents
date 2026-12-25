@@ -3,6 +3,7 @@
 import asyncio
 import json
 import shlex
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
@@ -42,7 +43,7 @@ class LocalFixture:
 
 
 async def smoke(root: Path) -> None:
-    repo = Path(__file__).resolve().parents[1]
+    repo = Path(__file__).resolve().parents[3]
     python = repo / ".venv/bin/python"
     if not python.is_file():
         raise RuntimeError("Run uv sync --locked in the repository root first.")
@@ -56,7 +57,7 @@ async def smoke(root: Path) -> None:
     (profiles / "config.toml").write_text('enabled_backends = ["claude"]')
     for name, script in [
         ("dry-worker", repo / "tests/fixtures/cli_entry.py"),
-        ("claude", Path(__file__).with_name("smoke_harness.py")),
+        ("claude", Path(__file__).parents[1] / "fixtures/fake_claude.py"),
     ]:
         tool = tools / name
         tool.write_text(
@@ -88,11 +89,9 @@ async def smoke(root: Path) -> None:
         context.n_output_tokens,
     ) == (16, 3, 7)
     assert context.metadata and context.metadata["usage_scope"] == "round"
-    print(
-        "PASS: Harbor factory -> DryModeAgent -> Drydock CLI -> fixture -> task file + usage"
-    )
 
 
-if __name__ == "__main__":
-    with TemporaryDirectory() as temp:
-        asyncio.run(smoke(Path(temp).resolve()))
+class SmokeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_harbor_handoff(self):
+        with TemporaryDirectory() as temp:
+            await smoke(Path(temp).resolve())

@@ -29,5 +29,5 @@ depends_on: [TASK-007, TASK-008]
 
 ```sh
 cd evaluation
-LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked python -m unittest checks.check_report
+LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked pytest -q tests/unit/test_report.py
 ```

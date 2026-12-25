@@ -12,7 +12,8 @@ import shutil
 from contextlib import contextmanager
 from uuid import uuid4
 
-from .capacity import LEASES, exclusive
+from . import store
+from .capacity import docker as docker, exclusive
 from .doctor import drydock_backend_entry, load_backend
 from .images import (
     MOUNT,
@@ -26,10 +27,6 @@ from .store import _ensure_private_dir
 
 PYTHON = MOUNT + "/venv/bin/python"
 BOUNDARY = MOUNT + "/measurement/boundary.py"
-
-
-def docker(*args: str) -> str:
-    return subprocess.check_output(["docker", *args], text=True, timeout=90).strip()
 
 
 def marker(label: str) -> bytes:
@@ -330,13 +327,14 @@ def recover(root):
 
 @contextmanager
 def attempt(label, fault, outcome=None):
-    root = LEASES / label
+    root = store.RUN_ROOT / "trials" / label
+    _ensure_private_dir(root.parent)
     root.mkdir(mode=0o700)
     trial_dir = root / "trials" / label
     failed = True
     try:
         yield root
-        failed = outcome is not None and outcome.get("reward", 1) != 1
+        failed = outcome is not None and outcome.get("reward") is None
     finally:
         if project_containers(label):
             raise RuntimeError("cleanup pending")
@@ -352,7 +350,7 @@ def attempt(label, fault, outcome=None):
             raise RuntimeError("blocked:credential_isolation") from exc
         else:
             if failed and fault is None and trial_dir.is_dir():
-                retained = LEASES / "retained-trials"
+                retained = store.RUN_ROOT / "retained-trials"
                 _ensure_private_dir(retained)
                 trial_dir.chmod(0o700)
                 path = trial_dir.rename(retained / label)
@@ -509,8 +507,6 @@ async def execute(
             or not result.verifier_result.rewards
         ):
             raise RuntimeError("missing_result")
-        if wiring and result.verifier_result.rewards["reward"] != 1:
-            raise RuntimeError("wiring failed")
         if proof and fault == "host":
             (config.trials_dir / label / "negative-control").write_bytes(needle)
         meta = agent.metadata or {}
@@ -527,6 +523,8 @@ async def execute(
             cached=agent.n_cache_tokens,
             output=agent.n_output_tokens,
         )
+    if wiring and outcome["reward"] != 1:
+        raise RuntimeError("wiring failed")
     return outcome
 
 

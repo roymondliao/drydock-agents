@@ -21,17 +21,13 @@ from drydock_eval.measure import (
 from drydock_eval.report import rebuild_report, summarize_snapshot
 from drydock_eval.store import CampaignStore, StoreError
 
-EVAL_DIR = Path(__file__).resolve().parents[1]
-
 
 class TestOfflineTask001(unittest.TestCase):
     def test_smoke_script_handoff(self) -> None:
-        if str(EVAL_DIR) not in sys.path:
-            sys.path.insert(0, str(EVAL_DIR))
-        import smoke
+        from .test_smoke import smoke
 
         with TemporaryDirectory() as tmp:
-            asyncio.run(smoke.smoke(Path(tmp).resolve()))
+            asyncio.run(smoke(Path(tmp).resolve()))
 
     def test_cli_fixture_run_and_deterministic_report_rebuild(self) -> None:
         with TemporaryDirectory() as tmp:

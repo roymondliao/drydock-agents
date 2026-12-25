@@ -1,4 +1,4 @@
-"""Atomic, locked campaign storage under results/<campaign>/."""
+"""Atomic, locked campaign storage under .eval-run/results/<campaign>/."""
 
 from __future__ import annotations
 
@@ -20,6 +20,8 @@ from drydock_eval.measure import (
     TrialResult,
     sanitize_value,
 )
+
+RUN_ROOT = Path(__file__).resolve().parents[2] / ".eval-run"
 
 _CAMPAIGN_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -44,9 +46,13 @@ def validate_segment(value: str, label: str) -> str:
 
 
 def _ensure_private_dir(path: Path) -> None:
+    if path.resolve().is_relative_to(Path.home().resolve() / ".drydock-eval"):
+        raise StoreError("Refusing to write in credential directory")
+    if RUN_ROOT in path.parents:
+        _ensure_private_dir(RUN_ROOT)
     if path.is_symlink():
         raise StoreError("Refusing linked storage directory")
-    path.mkdir(parents=True, exist_ok=True)
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(path, 0o700)
 
 
@@ -103,7 +109,7 @@ class CampaignSnapshot:
 
 
 class CampaignStore:
-    """Manages results/<campaign>/ with private directories, locks, and atomic writes."""
+    """Manages campaign data with private directories, locks, and atomic writes."""
 
     def __init__(self, results_root: Path, campaign: str) -> None:
         self.results_root = results_root

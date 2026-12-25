@@ -10,24 +10,24 @@
 uv sync --locked
 cd evaluation
 uv sync --locked
-LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked python smoke.py
+LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked pytest -q tests/unit/test_smoke.py
 ```
 
-[smoke.py](smoke.py) 透過 Harbor 0.29.0 的 AgentFactory 動態載入 [DryModeAgent](src/drydock_eval/agent.py)。測試以本機替身實作 sandbox 的 exec，只允許固定測試內容。以 [CLI 測試入口](../tests/fixtures/cli_entry.py) 將 OS 帳號目錄指定到暫存位置，PATH 只含 dry-worker 包裝和模擬 Claude。驗證實際的 CLI 解析、Runner、Claude 的 safe mode、題目目錄寫入和 AgentContext 用量。模擬輸入為 11 個一般、2 個寫入快取、3 個讀取快取的 tokens，應回傳輸入 16、快取讀取 3、輸出 7。這些數字不代表效能。不可用這個本機替身執行公開題目。
+[接線測試](tests/unit/test_smoke.py) 透過 Harbor 0.29.0 的 AgentFactory 動態載入 [DryModeAgent](src/drydock_eval/agent.py)。測試以本機替身實作 sandbox 的 exec，只允許固定測試內容。以 [CLI 測試入口](../tests/fixtures/cli_entry.py) 將 OS 帳號目錄指定到暫存位置，PATH 只含 dry-worker 包裝和模擬 Claude。驗證實際的 CLI 解析、Runner、Claude 的 safe mode、題目目錄寫入和 AgentContext 用量。模擬輸入為 11 個一般、2 個寫入快取、3 個讀取快取的 tokens，應回傳輸入 16、快取讀取 3、輸出 7。這些數字不代表效能。不可用這個本機替身執行公開題目。
 
 ## 離線操作
 
 以下指令從 evaluation/ 執行。首次安裝後可加 uv 的 --offline 選項。`plan` 只讀 [固定題單](manifests/README.md) 和本地紀錄。第 3 行使用本地假 Claude 實際呼叫兩種入口，第 4 行以合成資料演練全部排程及統計。兩者均無法衡量模型表現。
 
 ```sh
-LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked python -m unittest discover -s checks -p 'check_*.py'
+LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked pytest -q
 uv run --locked python -m drydock_eval plan --campaign demo
 LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked python -m drydock_eval run --fixture --campaign smoke
 uv run --locked python -m drydock_eval run --fixture --campaign demo --all-selected
 uv run --locked python -m drydock_eval report --campaign demo
 ```
 
-批次資料在 `results/<campaign>/`。使用 `--suite terminal --task cancel-async-tasks --harness claude` 取代 `--all-selected` 可先選一對。用原命令加 `--resume` 接續未啟動項目。指定 `--rerun <pair_id> --mode dry` 另存額外嘗試，主報告仍使用首次資料。單對本機 smoke 只支援新批次。
+執行資料集中於 `.eval-run/`（`0700`），租約在 `leases/`，暫存 trial 在 `trials/`。預約前若 Docker 有任何 checkout 的 `drydock.smoke` 標籤容器（含已停止者），即停止派工並回報 `Capacity unavailable or cleanup pending`。批次資料在 `.eval-run/results/<campaign>/`。使用 `--suite terminal --task cancel-async-tasks --harness claude` 取代 `--all-selected` 可先選一對。用原命令加 `--resume` 接續未啟動項目。指定 `--rerun <pair_id> --mode dry` 另存額外嘗試，主報告仍使用首次資料。單對本機 smoke 只支援新批次。
 
 ## 無憑證 Docker 驗收
 
@@ -62,7 +62,7 @@ smoke_pair multi-source-data-merger agy
 
 **結果下載與掃描**。計時器透過 stdout 回報。Harbor 0.29.0 以 `fnmatch` 比對相對路徑，`*` 也匹配 `/`，因此 agent 的 `exclude_logs=["*"]` 排除所有檔案。Verifier 的 `include_logs=["reward.txt", "reward.json", "ctrf.json"]` 只保留根目錄的三個檔名，Harbor 另以 `protect` 保留兩個 reward 檔。v1 題目維持 `artifacts = []`。容器回收後一次掃描整個 Host trial 目錄，包含 verifier 回傳檔及 Harbor 寫出的 `result.json`、`exception.txt`、`trial.log`、`config.json`，涵蓋失敗時可能記錄的命令輸出。
 
-**失敗 trial 的本機除錯**。成功時掃描後刪除。Harbor 例外、agent 出錯或逾時、驗收失敗（含 reward 0）或取消時，掃描通過的 trial 會移到 `.smoke-leases/retained-trials/<trial_name>/`，父目錄與 trial 目錄權限皆為 `0700`。結果或錯誤輸出以 `retained_trial` 顯示路徑。掃描失敗時刪除並回報 `blocked:credential_isolation`，一次性邊界檢查的預期故障也不留存。日誌可能包含 agent 輸出，只供本機查看，不納入報告或匯出。保留目錄不參與進度判斷，`--recover` 會忽略它，可隨時手動刪除。
+**失敗 trial 的本機除錯**。驗收正常完成時，不論 reward 為 1、0 或部分分數，皆掃描後刪除。Harbor 例外、agent 出錯或逾時、未產生 reward 或取消時，掃描通過的 trial 會移到 `.eval-run/retained-trials/<trial_name>/`，父目錄與 trial 目錄權限皆為 `0700`。結果或錯誤輸出以 `retained_trial` 顯示路徑。掃描失敗時刪除並回報 `blocked:credential_isolation`，一次性邊界檢查的預期故障也不留存。日誌可能包含 agent 輸出，只供本機查看，不納入報告或匯出。保留目錄不參與進度判斷，`--recover` 會忽略它，可隨時手動刪除。
 
 接線題只使用獨立的 marker verifier，無憑證，預期兩筆 reward=1。原題沿用官方評分，替身只交付 /app/.delivery-marker，reward=0 也可完成。兩筆應有不同 container_id、相同 task/image/runtime、rw=false。startup 與 capability 僅代表啟動與產品偵測。實際執行由 tmpfs 內的替身回覆，Dry 經 dry-worker。Codex 兩模式以容器隔離，Dry 不帶 --worktree。每題採非 root 帳號，結果與官方 root 環境可能不同。
 
@@ -76,7 +76,7 @@ uv run --locked python -m drydock_eval smoke --docker --boundary \
 
 依序建立獨立 Trial，涵蓋正常、可寫層外洩、Host 輸出外洩、錯誤、逾時與模擬取消。正常案例檢查 sudo、setuid、封包 mark、未列主機、偽造 SNI，以及映像、可寫層與日誌。TLS 使用 Runtime 的 certifi，以 example.com 作對照。兩個反例分別在容器 `/tmp` 與 Host trial 目錄直接寫入假值，驗證可寫層與 Host 掃描都能抓到殘留。預期每個案例印出 boundary passed，最後回傳 passed=true。
 
-全部通過才寫入被忽略的 `.smoke-leases/boundary/`。Runtime digest、平台、Harbor 或 Docker Engine 版本、安全設定指紋變動時須重跑。live 使用紀錄中的不可變 Runtime 引用，缺少匹配紀錄時回報 blocked:credential_isolation。通過仍須滿足訂閱與正式主機清單等條件，目前未開啟正式派工。
+全部通過才寫入被忽略的 `.eval-run/boundary/`。Runtime digest、平台、Harbor 或 Docker Engine 版本、安全設定指紋變動時須重跑。live 使用紀錄中的不可變 Runtime 引用，缺少匹配紀錄時回報 blocked:credential_isolation。通過仍須滿足訂閱與正式主機清單等條件，目前未開啟正式派工。
 
 預檢失敗且尚未派工時會釋放租約。派工中斷或失敗後用 `uv run --locked python -m drydock_eval smoke --docker --recover` 回收已退出程序留下的容器、sidecar 和暫存區。檢查失敗會保留租約，禁止全域 prune。
 

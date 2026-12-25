@@ -268,7 +268,7 @@ def _prepare_fixture_account(
     tools.mkdir()
 
     scripts: list[tuple[str, Path]] = [
-        (harness, harness_script or (eval_dir / "smoke_harness.py")),
+        (harness, harness_script or (eval_dir / "tests/fixtures/fake_claude.py")),
     ]
     if mode == "dry":
         profiles = root / ".drydock-agents"

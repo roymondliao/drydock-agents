@@ -26,7 +26,7 @@ TASK-001 至 003 是先完成的共用基礎。之後改採 vertical slice：每
 ## 派工與交接
 
 - 範圍限 `evaluation/` 和本需求的驗證紀錄。根目錄產品 CLI、MCP、依賴及權限規則維持原狀。程式基準為 `7883f18`。[掛載實驗](VALIDATION.md#runtime-掛載驗證) 在暫存目錄進行，尚未交付可重建的 Runtime Dockerfile。後續從已驗收的上游 revision 開始。
-- 下文模組相對於 `evaluation/src/drydock_eval/`。各任務交付 `evaluation/checks/check_<name>.py` 與操作說明，採標準庫 unittest。從 `evaluation/` 執行任務所列指令。離線測試用暫存根目錄、固定時鐘及替身，禁止讀取真實 profile、呼叫網路或自動拉取映像。
+- 下文模組相對於 `evaluation/src/drydock_eval/`。各任務交付 `evaluation/tests/unit/test_<name>.py` 與操作說明，採標準庫 unittest，由 pytest 執行。從 `evaluation/` 執行任務所列指令。離線測試用暫存根目錄、固定時鐘及替身，禁止讀取真實 profile、呼叫網路或自動拉取映像。
 - 主 agent 以 dry-worker 將每個 TASK 派給 worker，並負責 review。worker 只修改 checkout 內的 `evaluation/` 與本需求文件，且只執行派工時指定的單一離線測試命令。Docker 建置與驗收、需要網路的下載、`pre-commit`、git 操作及 commit 都由主 agent 執行。每個 TASK 一個 commit。
 - 主 agent 從 repo 根目錄以 `.venv/bin/pre-commit run --files <本次變更檔案>` 檢查，涵蓋 evaluation 專用 ty。回報 revision、變更範圍、可重播命令、預期與實際結果、未驗證項及下一任務可依賴的輸出。驗證紀錄只留去識別證據。
 - 離線、無密鑰 Docker、真實登入、正式模型四級分列。測試及 CI 禁止自動升級。受阻路徑可驗收其防護行為，不能抵銷未跑的正向案例。任務完成與整體 E1–E10 放行分別追蹤。
