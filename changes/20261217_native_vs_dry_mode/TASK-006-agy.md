@@ -16,7 +16,7 @@ depends_on: [TASK-004]
 ## 實作範圍
 
 - 先在無題目 Linux 容器以 `agy login --no-browser` 實際登入，確認登入狀態能否以最小檔案保存、在新容器唯讀使用。[官方文件](https://antigravity.google/docs/cli/troubleshooting/) 提到可能依賴 OS keyring；若登入狀態無法搬到別的容器或只能用 API Key，本家標為受阻並記錄原因，不另找繞道。禁止匯出主機 keyring、保留登入容器、將登入狀態製成映像或回寫來源。
-- 可攜時交付 `init --harness agy`，trial 內複製到 tmpfs 的 profile。由容器內 `dry-worker backends --json` 確認 Drydock 支援 agy 的 workspace access。核對 [Web hook 預檢](../../src/drydock_agents/adapters/agy/adapter.py)、`agy -p` 和 Dry 的工具與路徑授權。
+- 可攜時交付由使用者觸發的 `init --harness agy` 與 `init --harness agy --check`，trial 內複製到 tmpfs 的 profile。由容器內 `dry-worker backends --json` 確認 Drydock 支援 agy 的 workspace access。核對 [Web hook 預檢](../../src/drydock_agents/adapters/agy/adapter.py)、`agy -p` 和 Dry 的工具與路徑授權。
 - 實測並固定 agy 的 `allowed_hosts` 與 CA 處理，確認撤銷評測登入的方式。
 
 ## 驗收

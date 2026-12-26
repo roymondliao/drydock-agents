@@ -37,7 +37,8 @@ TASK-001 至 003 是先完成的共用基礎。之後改採 vertical slice：每
 
 | 命令 | 職責 |
 | --- | --- |
-| `init [--harness H]` | 在 Login Container 初始化或重新授權，不派模型任務 |
+| `init --harness H` | 由使用者執行：建立 `~/.drydock-eval/<backend>/`（`0700`），以一次性登入容器啟動該家原生 OAuth，登入後顯示登入狀態，容器即刪。不自動驗證或切換登入資料，不派模型任務 |
+| `init --harness H --check` | 由使用者執行：以新容器唯讀掛入該目錄、複製到 tmpfs，顯示登入狀態（是否登入、登入方式、訂閱類型，不含 email），由使用者判斷是否正確。不寫回、不派模型任務 |
 | `doctor [--harness H]` | 回報掛載、工具、隔離、登入及雙模式並行能力，逐項標明未知原因 |
 | `plan` | 離線列出新批次的題數、配對、最多新增 trial、待檢及受阻原因，不建立正式批次 |
 | `run [--name NAME]` | 自動建立唯一 ID，可指定名稱。預覽選取範圍與訂閱消耗風險，確認後才派工。新批次以完整配對選取 |
@@ -115,7 +116,7 @@ result = await trial.run()
   2. 每輪設定：`docker inspect` 核對 agent 帳號非 root、`no-new-privileges`、無 capability、`network_mode = "allowlist"`、`/home/agent` 為 tmpfs、沒有 bind mount、image 掛載 RW=false。`allowed_hosts` 是該家 harness 的主機清單加上題目說明需要的主機，皆為精確主機名稱；harness 主機清單依 CLI 版本實測後固定在 evaluation 設定中，並納入設定指紋。v1 題目的說明都不需要網路，所以 Agent 階段只有 harness 主機。
   3. 每輪驗收前：結束 agent 帳號的所有程序並刪除 `/home/agent`，確認沒有該帳號的程序才開始驗收。驗收階段沿用原題 `task.toml` 的網路設定。
   4. 每輪結束後：掃描 Harbor 複製到 Host 的 trial 目錄（含 verifier、agent 與 artifacts）與本地紀錄，不得有憑證內容。DNS 夾帶是已接受的殘餘風險，不列入檢查。
-- `init` 以獨占租約將單家 staging 目錄可寫掛入可信 Login Container。移除該容器並在新容器驗證成功後才切換有效 profile，失敗保留原資料。Trial 的專用來源唯讀。若需更新，只能在經驗證的私有 tmpfs 操作，禁止同步回 Host。在無題目的可信環境依序驗證兩模式登入、更新與新容器再次登入。無法辨識訂閱、來源失效、可能回退 API 或缺乏隔離證據時不送模型。不得將 token 放入 argv、Docker 設定、映像或正式紀錄。
+- 授權由使用者負責，因此 `init` 只由使用者觸發：建立 `~/.drydock-eval/<backend>/`，以 Runtime 唯讀掛入、非 root、`no-new-privileges`、不加 capability 的一次性登入容器執行該家原生登入，只把該目錄可寫掛入，結束即刪除容器，最後顯示登入狀態供使用者判斷。登入後由使用者執行 `init --harness H --check` 確認：以新容器唯讀掛入、複製到 tmpfs 再顯示登入狀態，和 trial 使用登入資料的方式相同。`init` 不自動驗證、不切換或合併登入資料。trial 只以唯讀方式讀取該目錄；不存在時提示先執行 `init`，不送模型。Trial 內若需更新，只在私有 tmpfs 操作，禁止同步回 Host。容器只傳入評測需要的環境變數，不帶 API Key，因此不會改走付費 API；登入失效時該次記為失敗並保留原因。不得將 token 放入 argv、Docker 設定、映像或正式紀錄。
 - 若隔離需要新增容器，納入峰值。原題工具語意或權限受影響時停止。現有 PoC 未證明任何一家能滿足此條件。只有針對該家驗證通過後才能啟用 live。
 
 ## 雙槽與持久化

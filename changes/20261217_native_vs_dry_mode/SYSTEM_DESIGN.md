@@ -56,7 +56,7 @@ flowchart TD
 | Runtime Image | 三家原生 CLI、Drydock wheel、獨立 Python、必要的 loader、函式庫及共用計時器 | 按目標平台、ABI 與工具版本建置或下載一次，使用不可變 digest，無登入狀態 |
 | Agent Container | 一份 Task Image 加一份 Runtime 唯讀掛載，僅該家專用執行狀態 | 每次嘗試新建，保存必要結果後移除 |
 | Verifier | 原題指定的 shared 或 separate 環境 | 獨立 verifier 不繼承 Runtime 或認證。共用環境必須先證明認證不可讀 |
-| Login Container | 可信 Linux 環境及指定原生登入工具 | 只在初始化或重新授權時存在，禁止執行題目 |
+| Login Container | 可信 Linux 環境及指定原生登入工具 | 使用者執行 `init` 登入或重新授權時才存在，用完即刪，禁止執行題目 |
 
 例如 v1 十題 Terminal-Bench 使用十個不同的官方 amd64 映像。若 ABI 均相容，可共用一份 amd64 Runtime，三家兩模式共 60 個 Agent trial，額外的每題 Hybrid Image 數為零。HumanEval 選定 arm64，須另備相容 Runtime。容器數量另計 verifier 與服務。
 
@@ -121,7 +121,7 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 
 ## 認證與生命週期
 
-`init` 建立無題目的 Login Container，由使用者在 Host 瀏覽器完成原生 OAuth。只將該家專用暫存 profile 可寫掛入，成功後銷毀登入容器，另起乾淨容器驗證並啟用新 profile。失敗保留原設定。登入成功、允許單筆評測與允許同對並行分別驗證。
+**授權由使用者負責，`init` 只由使用者觸發。** `init --harness H` 建立 `~/.drydock-eval/<backend>/`，啟動無題目的 Login Container，使用者在 Host 瀏覽器完成原生 OAuth，登入資料只寫入該目錄，容器結束即刪除，最後顯示登入狀態。登入後由使用者執行 `init --harness H --check` 確認：以新容器唯讀掛入該目錄、複製到 tmpfs，顯示是否登入、登入方式與訂閱類型（不含 email），由使用者判斷。這和 trial 使用登入資料的方式相同，所以通過即代表登入可帶進 trial。`init` 不自動驗證或切換登入資料；trial 只唯讀讀取該目錄，不存在時提示先執行 `init`。
 
 **訂閱制只有使用者本人的帳號，共用的是該帳號下另外為評測登入的一份登入資料。** 不重用日常登入，評測結束後只撤銷這份登入，不影響使用者平常的使用。各家撤銷單一登入的方式在對應 TASK 實測。每個 trial 單獨建立執行狀態。Host 的 `~/.drydock-eval/<backend>/` 只保存這份評測登入資料或安全儲存引用。Native 與 Dry 的執行時 profile 都只建立在 trial 容器內，Host 上不建立，見下節。
 
@@ -134,7 +134,7 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 | 資料 | 位置 | 內容 |
 | --- | --- | --- |
 | 設定範本 | evaluation repo，納入版控 | 各家共用的原生設定，例如 Codex 的 `config.toml`：sandbox 與核准設定、`web_search`、模型、effort、關閉自動更新。不含秘密，雜湊納入設定指紋 |
-| 評測登入 | Host `~/.drydock-eval/<backend>/` | 只有 `init` 產生的登入資料，以唯讀方式提供給 trial，不寫回。此目錄不放結果或日誌 |
+| 評測登入 | Host `~/.drydock-eval/<backend>/` | 只有使用者執行 `init` 登入產生的資料，以唯讀方式提供給 trial，不寫回。此目錄不放結果或日誌 |
 | 執行時 profile | trial 容器內 | 設定範本、登入資料副本，以及 harness 寫入的 session 與日誌，隨容器丟棄 |
 
 Native 與 Dry 是不同 trial、不同容器，各自只建立該模式的目錄。以下路徑都在容器內，`/home/agent` 是容器內 agent 帳號的家目錄。以 Codex 為例，Native 用原生預設的 `/home/agent/.codex/`，Dry 用 `/home/agent/.drydock-agents/codex/`，由 Drydock 設定 `CODEX_HOME`。Claude Code 與 agy 依各自的原生位置與 [profiles.py](../../src/drydock_agents/core/profiles.py) 的對應目錄，細節在 TASK-004（Claude Code）、TASK-006（agy）實測。兩邊設定由同一份範本產生，登入資料從同一個唯讀來源複製。

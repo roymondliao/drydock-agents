@@ -74,7 +74,7 @@ Native 使用可重建的評測設定，Dry 使用其專用 profile。記錄兩�
 
 - 評測放在同一個 repo 的 [evaluation/](../../evaluation/)，使用獨立的 uv 專案、鎖檔與虛擬環境。Drydock 不增加評測 CLI、MCP tool、執行期依賴或認證例外。
 - Host 使用 `~/.drydock-eval/<backend>/` 保存評測專用認證或安全儲存位置的引用，此目錄只放登入資料。執行結果與失敗紀錄放在 `evaluation/.eval-run/`（不納入版控）。不可讀取日常 profile 或既有 `~/.drydock-agents/` 的登入資料作為預設值。
-- 由一次性 Login Container 執行各家原生 OAuth，登入後移除容器並以新容器核對可用性。Native 和 Dry 共用訂閱來源，各自持有獨立的執行狀態。無法確認使用訂閱時停止該組，不自動改走付費 API。
+- 評測登入由使用者執行 `init --harness H` 觸發：建立 `~/.drydock-eval/<backend>/`，以一次性登入容器執行各家原生 OAuth，登入後移除容器。登入後由使用者執行 `init --harness H --check`，以新容器顯示登入狀態並自行確認。trial 只唯讀使用登入資料。Native 和 Dry 共用訂閱來源，各自持有獨立的執行狀態。容器不帶 API Key，不會自動改走付費 API。
 - 禁止將 OAuth 放入 Docker Image。評測期間認證來源唯讀，可寫的認證暫存只允許使用受控的 tmpfs。Agent 執行期間，模型下的命令與 CLI 是同一個身分，讀得到憑證，這是已接受的限制。外洩的防線是網路：Agent 階段只放行該家 harness 與題目需要的主機，驗收前移除憑證。DNS 夾帶是已接受的殘餘風險。詳細規則見[認證與生命週期](SYSTEM_DESIGN.md#認證與生命週期)。
 - 容器是安全邊界。三家兩模式都以同一個非 root 帳號執行，容器禁止升權。Codex 在容器內無法建立自己的 sandbox，兩模式都以 full access 執行，Dry 不帶 `--worktree`，見 [Codex 以容器為邊界](SYSTEM_DESIGN.md#harbor-如何啟動兩種模式)。
 
