@@ -2,7 +2,7 @@
 id: TASK-008
 title: HumanEval 接上同一條路徑（S5）
 status: todo
-depends_on: [TASK-004]
+depends_on: [TASK-011]
 ---
 
 # TASK-008 HumanEval 接上同一條路徑（S5）

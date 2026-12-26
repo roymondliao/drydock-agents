@@ -15,13 +15,14 @@
 | [TASK-003](TASK-003-terminal.md) | TASK-002 | 在 Harbor 跑完一對無密鑰的 Terminal-Bench，看到原題分數與清理結果 | E3、E9 |
 | [TASK-010](TASK-010-tests-ci.md) | TASK-003 | evaluation 自己的 `tests/`（pytest）、CI 測試 job，執行資料統一到 `evaluation/.eval-run/` | E1 |
 | [TASK-004](TASK-004-claude.md) | TASK-010 | S1：Claude Code 在 `polyglot-c-py` 從登入、真實配對、原題驗收到報告一列 | E3、E4、E5 |
-| [TASK-005](TASK-005-codex.md) | TASK-004 | S2：Codex 接上同一條路徑，報告新增一列 | E3、E4、E5 |
-| [TASK-006](TASK-006-agy.md) | TASK-004 | S3：agy 接上同一條路徑，或記錄登入不可攜的受阻原因 | E3、E4、E5 |
-| [TASK-007](TASK-007-schedule.md) | TASK-004 | S4：擴大到十題 Terminal-Bench，雙槽補位、中斷與續跑，部分報告可重建 | E7、E10 |
-| [TASK-008](TASK-008-humaneval.md) | TASK-004 | S5：HumanEval adapter 接上同一條路徑，報告新增題庫分組 | E3、E9 |
+| [TASK-011](TASK-011-suite-names.md) | TASK-004 | suite 改為資料集全名（如 `terminal-bench-2.1`），題目取得方式由 manifest 宣告 | E2 |
+| [TASK-005](TASK-005-codex.md) | TASK-011 | S2：Codex 接上同一條路徑，報告新增一列 | E3、E4、E5 |
+| [TASK-006](TASK-006-agy.md) | TASK-011 | S3：agy 接上同一條路徑，或記錄登入不可攜的受阻原因 | E3、E4、E5 |
+| [TASK-007](TASK-007-schedule.md) | TASK-011 | S4：擴大到十題 Terminal-Bench，雙槽補位、中斷與續跑，部分報告可重建 | E7、E10 |
+| [TASK-008](TASK-008-humaneval.md) | TASK-011 | S5：HumanEval adapter 接上同一條路徑，報告新增題庫分組 | E3、E9 |
 | [TASK-009](TASK-009-report.md) | TASK-007、TASK-008 | S6：完整 45 對與六組比較、驗收清單 | E5、E6、E7、E8、E10 |
 
-TASK-001 至 003 是先完成的共用基礎。之後改採 vertical slice：每一片都從使用者動作走到真實結果，先讓一家、一題完整跑通（S1），再在同一條路徑上加家（S2、S3）、加題（S4）、加題庫（S5），最後整合（S6）。問題在當片暴露，不累積到最後。S2、S3、S4、S5 都只依賴 S1，可分開開發。共用檔案由 S1 先交付介面，後續優先新增獨立模組。合併時重跑上游案例。
+TASK-001 至 003 是先完成的共用基礎。之後改採 vertical slice：每一片都從使用者動作走到真實結果，先讓一家、一題完整跑通（S1），再在同一條路徑上加家（S2、S3）、加題（S4）、加題庫（S5），最後整合（S6）。問題在當片暴露，不累積到最後。S2、S3、S4、S5 都只依賴 S1 與 TASK-011 的題庫命名，可分開開發。共用檔案由 S1 先交付介面，後續優先新增獨立模組。合併時重跑上游案例。
 
 ## 派工與交接
 

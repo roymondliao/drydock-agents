@@ -2,7 +2,7 @@
 id: TASK-006
 title: agy 接上同一條路徑或記錄受阻（S3）
 status: todo
-depends_on: [TASK-004]
+depends_on: [TASK-011]
 ---
 
 # TASK-006 agy 接上同一條路徑或記錄受阻（S3）

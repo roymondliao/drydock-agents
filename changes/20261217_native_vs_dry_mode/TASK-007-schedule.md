@@ -2,7 +2,7 @@
 id: TASK-007
 title: 擴大到十題 Terminal-Bench 與雙槽續跑（S4）
 status: todo
-depends_on: [TASK-004]
+depends_on: [TASK-011]
 ---
 
 # TASK-007 擴大到十題 Terminal-Bench 與雙槽續跑（S4）

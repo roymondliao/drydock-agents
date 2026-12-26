@@ -2,7 +2,7 @@
 id: TASK-005
 title: Codex 接上同一條路徑（S2）
 status: todo
-depends_on: [TASK-004]
+depends_on: [TASK-011]
 ---
 
 # TASK-005 Codex 接上同一條路徑（S2）
