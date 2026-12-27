@@ -27,7 +27,7 @@ uv run --locked python -m drydock_eval run --fixture --campaign demo --all-selec
 uv run --locked python -m drydock_eval report --campaign demo
 ```
 
-執行資料集中於 `.eval-run/`（`0700`），租約在 `leases/`，暫存 trial 在 `trials/`。預約前若 Docker 有任何 checkout 的 `drydock.smoke` 標籤容器（含已停止者），即停止派工並回報 `Capacity unavailable or cleanup pending`。批次資料在 `.eval-run/results/<campaign>/`。使用 `--suite terminal --task cancel-async-tasks --harness claude` 取代 `--all-selected` 可先選一對。用原命令加 `--resume` 接續未啟動項目。指定 `--rerun <pair_id> --mode dry` 另存額外嘗試，主報告仍使用首次資料。單對本機 smoke 只支援新批次。
+執行資料集中於 `.eval-run/`（`0700`），租約在 `leases/`，暫存 trial 在 `trials/`，下載的原題在 `sources/`。預約前若 Docker 有任何 checkout 的 `drydock.smoke` 標籤容器（含已停止者），即停止派工並回報 `Capacity unavailable or cleanup pending`。批次資料在 `.eval-run/results/<campaign>/`。使用 `--suite terminal --task cancel-async-tasks --harness claude` 取代 `--all-selected` 可先選一對。用原命令加 `--resume` 接續未啟動項目。指定 `--rerun <pair_id> --mode dry` 另存額外嘗試，主報告仍使用首次資料。單對本機 smoke 只支援新批次。
 
 ## 無憑證 Docker 驗收
 
@@ -35,7 +35,7 @@ uv run --locked python -m drydock_eval report --campaign demo
 
 ```sh
 export LITELLM_LOCAL_MODEL_COST_MAP=True
-sources=$(mktemp -d)
+sources=.eval-run/sources
 uv run --locked harbor download terminal-bench/terminal-bench-2-1@5 -o "$sources"
 runtime=$(bash sandbox/build.sh amd64 | tail -1)
 arm=$(bash sandbox/build.sh arm64 | tail -1)
@@ -54,7 +54,7 @@ smoke_pair regex-log codex
 smoke_pair multi-source-data-merger agy
 ```
 
-建置使用固定 digest 的 uv，從 repo 根目錄的 uv.lock 匯出非開發相依套件並核對雜湊，再以 --no-deps 安裝 wheel。requirements.txt 納入 Runtime 快取鍵。官方題目採共享 verifier，因此 lint 只忽略 shared-verifier。
+建置使用固定 digest 的 uv，從 repo 根目錄的 uv.lock 匯出非開發相依套件並核對雜湊，再以 --no-deps 安裝 wheel。每次都執行 docker build，沿用 Docker 快取。Runtime 標籤為 `drydock-eval:<evaluation 版本>-<arch>`。`init`、`smoke`、`run` 的 `--runtime` 預設使用目前版本的 amd64 標籤，例如 `drydock-eval:0.1.0-amd64`。邊界紀錄、配對與結果使用解析後的不可變 digest。官方題目採共享 verifier，因此 lint 只忽略 shared-verifier。
 
 **變更 `sandbox/` 內的 Runtime 檔案後，請重新執行上方 `bash sandbox/build.sh amd64` 或對應平台的建置命令，並使用新映像。** 預檢依 `versions.json` 核對 CLI 版本，每筆結果記錄 Runtime digest。執行時不比對 repo 檔案與映像內副本的位元組。若本機缺少題目映像，依錯誤提示執行 `docker pull --platform <platform> <image>`。
 
@@ -76,7 +76,7 @@ uv run --locked python -m drydock_eval smoke --docker --boundary \
 
 依序建立獨立 Trial，涵蓋正常、可寫層外洩、Host 輸出外洩、錯誤、逾時與模擬取消。正常案例檢查 sudo、setuid、封包 mark、未列主機、偽造 SNI，以及映像、可寫層與日誌。TLS 使用 Runtime 的 certifi，以 example.com 作對照。兩個反例分別在容器 `/tmp` 與 Host trial 目錄直接寫入假值，驗證可寫層與 Host 掃描都能抓到殘留。預期每個案例印出 boundary passed，最後回傳 passed=true。
 
-全部通過才寫入被忽略的 `.eval-run/boundary/`。Runtime digest、平台、Harbor 或 Docker Engine 版本、安全設定指紋變動時須重跑。live 使用紀錄中的不可變 Runtime 引用，缺少匹配紀錄時回報 blocked:credential_isolation。通過仍須滿足訂閱與正式主機清單等條件，目前未開啟正式派工。
+全部通過才寫入被忽略的 `.eval-run/boundary/`。Runtime digest、平台、Harbor 或 Docker Engine 版本、安全設定指紋變動時須重跑。live 使用紀錄中的不可變 Runtime 引用，缺少匹配紀錄時回報 blocked:credential_isolation。通過仍須滿足訂閱與正式主機清單等條件，目前只支援經授權的 Claude 單對測試。
 
 預檢失敗且尚未派工時會釋放租約。派工中斷或失敗後用 `uv run --locked python -m drydock_eval smoke --docker --recover` 回收已退出程序留下的容器、sidecar 和暫存區。檢查失敗會保留租約，禁止全域 prune。
 
@@ -84,21 +84,42 @@ uv run --locked python -m drydock_eval smoke --docker --boundary \
 
 ## 評測專用認證
 
-**設計已確認，尚未接入真實憑證。** 目前的離線測試使用模擬 harness。直接啟動 Harbor 會略過評測端的認證與資源檢查。
+**目前只有 Claude Code 支援手動登入，僅限授權後執行單對驗證。** 目前的離線測試使用模擬 harness。直接啟動 Harbor 會略過評測端的認證與資源檢查。
 
 Host 以 `~/.drydock-eval/<backend>/` 管理評測專用登入，與日常及 `~/.drydock-agents/` 的派工資料分開。Native 和 Dry 使用同一帳號與認證來源，各自在乾淨的容器執行。容器內的 Drydock 仍依 [OS 帳號](../src/drydock_agents/core/profiles.py) 尋找專用 profile，無須修改產品的環境過濾規則。
 
 | Harness | 優先驗證的方式 | 暫停條件 |
 | --- | --- | --- |
-| Claude Code | 評估 Harbor 的 OAuth 支援。只在執行時交付給需要的程序，另驗證 Dry Mode 使用的專用登入。 | Drydock 會移除外部 `CLAUDE_CODE_OAUTH_TOKEN`。若任一組無法確認訂閱登入，暫停該配對。 |
+| Claude Code | 使用下方的 `init` 完成訂閱登入。只在執行時交付給需要的程序，另驗證 Dry Mode 使用的專用登入。 | Drydock 會移除外部 `CLAUDE_CODE_OAUTH_TOKEN`。若任一組無法確認訂閱登入，暫停該配對。 |
 | Codex | 將評測用 `auth.json` 唯讀掛載。若沿用 Harbor 0.29.0 內建上傳流程，先驗證上傳目的地及更新位置都在 tmpfs。 | 只有 `/tmp` 路徑名稱不足以證明使用 tmpfs。若需更新但無法安全延續登入，停止並要求重新授權。 |
 | agy | 優先在獨立的 Linux 登入容器完成一次授權，僅將必要登入狀態保存到外部專用儲存。測試時以唯讀方式提供。 | 若依賴不可攜的 keyring，不匯出主機鑰匙圈，也不將已登入容器製成映像。 |
+
+### 手動登入與確認 Claude Code 訂閱
+
+請由使用者在 `evaluation/` 執行，請先建置 Runtime。
+
+```sh
+uv run --locked python -m drydock_eval init --harness claude
+uv run --locked python -m drydock_eval init --harness claude --check
+```
+
+第一行在一次性互動容器啟動 OAuth。容器無法開啟瀏覽器，請在本機瀏覽器開啟畫面上的網址完成授權，再將頁面顯示的授權碼貼到 `Paste code here if prompted >`。登入資料保存在 `~/.drydock-eval/claude/`，該目錄與 `~/.drydock-eval/` 權限均為 `0700`。登入後會執行一次第二行的檢查。
+
+第二行可單獨執行。新容器唯讀掛入登入目錄，複製到 tmpfs 後查詢狀態，不寫回主機。狀態只顯示是否登入、登入方式、API 提供者及可取得的訂閱類型，不顯示 email。請自行判斷結果是否正確。兩個指令都不派送模型任務。
+
+### Claude 單對驗證
+
+主機清單尚待實測。取得授權並通過上述邊界驗證後，指定模型與原題目錄執行。`--effort` 為選填，兩模式使用同一個值；省略時兩模式都維持 CLI 預設。`$sources` 是前面 `harbor download` 的輸出目錄。此命令會消耗訂閱額度，依序執行 Native 與 Dry，不重試。`doctor --harness claude` 只檢查本機條件。
+
+```sh
+uv run --locked python -m drydock_eval run --live --suite terminal --task polyglot-c-py --harness claude --source "$sources/terminal-bench-2-1/polyglot-c-py" --model "$model" --effort "$effort" --campaign claude-first
+```
 
 ### 每次執行的安全條件
 
 1. **建置**。映像只含工具與題目環境。禁止把真實憑證放入建置內容、映像層、啟動參數或持久化環境設定。不得對含登入狀態的容器執行 commit。
 2. **啟動**。只提供當次 harness 需要的憑證。檔案來源唯讀，若工具需要寫入則用每次獨立的 [tmpfs](https://docs.docker.com/engine/storage/tmpfs/)。檢查執行帳號、掛載、實際寫入位置及主機 swap 風險。禁止自動切換到付費 API。
-3. **執行**。唯讀掛載仍可被讀取。先確認題目程式無法讀取或外傳憑證，驗證器不取得憑證。若任務與 harness 共用可讀取憑證的身分且無額外隔離，僅執行無密鑰測試。每個認證來源一次只執行一個 trial，不自動將容器修改過的檔案寫回 Host。
+3. **執行**。唯讀掛載仍可被讀取。先確認題目程式無法讀取或外傳憑證，驗證器不取得憑證。若任務與 harness 共用可讀取憑證的身分且無額外隔離，僅執行無密鑰測試。每個認證來源一次只執行一個 trial。harness 在容器內更新 token 後，只將檢查通過的登入檔寫回 Host 的 `~/.drydock-eval/<backend>/`，其他檔案不寫回。
 4. **收尾**。成功、失敗、逾時與中斷都要移除容器及臨時資源。[停止容器仍會保留可寫層](https://docs.docker.com/reference/cli/docker/container/run/#clean-up---rm)。禁止收集認證目錄、原始環境與含密鑰的日誌或產物。
 
 首次 Docker 驗收使用唯一的假憑證字串，檢查 Host 來源未變、一般可寫層與匯出的日誌及產物無該字串、失敗及取消後沒有殘留資源。再以可信任的最小環境逐家驗證登入、更新及下一次啟動。每家都要記錄 Native 和 Dry 的結果，無法確認時標記受阻。

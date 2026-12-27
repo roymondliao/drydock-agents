@@ -134,6 +134,9 @@ class Usage:
     source: str
     missing_reason: str | None = None
 
+    cache_creation: int | None = None
+    plain_input: int | None = None
+
     def uncached(self) -> int | None:
         if (
             self.input is None
@@ -159,6 +162,8 @@ class Usage:
         return {
             "input": self.input,
             "cached": self.cached,
+            "cache_creation": self.cache_creation,
+            "plain_input": self.plain_input,
             "output": self.output,
             "scope": self.scope,
             "precision": self.precision,
@@ -175,6 +180,8 @@ class Usage:
         return normalize_usage(
             input_tokens=data.get("input"),
             cached_tokens=data.get("cached"),
+            cache_creation=data.get("cache_creation"),
+            plain_input=data.get("plain_input"),
             output_tokens=data.get("output"),
             scope=data.get("scope"),
             precision=str(data.get("precision", "unknown")),
@@ -187,6 +194,8 @@ def normalize_usage(
     *,
     input_tokens: Any,
     cached_tokens: Any,
+    cache_creation=None,
+    plain_input=None,
     output_tokens: Any,
     scope: str | None,
     precision: str,
@@ -218,6 +227,8 @@ def normalize_usage(
     return Usage(
         input=in_val,
         cached=cached_val,
+        cache_creation=cache_creation,
+        plain_input=plain_input,
         output=out_val,
         scope=scope,
         precision=precision,

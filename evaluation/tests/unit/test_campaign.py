@@ -89,13 +89,15 @@ except RuntimeError:
                             self.fail()
             self.assertFalse(list(root.glob("*.json")))
 
-    def test_live_never_dispatches(self):
+    def test_live_rejects_bulk_dispatch(self):
         with TemporaryDirectory() as tmp:
             self.assertEqual(
                 main(
                     [
                         "run",
                         "--live",
+                        "--model",
+                        "sonnet",
                         "--campaign",
                         "live",
                         "--results-dir",
@@ -103,8 +105,6 @@ except RuntimeError:
                         "--all-selected",
                     ]
                 ),
-                3,
+                2,
             )
-            store = CampaignStore(Path(tmp), "live")
-            self.assertFalse(store.load_snapshot().results)
-            self.assertIn("Isolation", store.report_path.read_text())
+            self.assertFalse(CampaignStore(Path(tmp), "live").exists())

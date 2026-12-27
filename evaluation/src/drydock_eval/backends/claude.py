@@ -6,14 +6,19 @@ from ..doctor import (
     finalize_usage,
 )
 
+# From https://code.claude.com/docs/en/network-config (claude.ai account rows);
+# confirm with the first authorized pair.
+HOSTS = {"2.1.357": ["api.anthropic.com", "claude.ai", "platform.claude.com"]}
 DRY_WORKTREE = True
 NATIVE_FORMAT = "json"
 
 
-def native_argv(model: str | None) -> list[str]:
+def native_argv(model: str | None, effort: str | None = None) -> list[str]:
     args = ["claude", "-p", "--output-format", "json"]
     if model:
         args.extend(["--model", model])
+    if effort is not None:
+        args.extend(["--effort", effort])
     return args
 
 
@@ -44,6 +49,17 @@ def normalize_usage(
         return finalize_usage(
             None, None, None, source=scope, precision="exact", version=version
         )
+    if "cached_input_tokens" in raw and "cache_creation_input_tokens" not in raw:
+        # Drydock already includes both cache components in input_tokens.
+        return finalize_usage(
+            raw.get("input_tokens"),
+            raw.get("cached_input_tokens"),
+            raw.get("output_tokens"),
+            source=scope,
+            precision="exact",
+            version=version,
+            notes=("dry_cache_split_unavailable",),
+        )
     inp, cc, cr, out = (
         raw.get("input_tokens"),
         raw.get("cache_creation_input_tokens"),
@@ -63,4 +79,30 @@ def normalize_usage(
         precision="exact",
         version=version,
         raw_parts=(inp, cc, cr),
+    )
+
+
+def trial_usage(raw, mode):
+    from ..measure import Usage
+
+    raw = raw or {}
+    normalized = normalize_usage(raw)
+    reason = normalized.notes[0] if normalized.notes else None
+    if normalized.status != "ok":
+        reason = normalized.status
+    total = normalized.input_tokens
+    return Usage(
+        total,
+        normalized.cached_input_tokens,
+        normalized.output_tokens,
+        "round",
+        "exact",
+        "claude" if mode == "native" else "drydock",
+        missing_reason=reason,
+        plain_input=raw.get("input_tokens")
+        if not normalized.notes and total is not None
+        else None,
+        cache_creation=raw.get("cache_creation_input_tokens")
+        if total is not None
+        else None,
     )

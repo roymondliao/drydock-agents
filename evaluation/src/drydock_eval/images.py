@@ -190,7 +190,13 @@ class PreparedTask:
 
 
 def prepare_terminal(
-    row, source: Path, dest: Path, image: str, label: str, wiring: bool = False
+    row,
+    source: Path,
+    dest: Path,
+    image: str,
+    label: str,
+    wiring: bool = False,
+    hosts=None,
 ) -> PreparedTask:
     from harbor.publisher.packager import Packager
 
@@ -210,7 +216,8 @@ def prepare_terminal(
     if any(env[k] <= 0 for k in ("cpus", "memory_mb", "storage_mb")):
         raise ValueError("unknown resources")
     policy = (
-        'user = "agent"\nnetwork_mode = "allowlist"\nallowed_hosts = ["example.com"]'
+        'user = "agent"\nnetwork_mode = "allowlist"\nallowed_hosts = '
+        + json.dumps(hosts or ["example.com"])
     )
     if wiring:
         # A distinct, unscored control. Never report this verifier as the benchmark.
@@ -268,6 +275,14 @@ def prepare_terminal(
     )
 
 
+def runtime_tag(platform="linux/amd64"):
+    from importlib.metadata import version
+
+    if platform not in ("linux/amd64", "linux/arm64"):
+        raise ValueError("runtime_incompatible")
+    return f"drydock-eval:{version('drydock-evaluation')}-{platform.split('/')[1]}"
+
+
 def build_spec(context: Path, platform: str) -> RuntimeSpec:
     (wheel,) = context.glob("*.whl")
     allowed = {wheel, context / "requirements.txt", context / ".gitignore"}
@@ -284,12 +299,9 @@ if __name__ == "__main__":
     spec = build_spec(context, "linux/" + sys.argv[1])
     for name in INPUTS:
         shutil.copyfile(SANDBOX / name, context / name)
-    tag = "drydock-eval:" + spec.key
-    if subprocess.run(
-        ["docker", "image", "inspect", tag], capture_output=True
-    ).returncode:
-        subprocess.run(
-            ["docker", "build", "--platform", spec.platform, "-t", tag, str(context)],
-            check=True,
-        )
+    tag = runtime_tag(spec.platform)
+    subprocess.run(
+        ["docker", "build", "--platform", spec.platform, "-t", tag, str(context)],
+        check=True,
+    )
     print(tag)

@@ -1,11 +1,14 @@
-"""Container-only synthetic credential checks. Never launch inference."""
+"""Container-only profile setup, cleanup and synthetic boundary checks."""
 
 import json
+import tarfile
 import os
 import pwd
 import shutil
 import socket
 import ssl
+import stat
+from contextlib import ExitStack
 import subprocess
 import sys
 import time
@@ -32,7 +35,36 @@ def processes():
             pass
 
 
-def clean():
+def refreshed_credentials(mode):
+    relative = {"native": ".claude", "drydock": ".drydock-agents/claude"}.get(mode)
+    if not relative:
+        return b""
+    # Walk from / without following any links in the agent-controlled tree.
+    try:
+        with ExitStack() as stack:
+            parent = None
+            for part in (HOME / relative).parts:
+                parent = os.open(
+                    part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent
+                )
+                stack.callback(os.close, parent)
+            name = ".credentials.json"
+            info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
+                return b""
+            fd = os.open(
+                name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent
+            )
+            with os.fdopen(fd, "rb") as stream:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    return b""
+                data = stream.read(65537)
+                return data if len(data) <= 65536 else b""
+    except OSError:
+        return b""
+
+
+def clean(backend=None, mode=None):
     for _ in range(100):
         pids = list(processes())
         if not pids:
@@ -44,6 +76,7 @@ def clean():
                 pass
         time.sleep(0.02)
     require(not list(processes()))
+    credentials = refreshed_credentials(mode) if backend == "claude" else b""
     for item in HOME.iterdir():
         if item.is_symlink() or not item.is_dir():
             item.unlink()
@@ -52,6 +85,8 @@ def clean():
     HOME.chmod(0)
     os.chown(HOME, 0, 0)
     require(not list(processes()) and not any(HOME.iterdir()))
+    if credentials:
+        sys.stdout.buffer.write(credentials)
 
 
 def profile(backend, mode):
@@ -108,17 +143,46 @@ def probe():
             require(False)
 
 
-def setup(backend, mode):
+def extract_login(stream, folder):
+    folder.chmod(0o700)
+    with tarfile.open(fileobj=stream, mode="r|") as archive:
+        for entry in archive:
+            relative = Path(entry.name)
+            require(
+                relative.parts
+                and not relative.is_absolute()
+                and ".." not in relative.parts
+            )
+            require(entry.isdir() or entry.isreg())
+            target = folder / relative
+            parent = target if entry.isdir() else target.parent
+            parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            parent.chmod(0o700)
+            if entry.isreg():
+                source = archive.extractfile(entry)
+                if source is None:
+                    raise RuntimeError("blocked:credential_isolation")
+                with source, target.open("xb") as dest:
+                    target.chmod(0o600)
+                    shutil.copyfileobj(source, dest)
+
+
+def setup(backend, mode, live=False):
     os.umask(0o077)
     check_initial_home(HOME)
     folder = profile(backend, mode)
     folder.mkdir(parents=True, exist_ok=True)
+    if live:
+        require(backend == "claude")
+        extract_login(sys.stdin.buffer, folder)
     for name, value in json.loads((HERE / "settings.json").read_text())[
         backend
     ].items():
         path = folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(value)
+    if live:
+        return
     name = {"claude": ".credentials.json", "codex": "auth.json", "agy": "fixture.json"}[
         backend
     ]

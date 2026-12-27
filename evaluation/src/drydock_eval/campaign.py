@@ -1,4 +1,4 @@
-"""Execute a frozen selection. Only synthetic workloads are enabled."""
+"""Execute a frozen selection. Live execution is restricted to one Claude pair."""
 
 import asyncio
 from collections import defaultdict
@@ -26,6 +26,10 @@ async def run_selected(args) -> int:
     selected = expand(
         m, args.campaign, suite=args.suite, task=args.task, harness=args.harness
     )
+    if kind == "live":
+        from .live import run_pair
+
+        return await run_pair(args, store, m, selected, rows)
     if args.rerun:
         if not args.mode or args.resume or args.all_selected:
             raise StoreError("Specify one rerun")
@@ -93,44 +97,14 @@ async def run_selected(args) -> int:
         active: set[str] = set()
         overlaps = defaultdict(set)
 
-        isolation = {}
-        if kind == "live":
-            from .proof import require_record, BLOCKED
-
-            for platform in {rows[t.suite, t.task]["platform"] for t in selected}:
-                try:
-                    require_record(args.runtime, platform)
-                except RuntimeError:
-                    print(BLOCKED)
-                    isolation[platform] = BLOCKED
-
         async def execute(t: TrialSpec):
             nonlocal order, status
             key = trial_key(t)
             row = rows[t.suite, t.task]
-            from .doctor import run_doctor
-
-            if (
-                (
-                    kind == "live"
-                    and (
-                        row["platform"] in isolation
-                        or not run_doctor(t.harness).allowed
-                    )
-                )
-                or kind == "sandbox"
-                and t.harness != "claude"
-            ):
+            if kind == "sandbox" and t.harness != "claude":
                 states[key] = "blocked"
                 status = 3
-                return ExecResult(
-                    "blocked",
-                    reason=isolation.get(row["platform"], "isolation_unverified")
-                    if kind == "live"
-                    else "unsupported_image",
-                )
-            if kind == "live":
-                raise StoreError("Live transport is disabled")
+                return ExecResult("blocked", reason="unsupported_image")
             digest = digests.get(t.suite, "fixture:local")
             fp = compute_fingerprint(
                 dict(

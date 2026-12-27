@@ -49,6 +49,8 @@ TASK-001 至 003 是先完成的共用基礎。之後改採 vertical slice：每
 | `report ID [--format FORMAT]` | 離線查 SQLite，按需顯示或匯出 Markdown、CSV、JSON，禁止補跑 |
 | `smoke --offline / --docker` | 分別驗證替身與無密鑰容器，結果與正式資料分組 |
 
+`init`、`smoke`、`run` 的 `--runtime` 為選填，預設為目前版本的 amd64 Runtime tag。
+
 `plan/run` 共用 `--dataset`、`--task`（連同題庫）、`--harness`、`--concurrency`（1 或 2） 與 `--config`。未指定時使用已設定的題單、harness 與雙槽上限。續跑禁止改變實驗條件。`--yes` 只略過已選範圍的互動確認，不略過安全預檢。未提供明確確認的非互動付費派工應退出。退出碼 0 為執行完畢（含試題未通過），2 為選取或設定無效，3 為受阻、延後、未知或環境失敗，130 為使用者中斷。
 
 ## 題單和計畫
@@ -64,7 +66,7 @@ TASK-001 至 003 是先完成的共用基礎。之後改採 vertical slice：每
 ### 準備與掛載
 
 1. 由題單項目與本機 Harbor task 目錄組成 `PreparedTask`，含 task digest、本機路徑、題目映像 digest、平台、交付路徑、verifier、網路及資源峰值。資源與時限來自 `task.toml`。`terminal.py` 依選中題號處理，移除固定取 `tasks[0]` 的限制。題單的 tag 須解析成不可變引用。不得修改官方服務、工作目錄、使用者或判分。
-2. `images.py` 將舊 Hybrid 建置改為解析 `RuntimeSpec`。建置輸入限三家 Linux CLI 的版本及校驗值、Python 和相依套件、Drydock wheel、計時器、啟動腳本、平台及 ABI。取得方式依 [Runtime 內容](SYSTEM_DESIGN.md#共用-runtime-image-mount)：Claude Code 與 Codex 用官方安裝腳本並固定版本，agy 用固定版本的 GitHub release，Python 用 `uv python install`。版本、下載網址與 sha256 寫在 evaluation 內的版本清單，由 `RuntimeSpec` 讀取並納入 Runtime 的鍵。禁止以整個 repo 或 HOME 為建置內容。Runtime 的鍵排除題號、模式和批次。不同版本並存，禁止原地更新。
+2. `images.py` 將舊 Hybrid 建置改為解析 `RuntimeSpec`。建置輸入限三家 Linux CLI 的版本及校驗值、Python 和相依套件、Drydock wheel、計時器、啟動腳本、平台及 ABI。取得方式依 [Runtime 內容](SYSTEM_DESIGN.md#共用-runtime-image-mount)：Claude Code 與 Codex 用官方安裝腳本並固定版本，agy 用固定版本的 GitHub release，Python 用 `uv python install`。版本、下載網址與 sha256 寫在 evaluation 內的版本清單，由 `RuntimeSpec` 讀取並納入 Runtime 的鍵。禁止以整個 repo 或 HOME 為建置內容。映像 tag 為 `drydock-eval:<evaluation 版本>-<arch>`，版本取自 `evaluation/pyproject.toml`，例如 `drydock-eval:0.1.0-amd64`。建置一律執行 `docker build`：內容未變時沿用快取，內容改變時 tag 指向新映像。只有更換 CLI 版本等需要區分世代時才提升版本。tag 只是方便輸入的名稱，邊界紀錄、配對與結果一律記錄解析後的不可變 digest，不以 tag 判斷 Runtime 是否相同。
 3. Runtime 映像根目錄下的 `bin/`、`python/`、`deps/`、`measurement/` 掛至 `/opt/drydock-eval`。檢查目標路徑不遮蔽題目內容。工具以絕對路徑或命令專用 PATH 啟動。必要時以私有 wrapper 指定對應 loader 與函式庫，避免改寫原題和 verifier 的搜尋路徑。
 4. `doctor` 先以無密鑰試掛載檢查 Docker backend、Compose、平台及可執行性。以 `--version`、`dry-worker --help` 和 `dry-worker backends --json` 核對實際版本與功能，並以校驗值驗證計時工具。失敗回報 `image_mount_unsupported`、`runtime_incompatible` 或 `capability_unsupported`，不得默默回退到其他執行方式。
 
@@ -117,7 +119,7 @@ result = await trial.run()
   2. 每輪設定：`docker inspect` 核對 agent 帳號非 root、`no-new-privileges`、無 capability、`network_mode = "allowlist"`、`/home/agent` 為 tmpfs、沒有 bind mount、image 掛載 RW=false。`allowed_hosts` 是該家 harness 的主機清單加上題目說明需要的主機，皆為精確主機名稱；harness 主機清單依 CLI 版本實測後固定在 evaluation 設定中，並納入設定指紋。v1 題目的說明都不需要網路，所以 Agent 階段只有 harness 主機。
   3. 每輪驗收前：結束 agent 帳號的所有程序並刪除 `/home/agent`，確認沒有該帳號的程序才開始驗收。驗收階段沿用原題 `task.toml` 的網路設定。
   4. 每輪結束後：掃描 Harbor 複製到 Host 的 trial 目錄（含 verifier、agent 與 artifacts）與本地紀錄，不得有憑證內容。DNS 夾帶是已接受的殘餘風險，不列入檢查。
-- 授權由使用者負責，因此 `init` 只由使用者觸發：建立 `~/.drydock-eval/<backend>/`，以 Runtime 唯讀掛入、非 root、`no-new-privileges`、不加 capability 的一次性登入容器執行該家原生登入，只把該目錄可寫掛入，結束即刪除容器，最後顯示登入狀態供使用者判斷。登入後由使用者執行 `init --harness H --check` 確認：以新容器唯讀掛入、複製到 tmpfs 再顯示登入狀態，和 trial 使用登入資料的方式相同。`init` 不自動驗證、不切換或合併登入資料。trial 只以唯讀方式讀取該目錄；不存在時提示先執行 `init`，不送模型。Trial 內若需更新，只在私有 tmpfs 操作，禁止同步回 Host。容器只傳入評測需要的環境變數，不帶 API Key，因此不會改走付費 API；登入失效時該次記為失敗並保留原因。不得將 token 放入 argv、Docker 設定、映像或正式紀錄。
+- 授權由使用者負責，因此 `init` 只由使用者觸發：建立 `~/.drydock-eval/<backend>/`，以 Runtime 唯讀掛入、非 root、`no-new-privileges`、不加 capability 的一次性登入容器執行該家原生登入，只把該目錄可寫掛入，結束即刪除容器，最後顯示登入狀態供使用者判斷。登入後由使用者執行 `init --harness H --check` 確認：以新容器唯讀掛入、複製到 tmpfs 再顯示登入狀態，和 trial 使用登入資料的方式相同。`init` 不自動驗證、不切換或合併登入資料。trial 從該目錄複製登入資料；不存在時提示先執行 `init`，不送模型。Trial 內的更新在私有 tmpfs 進行，結束時依 [容器內的 profile](SYSTEM_DESIGN.md#容器內的-profile) 檢查後只寫回登入檔。容器只傳入評測需要的環境變數，不帶 API Key，因此不會改走付費 API；登入失效時該次記為失敗並保留原因。不得將 token 放入 argv、Docker 設定、映像或正式紀錄。
 - 若隔離需要新增容器，納入峰值。原題工具語意或權限受影響時停止。現有 PoC 未證明任何一家能滿足此條件。只有針對該家驗證通過後才能啟用 live。
 
 ## 雙槽與持久化

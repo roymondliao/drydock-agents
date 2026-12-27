@@ -121,7 +121,7 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 
 ## 認證與生命週期
 
-**授權由使用者負責，`init` 只由使用者觸發。** `init --harness H` 建立 `~/.drydock-eval/<backend>/`，啟動無題目的 Login Container，使用者在 Host 瀏覽器完成原生 OAuth，登入資料只寫入該目錄，容器結束即刪除，最後顯示登入狀態。登入後由使用者執行 `init --harness H --check` 確認：以新容器唯讀掛入該目錄、複製到 tmpfs，顯示是否登入、登入方式與訂閱類型（不含 email），由使用者判斷。這和 trial 使用登入資料的方式相同，所以通過即代表登入可帶進 trial。`init` 不自動驗證或切換登入資料；trial 只唯讀讀取該目錄，不存在時提示先執行 `init`。
+**授權由使用者負責，`init` 只由使用者觸發。** `init --harness H` 建立 `~/.drydock-eval/<backend>/`，啟動無題目的 Login Container，使用者在 Host 瀏覽器完成原生 OAuth，登入資料只寫入該目錄，容器結束即刪除，最後顯示登入狀態。登入後由使用者執行 `init --harness H --check` 確認：以新容器唯讀掛入該目錄、複製到 tmpfs，顯示是否登入、登入方式與訂閱類型（不含 email），由使用者判斷。這和 trial 使用登入資料的方式相同，所以通過即代表登入可帶進 trial。`init` 不自動驗證或切換登入資料；trial 從該目錄複製登入資料，只在 harness 更新 token 後寫回登入檔；目錄不存在時提示先執行 `init`。
 
 **訂閱制只有使用者本人的帳號，共用的是該帳號下另外為評測登入的一份登入資料。** 不重用日常登入，評測結束後只撤銷這份登入，不影響使用者平常的使用。各家撤銷單一登入的方式在對應 TASK 實測。每個 trial 單獨建立執行狀態。Host 的 `~/.drydock-eval/<backend>/` 只保存這份評測登入資料或安全儲存引用。Native 與 Dry 的執行時 profile 都只建立在 trial 容器內，Host 上不建立，見下節。
 
@@ -134,7 +134,7 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 | 資料 | 位置 | 內容 |
 | --- | --- | --- |
 | 設定範本 | evaluation repo，納入版控 | 各家共用的原生設定，例如 Codex 的 `config.toml`：sandbox 與核准設定、`web_search`、模型、effort、關閉自動更新。不含秘密，雜湊納入設定指紋 |
-| 評測登入 | Host `~/.drydock-eval/<backend>/` | 只有使用者執行 `init` 登入產生的資料，以唯讀方式提供給 trial，不寫回。此目錄不放結果或日誌 |
+| 評測登入 | Host `~/.drydock-eval/<backend>/` | 使用者執行 `init` 登入產生的資料，複製進 trial 使用。harness 更新過的 token 會寫回此處。此目錄不放結果或日誌 |
 | 執行時 profile | trial 容器內 | 設定範本、登入資料副本，以及 harness 寫入的 session 與日誌，隨容器丟棄 |
 
 Native 與 Dry 是不同 trial、不同容器，各自只建立該模式的目錄。以下路徑都在容器內，`/home/agent` 是容器內 agent 帳號的家目錄。以 Codex 為例，Native 用原生預設的 `/home/agent/.codex/`，Dry 用 `/home/agent/.drydock-agents/codex/`，由 Drydock 設定 `CODEX_HOME`。Claude Code 與 agy 依各自的原生位置與 [profiles.py](../../src/drydock_agents/core/profiles.py) 的對應目錄，細節在 TASK-004（Claude Code）、TASK-006（agy）實測。兩邊設定由同一份範本產生，登入資料從同一個唯讀來源複製。
@@ -147,7 +147,14 @@ Native 與 Dry 是不同 trial、不同容器，各自只建立該模式的目�
 4. **執行**受測模式。
 5. **驗收前清理**。結束 agent 帳號所有程序，刪除整個家目錄。
 
-harness 在容器內更新 token 時，新 token 隨容器丟棄，不寫回 Host。若更新會使舊 token 失效，依上文停用該來源並要求重新授權，由各家 TASK 驗證。
+**更新後的 token 寫回 Host。** access token 過期時，harness 會在容器內換發新 token，舊的 refresh token 隨即失效。若不寫回，Host 只剩失效的登入，下一個 trial 就會登入失敗（2026-12-27 Claude Code 實測）。因此每個模式結束時，不論成功、失敗或逾時：
+
+1. 停止容器內 agent 帳號的所有程序，取出該模式 profile 的登入檔，再清空 `/home/agent`。
+2. 登入檔經 `docker exec` 的 stdout 交給 Host 程式，不掛載 Host 目錄，也不寫入日誌或紀錄。
+3. Host 檢查後才以原子替換寫回（`0600`）：內容有變、結構與原檔相同、token 不為空、到期時間比原檔晚，且原檔在執行期間沒有被其他登入改過。任一項不符就保留原檔，並回報 `login_not_saved`。
+4. 殘留掃描同時比對新舊 token。下一個模式重新讀取 Host 的登入資料。
+
+只寫回登入檔，不寫回設定、session 或其他檔案。容器內的命令和 harness 是同一個身分，理論上能竄改登入檔；上述檢查只能擋下損壞或被清空的內容，這是已接受的限制。各家登入檔與欄位由各自的 TASK 實作。
 
 ### 各家策略
 
@@ -168,7 +175,7 @@ harness 在容器內更新 token 時，新 token 隨容器丟棄，不寫回 Hos
 | 執行及評分 | Agent 執行期間，模型的命令與 CLI 同一身分，讀得到憑證。這是已接受的限制，Harbor 也相同（[#4838](https://github.com/harbor-framework/harbor/issues/4838)）。外洩防線是網路：Agent 階段使用 `network_mode = "allowlist"`，`allowed_hosts` 只列該家 harness 必要主機與題目說明需要的主機，一律用精確主機名稱，不用涵蓋共用雲端服務的萬用字元。主機清單未經實測固定前，只准執行假憑證測試。 |
 | 白名單的範圍 | Harbor 的 sidecar 與 agent 容器共用網路環境：TCP 一律轉給 gost 代理，依 SNI 或 HTTP Host 比對白名單；放行本機位址、`resolv.conf` 的 DNS、ICMP，以及帶 gost mark 的封包；其他非 TCP 拒絕。非 root 帳號無法替封包設定 mark。DNS 仍可夾帶資料，這是已接受的殘餘風險，評測後撤銷登入以限縮影響。sidecar 計入容器峰值。 |
 | 驗收前 | Harbor 在同一個容器內執行原題的 `tests/test.sh`，再把 `/logs` 複製到 Host 的 trial 目錄讀取 reward。`test.sh` 是原題的固定腳本，不會讀憑證；會讀憑證的只有 Agent。要防的是 Agent 留下的東西：仍在執行的背景程序（驗收階段沿用原題網路設定，不再受白名單限制），以及複製到 `/app` 或 `/logs` 的憑證副本（會隨 Harbor 複製進 Host 的結果）。因此 Agent 結束後先結束 agent 帳號的所有程序並刪除 `/home/agent`，才開始驗收。複製回 Host 的內容只留必要結果：`agent.exclude_logs = ["*"]` 不帶回 `/logs/agent`，`verifier.include_logs` 只留 `reward.txt`、`reward.json`、`ctrf.json`，題目不宣告 artifacts。Harbor 自己寫的 `result.json`、`exception.txt`、`trial.log` 在 agent 命令失敗時會含 agent 的 stdout/stderr，因此結束後掃描整個 trial 目錄（篩選後只剩幾個小檔案）。Harbor 只在 `auto_mounting=True` 時把輸出目錄綁定到 Host，預設關閉；評測不開啟，agent 容器不得有任何 bind mount。 |
-| 清理與更新 | 回收子程序、移除容器與臨時資源，再檢查殘留。處理成功、失敗、逾時、取消與異常退出後的恢復。禁止把容器變更自動寫回 Host。若 refresh 使舊登入失效，停用該來源並要求重新授權。評測結束後撤銷該次評測登入。 |
+| 清理與更新 | 回收子程序、移除容器與臨時資源，再檢查殘留。處理成功、失敗、逾時、取消與異常退出後的恢復。除更新後的登入檔依[容器內的 profile](#容器內的-profile) 寫回外，禁止把容器變更寫回 Host。登入失效且無法更新時，要求重新授權。評測結束後撤銷該次評測登入。 |
 
 **每輪做的事與一次性證明**。上表的條件分兩種落實方式，避免每輪重複證明同一件事：
 
@@ -204,8 +211,9 @@ harness 在容器內更新 token 時，新 token 隨容器丟棄，不寫回 Hos
 | `trials/` | Harbor 的 `trials_dir`，暫存 |
 | `retained-trials/` | 掃描通過後保留的失敗 trial |
 | `boundary/` | 一次性邊界檢查紀錄 |
+| `sources/` | `harbor download` 下載的原題目錄，例如 `sources/terminal-bench-2-1/<task>/`，只供 `--source` 使用 |
 
-放在 evaluation 專案內，跟著該專案的程式與設定走，根專案不需要知道它。結果跟著 checkout 走，刪除 worktree 前先匯出需要的報告。租約只存在該 checkout，因此預約前另查 Docker 是否有任何 checkout 留下、帶 evaluation 標籤的容器，有則不派工，避免兩個 checkout 同時占用 Docker。
+放在 evaluation 專案內，跟著該專案的程式與設定走，根專案不需要知道它。`sources/` 的內容由 manifest 固定版本，執行前以 `source_sha256` 與 `verifier_sha256` 核對，刪除後可重新下載。結果跟著 checkout 走，刪除 worktree 前先匯出需要的報告。租約只存在該 checkout，因此預約前另查 Docker 是否有任何 checkout 留下、帶 evaluation 標籤的容器，有則不派工，避免兩個 checkout 同時占用 Docker。
 
 `evaluation.db` 是唯一狀態來源。由生命週期 callback 交易式更新進度、量測和租約。每筆結束即保存，進度及部分報告隨時從資料庫重建。Markdown、CSV 和 JSON 只作匯出，不依靠報告或檔案存在與否推斷是否已派工。
 

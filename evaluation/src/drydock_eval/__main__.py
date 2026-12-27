@@ -8,6 +8,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from drydock_eval.images import runtime_tag
 from drydock_eval.report import rebuild_report
 from drydock_eval import store as storage
 from drydock_eval.store import StoreError, validate_campaign
@@ -16,6 +17,11 @@ from drydock_eval.store import StoreError, validate_campaign
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="drydock_eval")
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    init = subparsers.add_parser("init", help="Log in or check harness login status")
+    init.add_argument("--harness", required=True, choices=("claude", "codex", "agy"))
+    init.add_argument("--runtime", default=runtime_tag())
+    init.add_argument("--check", action="store_true", help="Only show login status")
 
     smoke = subparsers.add_parser(
         "smoke", help="Synthetic Docker pair without inference"
@@ -28,7 +34,7 @@ def _build_parser() -> argparse.ArgumentParser:
     action.add_argument("--fault", choices=("error", "timeout"))
     smoke.add_argument("--task")
     smoke.add_argument("--source", type=Path)
-    smoke.add_argument("--runtime")
+    smoke.add_argument("--runtime", default=runtime_tag())
     smoke.add_argument("--harness", choices=("claude", "codex", "agy"))
 
     doctor = subparsers.add_parser(
@@ -36,7 +42,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     doctor.add_argument("--harness", required=True, choices=("claude", "codex", "agy"))
     run_p = subparsers.add_parser("run", help="Run an evaluation campaign")
-    run_p.add_argument("--runtime")
+    run_p.add_argument("--runtime", default=runtime_tag())
+    run_p.add_argument("--model", help="Model for both modes (required for --live)")
+    run_p.add_argument("--effort", help="Effort for both modes (live only)")
     run_p.add_argument("--campaign", required=True)
     run_p.add_argument("--results-dir", type=Path, default=storage.RUN_ROOT / "results")
     run_p.add_argument("--slots", type=int, choices=(1, 2))
@@ -78,6 +86,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return code
 
     try:
+        if args.command == "init":
+            from .login import run_init
+
+            return run_init(args.harness, args.runtime, args.check)
         if args.command == "smoke":
             import asyncio
             from .terminal import recover, smoke
@@ -107,9 +119,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             from .doctor import run_doctor
             from dataclasses import asdict
 
+            if args.harness == "claude":
+                from .live import offline_checks
+
+                print(json.dumps(offline_checks(), indent=2))
+                return 3
             result = run_doctor(args.harness)
             print(json.dumps(asdict(result), indent=2))
             return 0 if result.allowed else 3
+        if args.command == "run" and args.live and not args.model:
+            print("--live requires --model", file=sys.stderr)
+            return 2
+        if args.command == "run" and args.effort is not None:
+            if not args.live or not args.effort.strip():
+                print("--effort requires --live and a nonblank value", file=sys.stderr)
+                return 2
         validate_campaign(args.campaign)
         if args.command == "plan":
             from .manifest import load_manifest, MANIFEST_SHA256

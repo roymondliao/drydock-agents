@@ -1,0 +1,409 @@
+"""Single sequential Claude pair. No credential data in Harbor configuration."""
+
+import io
+import json
+import os
+import re
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+from contextvars import ContextVar
+from time import monotonic_ns
+
+from . import proof, terminal
+from .backends import claude
+from .campaign import stamp
+from .images import SANDBOX
+from .login import _login_dir
+from .manifest import MANIFEST_SHA256
+from .measure import TrialResult, Usage, compute_fingerprint
+from .report import render_campaign_report
+from .scheduler import trial_key
+from .store import StoreError
+
+archive = ContextVar("login_archive")
+needles = ContextVar("login_secrets")
+
+
+class Blocked(RuntimeError):
+    pass
+
+
+def collect_secrets(secrets, data, name):
+    # Tiny noncredential files (e.g. empty JSON) also occur in Harbor logs.
+    if len(data) >= 8 or (data and name == ".credentials.json"):
+        secrets.add(data)
+    # Include individual OAuth values, even in reformatted JSON.
+    secrets.update(
+        re.findall(rb'(?i)"[^"]*(?:token|secret|key)"\s*:\s*"([^"]+)"', data)
+    )
+    secrets.update(re.findall(rb"sk-ant-[A-Za-z0-9_-]+", data))
+
+
+def sent_credentials():
+    with tarfile.open(fileobj=io.BytesIO(archive.get()), mode="r:") as tar:
+        stream = tar.extractfile(".credentials.json")
+        if stream is None:
+            raise ValueError
+        with stream:
+            return stream.read()
+
+
+def save_login(data):
+    name = ".credentials.json"
+    collect_secrets(needles.get(), data, name)
+    try:
+        sent = sent_credentials()
+        if data == sent:
+            return
+        old, new = json.loads(sent), json.loads(data)
+        if (
+            not isinstance(old, dict)
+            or not isinstance(new, dict)
+            or old.keys() != new.keys()
+        ):
+            raise ValueError
+        oauth = new["claudeAiOauth"]
+        previous = old["claudeAiOauth"]["expiresAt"]
+        if not isinstance(oauth, dict) or any(
+            not isinstance(oauth.get(key), str) or not oauth[key].strip()
+            for key in ("accessToken", "refreshToken")
+        ):
+            raise ValueError
+        expiry = oauth["expiresAt"]
+        if type(previous) is not int or type(expiry) is not int or expiry <= previous:
+            raise ValueError
+        folder = _login_dir(True)
+        if folder is None:
+            raise ValueError
+        target = folder / name
+        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as temp:
+            try:
+                os.fchmod(temp.fileno(), 0o600)
+                temp.write(data)
+                temp.flush()
+                os.fsync(temp.fileno())
+                if (
+                    target.is_symlink()
+                    or not target.is_file()
+                    or target.read_bytes() != sent
+                ):
+                    raise ValueError
+                os.replace(temp.name, target)
+            finally:
+                Path(temp.name).unlink(missing_ok=True)
+    except Exception:
+        # Credential errors must never expose content or affect the trial.
+        print("login_not_saved", file=sys.stderr)
+
+
+def pack(folder):
+    stream = io.BytesIO()
+    secrets = set()
+    with tarfile.open(fileobj=stream, mode="w") as tar:
+        for path in folder.rglob("*"):
+            info = tar.gettarinfo(str(path), str(path.relative_to(folder)))
+            if info.isdir():
+                tar.addfile(info)
+            elif info.isreg():
+                data = path.read_bytes()
+                tar.addfile(info, io.BytesIO(data))
+                collect_secrets(secrets, data, path.name)
+            else:
+                raise Blocked("unsafe_login_member")
+    if not secrets:
+        raise Blocked("empty_login")
+    return stream.getvalue(), secrets
+
+
+def scan_login(root):
+    for secret in needles.get():
+        terminal.scan_tree(root, secret)
+
+
+def check_env(config):
+    for item in config["Env"]:
+        name = item.partition("=")[0].upper()
+        if name.endswith(("_API_KEY", "_TOKEN")) or name in ("API_KEY", "TOKEN"):
+            raise Blocked("container_credential_variable")
+
+
+def settings(mode, model, version, effort=None):
+    from .agent import dry_argv
+
+    argv = (
+        claude.native_argv(model, effort)
+        if mode == "native"
+        else dry_argv("claude", "/app", model, effort)
+    )
+    template = json.loads((SANDBOX / "settings.json").read_bytes())["claude"]
+    permissions = json.loads(template["settings.json"]).get("permissions", "default")
+
+    def option(name, default):
+        return argv[argv.index(name) + 1] if name in argv else default
+
+    return dict(
+        model=option("--model", None),
+        effort=option("--effort", "default"),
+        permissions=option("--permission-mode", permissions),
+        config_digest=compute_fingerprint(template),
+        cli_version=version,
+        allowed_hosts=list(claude.HOSTS[version]),
+    )
+
+
+def parity(model, native_version, dry_version, effort=None):
+    native = settings("native", model, native_version, effort)
+    dry = settings("dry", model, dry_version, effort)
+    if native["model"] != model or native["effort"] != (effort or "default"):
+        raise Blocked("parity_mismatch:requested_settings")
+    for field in native:
+        if native[field] != dry.get(field):
+            raise Blocked("parity_mismatch:" + field)
+    return native
+
+
+def offline_checks():
+    version = json.loads((SANDBOX / "versions.json").read_bytes())["claude"]["version"]
+    try:
+        parity("runtime", version, version)
+        status = "matched"
+    except Blocked, KeyError, ValueError, OSError:
+        status = "unverified"
+    return dict(
+        login_directory="safe" if _login_dir(True) else "missing_or_unsafe",
+        settings_parity=status,
+        checked_at_run_time=[
+            "boundary_record",
+            "container_environment",
+            "model",
+            "effort",
+            "permissions",
+            "allowed_hosts",
+            "cli_version",
+            "capabilities",
+        ],
+    )
+
+
+async def run_pair(args, store, manifest, selected, rows):
+    if (args.suite, args.task, args.harness) != (
+        "terminal",
+        "polyglot-c-py",
+        "claude",
+    ) or (
+        args.all_selected
+        or args.resume
+        or args.rerun
+        or args.mode
+        or args.slots not in (None, 1)
+        or not args.source
+        or not args.model
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", args.model)
+    ):
+        raise StoreError("Specify one Claude polyglot-c-py pair, --source and --model")
+    row = rows[args.suite, args.task]
+    platform = row["platform"]
+    states = {}
+    plan = dict(
+        schema_version=1,
+        campaign=args.campaign,
+        slots=1,
+        run_kind="live",
+        manifest=manifest,
+        manifest_sha256=MANIFEST_SHA256,
+        states=states,
+    )
+
+    def blocked(reason):
+        print(reason)
+        plan["blocked_reason"] = reason
+        for trial in selected:
+            states.setdefault(trial_key(trial), "blocked")
+        store.save_plan(plan)
+        store.write_report(render_campaign_report(store.load_snapshot()))
+        return 3
+
+    with store.write_lock():
+        if store.exists():
+            raise StoreError("Campaign already exists")
+        # Cheap local prerequisite before even resolving a Docker tag.
+        if not _login_dir(True):
+            return blocked("Run init --harness claude first")
+        try:
+            runtime = terminal.resolve(args.runtime, platform)
+            proof.require_record(runtime, platform)
+        except Exception:
+            return blocked(proof.BLOCKED)
+        folder = _login_dir(True)
+        if not folder:
+            return blocked("Run init --harness claude first")
+        try:
+            with terminal.exclusive(row["peak"]):
+                try:
+                    task, runtime = terminal.preflight(row, args.source, runtime)
+                    version, entry = terminal.check_tools(
+                        task, platform, runtime, "claude", live=True
+                    )
+                    check_env(terminal.inspect_image(task, platform)["Config"])
+                    config = parity(args.model, version, entry["version"], args.effort)
+                except Exception as error:
+                    return blocked(f"preflight_failed: {error}")
+                with needles.set(set()):
+                    try:
+                        return await dispatch(
+                            args, store, selected, row, plan, task, runtime, config
+                        )
+                    except Blocked as error:
+                        return blocked(str(error))
+        except RuntimeError as error:
+            if str(error) in (
+                proof.BLOCKED,
+                "cleanup pending",
+                "Capacity unavailable or cleanup pending",
+            ):
+                return blocked(str(error))
+            raise
+
+
+async def dispatch(args, store, selected, row, plan, task, runtime, config):
+    first = selected[0]
+    identity = dict(
+        task_digest=row["revision"], image_digest=task, runtime_digest=runtime, **config
+    )
+    fp = compute_fingerprint(identity)
+    store.save_plan(plan)
+    store.save_pair(
+        first.pair_id,
+        dict(
+            schema_version=1,
+            campaign=args.campaign,
+            pair_id=first.pair_id,
+            suite=first.suite,
+            task_id=first.task,
+            ordinal=first.ordinal,
+            harness="claude",
+            fingerprint=fp,
+            **identity,
+        ),
+    )
+    code = 0
+    containers = set()
+    for order, trial in enumerate(selected, 1):
+        try:
+            folder = _login_dir(True)
+            if folder is None:
+                raise Blocked("login_pack_failed")
+            payload, secrets = pack(folder)
+            needles.get().update(secrets)
+        except Blocked:
+            raise
+        except Exception:
+            raise Blocked("login_pack_failed") from None
+        key = trial_key(trial)
+        plan["states"][key] = "dispatching"
+        store.save_plan(plan)
+        start = stamp()
+        before = monotonic_ns()
+        try:
+            with archive.set(payload):
+                data = await terminal.execute(
+                    args.source,
+                    row,
+                    trial.mode,
+                    "claude",
+                    task,
+                    runtime,
+                    live=True,
+                    settings=config,
+                    effort=args.effort,
+                )
+        except Blocked:
+            del plan["states"][key]
+            raise
+        except Exception as error:
+            if str(error) in ("cleanup pending", proof.BLOCKED):
+                del plan["states"][key]
+                raise
+            data = dict(
+                reason="login_unavailable"
+                if "login" in str(error).lower()
+                else f"execution_failed:{type(error).__name__}"
+            )
+        cid = data.get("container_id")
+        if cid and cid in containers:
+            raise Blocked("container_reused")
+        containers.add(cid)
+        raw_reward = data.get("reward")
+        reward = (
+            float(raw_reward)
+            if isinstance(raw_reward, (int, float)) and not isinstance(raw_reward, bool)
+            else None
+        )
+        elapsed = data.get("elapsed_ns")
+        if type(elapsed) is not int or elapsed < 0:
+            elapsed = monotonic_ns() - before
+        exit_code = data.get("exit_code")
+        raw_usage = data.get("usage")
+        reason = data.get("reason") or ("missing_reward" if reward is None else None)
+        outcome = (
+            "timeout"
+            if reason == "timeout"
+            else "failed_execution"
+            if reason
+            else "passed"
+            if reward == 1
+            else "failed_verification"
+        )
+        if reason:
+            code = 3
+        usage = (
+            Usage.from_dict(raw_usage)
+            if isinstance(raw_usage, dict) and raw_usage
+            else Usage(None, None, None, None, "unknown", "claude", "not_completed")
+        )
+        store.save_result(
+            TrialResult(
+                campaign=args.campaign,
+                pair_id=trial.pair_id,
+                suite=trial.suite,
+                task_id=trial.task,
+                ordinal=trial.ordinal,
+                harness="claude",
+                mode=trial.mode,
+                attempt=1,
+                run_kind="live",
+                fingerprint=fp,
+                order=order,
+                elapsed_ns=elapsed,
+                outcome=outcome,
+                verified=outcome == "passed",
+                reward=reward,
+                usage=usage,
+                model=args.model,
+                effort=config["effort"],
+                reason_code=reason,
+                cleaned=True,
+                configured=identity,
+                observed={
+                    "runtime_digest": runtime,
+                    "task_digest": row["revision"],
+                    "model": data.get("reported_model"),
+                    "error_kind": data.get("error_kind"),
+                },
+                started_at=start,
+                ended_at=stamp(),
+                image_digest=task,
+                container_id=data.get("container_id") or "unknown",
+                stage="execute" if reason else "verify",
+                exit_code=exit_code if type(exit_code) is int else None,
+                versions={"cli": config["cli_version"]},
+            )
+        )
+        plan["states"][key] = outcome
+        store.save_plan(plan)
+        store.write_report(render_campaign_report(store.load_snapshot()))
+    scan_login(store.campaign_dir)
+    print(store.report_path)
+    return code

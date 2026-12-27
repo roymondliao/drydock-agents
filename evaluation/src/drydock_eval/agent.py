@@ -66,8 +66,53 @@ async def _dispatch(agent, environment, args, payload):
             from .terminal import boundary, container
 
             cid = container(identity["label"])
-            boundary(cid, "clean")
+            if identity.get("live") and agent.backend == "claude":
+                from .live import save_login
+
+                save_login(boundary(cid, "clean", "claude", agent.name()))
+            else:
+                boundary(cid, "clean")
             agent.cleaned_container = cid
+
+
+def _live_result(agent, data, context):
+    from .backends.claude import trial_usage
+
+    mode = "native" if agent.name() == "native" else "dry"
+    usage = trial_usage(data.get("usage"), mode)
+    agent.live_metadata = dict(
+        elapsed_ns=data["elapsed_ns"],
+        usage=usage.to_dict(),
+        reason=data.get("reason"),
+        reported_model=data.get("reported_model"),
+        exit_code=data.get("exit_code"),
+        error_kind=data.get("error_kind"),
+    )
+    context.metadata = agent.live_metadata
+    context.n_input_tokens = usage.input
+    context.n_cache_tokens = usage.cached
+    context.n_output_tokens = usage.output
+    if data.get("reason"):
+        raise RuntimeError(data["reason"])
+
+
+def dry_argv(backend, worktree, model_name, effort=None):
+    args = [
+        "dry-worker",
+        "start",
+        "--backend",
+        backend,
+        "--json",
+        "--input-format",
+        "json",
+    ]
+    if load_backend(backend).DRY_WORKTREE:
+        args.extend(["--worktree", worktree])
+    if model_name:
+        args.extend(["--model", model_name])
+    if effort is not None:
+        args.extend(["--effort", effort])
+    return args
 
 
 class DryModeAgent(BaseInstalledAgent):
@@ -93,7 +138,6 @@ class DryModeAgent(BaseInstalledAgent):
         self.backend_impl: Backend = backend_impl or FixtureBackend(name=backend)
 
     async def install(self, environment: BaseEnvironment) -> None:
-        # Require a prepared image. Do not download code or transfer host credentials.
         if self.sandbox_digest:
             from .terminal import install
 
@@ -108,23 +152,14 @@ class DryModeAgent(BaseInstalledAgent):
     async def run(
         self, instruction: str, environment: BaseEnvironment, context: AgentContext
     ) -> None:
-        args = [
-            "dry-worker",
-            "start",
-            "--backend",
-            self.backend,
-            "--json",
-            "--input-format",
-            "json",
-        ]
-        if load_backend(self.backend).DRY_WORKTREE:
-            args.extend(["--worktree", self.worktree])
-        if self.model_name:
-            args.extend(["--model", self.model_name])
+        effort = (self.sandbox_digest or {}).get("effort")
+        args = dry_argv(self.backend, self.worktree, self.model_name, effort)
         # The worker starts in a private directory even when --worktree is set.
         payload = json.dumps({"task": request(instruction, self.worktree)})
         result, elapsed_ns = await _dispatch(self, environment, args, payload)
         data = json.loads(result.stdout or "{}")
+        if self.sandbox_digest and self.sandbox_digest.get("live"):
+            return _live_result(self, data, context)
         if self.sandbox_digest:
             elapsed_ns = data["elapsed_ns"]
             data = data["reply"]
@@ -187,7 +222,13 @@ class NativeAgent(BaseInstalledAgent):
     async def run(
         self, instruction: str, environment: BaseEnvironment, context: AgentContext
     ) -> None:
-        args = load_backend(self.backend).native_argv(self.model_name)
+        native_argv = load_backend(self.backend).native_argv
+        effort = (self.sandbox_digest or {}).get("effort")
+        args = (
+            native_argv(self.model_name)
+            if effort is None
+            else native_argv(self.model_name, effort)
+        )
         result, elapsed_ns = await _dispatch(
             self, environment, args, request(instruction, self.worktree)
         )
@@ -198,6 +239,8 @@ class NativeAgent(BaseInstalledAgent):
         ):
             output = output.strip().splitlines()[-1]
         data = json.loads(output)
+        if self.sandbox_digest and self.sandbox_digest.get("live"):
+            return _live_result(self, data, context)
         if self.sandbox_digest:
             elapsed_ns = data["elapsed_ns"]
             data = data["reply"]

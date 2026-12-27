@@ -1,4 +1,4 @@
-"""Single-attempt Harbor smoke. Only synthetic data crosses the Docker boundary."""
+"""Single-attempt Harbor trials."""
 
 import asyncio
 import hashlib
@@ -122,7 +122,8 @@ def container(label):
 
 def boundary(cid, action, *args, data=b"", user="root"):
     home = "/root" if user == "root" else "/home/agent"
-    subprocess.run(
+    refresh = action == "clean" and args[:1] == ("claude",)
+    result = subprocess.run(
         [
             "docker",
             "exec",
@@ -139,14 +140,21 @@ def boundary(cid, action, *args, data=b"", user="root"):
             *args,
         ],
         input=data,
+        capture_output=refresh or (action == "setup" and "live" in args),
         timeout=40,
         check=True,
     )
+    if refresh:
+        return result.stdout
 
 
 async def install(environment, identity, backend, mode):
     cid = container(identity["label"])
     (info,) = json.loads(docker("inspect", cid))
+    if identity.get("live"):
+        from .live import check_env
+
+        check_env(info["Config"])
     check_mount(info, identity["task_id"], identity["runtime"], identity["runtime_id"])
     if environment.default_user != "agent" or environment.auto_mounting:
         raise RuntimeError("unexpected Harbor user")
@@ -178,11 +186,16 @@ async def install(environment, identity, backend, mode):
         chmod 700 /home/agent
     """,
     )
+    if identity.get("live"):
+        from .live import archive
+
+        boundary(cid, "setup", backend, mode, "live", user="agent", data=archive.get())
+        return
     data = b"" if identity["wiring"] else marker(identity["label"])
     boundary(cid, "setup", backend, mode, user="agent", data=data)
 
 
-def check_tools(task, platform, runtime, backend):
+def check_tools(task, platform, runtime, backend, *, live=False):
     prefix = (
         "run",
         "--rm",
@@ -196,6 +209,13 @@ def check_tools(task, platform, runtime, backend):
         "-ec",
     )
 
+    if live:
+        expected = hashlib.sha256((SANDBOX / "settings.json").read_bytes()).hexdigest()
+        actual = docker(*prefix, f"sha256sum {MOUNT}/measurement/settings.json")
+        if actual.split()[0] != expected:
+            from .live import Blocked
+
+            raise Blocked("parity_mismatch:config_digest")
     output = docker(
         *prefix,
         f"""export PATH={MOUNT}/bin:$PATH
@@ -211,6 +231,7 @@ dry-worker backends --json""",
     if python != "Python " + versions["python"]:
         raise RuntimeError("runtime_incompatible")
     entries = "\n".join(rest[3:])
+    selected = None
     for cli, startup in zip(("claude", "codex", "agy"), rest[:3], strict=True):
         version = versions[cli]["version"]
         actual = re.search(r"\d+\.\d+\.\d+(?:[-+][\w.-]+)?", startup)
@@ -218,6 +239,8 @@ dry-worker backends --json""",
             raise RuntimeError("runtime_incompatible")
         entry = drydock_backend_entry(entries, cli)
         print(json.dumps(dict(cli=cli, startup=version, capability=entry)))
+        if cli == backend:
+            selected = (version, entry)
         if cli == backend and (
             not entry
             or entry.get("available") is not True
@@ -226,6 +249,8 @@ dry-worker backends --json""",
             and entry.get("feature_support", {}).get("workspace_access") is not True
         ):
             raise RuntimeError("capability_unsupported")
+
+    return selected
 
 
 def timed(backend, mode, args, identity):
@@ -244,8 +269,7 @@ def timed(backend, mode, args, identity):
         PYTHON,
         "-I",
         MOUNT + "/measurement/measure.py",
-        "--fixture",
-        fmt,
+        *(["--live", mode] if identity.get("live") else ["--fixture", fmt]),
         *args,
     ]
 
@@ -326,7 +350,7 @@ def recover(root):
 
 
 @contextmanager
-def attempt(label, fault, outcome=None):
+def attempt(label, fault, outcome=None, *, live=False):
     root = store.RUN_ROOT / "trials" / label
     _ensure_private_dir(root.parent)
     root.mkdir(mode=0o700)
@@ -340,7 +364,12 @@ def attempt(label, fault, outcome=None):
             raise RuntimeError("cleanup pending")
         try:
             if trial_dir.is_dir():
-                scan_tree(trial_dir, marker(label))
+                if live:
+                    from .live import scan_login
+
+                    scan_login(trial_dir)
+                else:
+                    scan_tree(trial_dir, marker(label))
         except Residue:
             shutil.rmtree(root)
             if fault != "host":
@@ -374,6 +403,8 @@ async def execute(
     fault=None,
     proof=False,
     live=False,
+    settings=None,
+    effort=None,
 ):
     from harbor.trial.trial import Trial
     from harbor.trial.hooks import TrialEvent
@@ -389,17 +420,29 @@ async def execute(
         from .proof import require_record
 
         require_record(runtime, row["platform"])
-        raise RuntimeError("Live transport is disabled")
+        if not settings or backend != "claude" or wiring or proof or fault:
+            raise RuntimeError("Live transport requires checked settings")
+        if settings["effort"] != (effort or "default"):
+            raise RuntimeError("parity_mismatch:effort")
+        hosts = settings["allowed_hosts"]
+        model = settings["model"]
+    else:
+        hosts = [] if wiring else ["example.com"]
+        model = "fixture-model"
     label = "eval-" + uuid4().hex
     needle = marker(label)
     cls = {"dry": "DryModeAgent", "native": "NativeAgent"}[mode]
     outcome = {}
-    with attempt(label, fault if proof else None, None if proof else outcome) as root:
+    with attempt(
+        label, fault if proof else None, None if proof else outcome, live=live
+    ) as root:
         prepared = prepare_terminal(
-            row, source, root / row["task"], task, label, wiring
+            row, source, root / row["task"], task, label, wiring, hosts
         )
         identity = dict(
             label=label,
+            live=live,
+            effort=effort if live else None,
             runtime=runtime,
             wiring=wiring,
             fault=fault,
@@ -430,8 +473,8 @@ async def execute(
             agent=AgentConfig(
                 exclude_logs=["*"],
                 import_path=f"drydock_eval.agent:{cls}",
-                model_name="fixture-model",
-                extra_allowed_hosts=[] if wiring else ["example.com"],
+                model_name=model,
+                extra_allowed_hosts=hosts,
                 override_timeout_sec=1 if fault == "timeout" else None,
                 kwargs=dict(
                     backend=backend, worktree=prepared.workdir, sandbox_digest=identity
@@ -493,6 +536,33 @@ async def execute(
             ):
                 return dict(container_id=cid, fault=fault)
             raise RuntimeError("expected fault not observed")
+        if live:
+            if (
+                result.exception_info
+                and "container_credential_variable"
+                in result.exception_info.exception_message
+            ):
+                from .live import Blocked
+
+                raise Blocked("container_credential_variable")
+            meta = getattr(trial.agent, "live_metadata", {})
+            rewards = result.verifier_result.rewards if result.verifier_result else None
+            reward = (rewards or {}).get("reward")
+            reason = meta.get("reason")
+            if result.exception_info:
+                kind = result.exception_info.exception_type
+                if kind == "AgentTimeoutError":
+                    reason = "timeout"
+                elif reason != "login_unavailable":
+                    reason = f"execution_failed:{kind}"
+            elif not cid or not meta:
+                reason = reason or "execution_failed:MissingAgentResult"
+            elif reward is None:
+                reason = "missing_reward"
+            outcome.update(
+                meta, container_id=cid, reward=None if reason else reward, reason=reason
+            )
+            return outcome
         if result.exception_info:
             failure = result.exception_info
             reason = failure.exception_message.partition("\nstdout:")[0].partition(

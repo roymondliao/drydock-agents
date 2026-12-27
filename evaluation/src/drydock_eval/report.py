@@ -256,9 +256,9 @@ def render_campaign_report(snapshot: CampaignSnapshot) -> str:
                 for k in ("recorded", "blocked", "deferred", "unknown", "pending")
             )
             lines.append(f"| {harness} | {suite} | {line} |")
-        if snapshot.run_kind == "live":
+        if snapshot.plan.get("blocked_reason"):
             lines.append(
-                "Subscription execution blocked. Isolation has not been verified."
+                "Isolation / live gate blocked: " + snapshot.plan["blocked_reason"]
             )
         if snapshot.run_kind == "sandbox":
             lines.append("Synthetic CLI. No model or subscription results.")
@@ -312,6 +312,46 @@ def render_campaign_report(snapshot: CampaignSnapshot) -> str:
             )
 
     primary = [r for r in snapshot.results if r.attempt == 1]
+    if snapshot.run_kind == "live" and primary:
+        by_mode = {r.mode: r for r in primary}
+
+        def cell(mode):
+            if mode not in by_mode:
+                return "blocked"
+            result = by_mode[mode]
+            u = result.usage
+            counts = " / ".join(
+                _fmt_int(n)
+                for n in (u.plain_input, u.cache_creation, u.cached, u.output)
+            )
+            return " ".join(
+                filter(
+                    None,
+                    [
+                        result.outcome,
+                        result.reason_code,
+                        result.observed.get("model"),
+                        f"reward={result.reward}",
+                        _fmt_num(_extract_metric(result, "elapsed_s")) + "s",
+                        counts,
+                        u.missing_reason,
+                    ],
+                )
+            )
+
+        lines.extend(
+            [
+                "",
+                "## Claude pair",
+                "",
+                "Tokens in order — plain input / cache creation / cache read / output",
+                "",
+                "| Task | Requested model | Native | Dry |",
+                "| --- | --- | --- | --- |",
+                f"| {primary[0].task_id} | {primary[0].model} | {cell('native')} | {cell('dry')} |",
+            ]
+        )
+        return "\n".join(lines) + "\n"
     lines.extend(
         [
             "",
