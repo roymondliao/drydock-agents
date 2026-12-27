@@ -107,9 +107,18 @@ uv run --locked python -m drydock_eval init --harness claude --check
 
 第二行可單獨執行。新容器唯讀掛入登入目錄，複製到 tmpfs 後查詢狀態，不寫回主機。狀態只顯示是否登入、登入方式、API 提供者及可取得的訂閱類型，不顯示 email。請自行判斷結果是否正確。兩個指令都不派送模型任務。
 
+Codex 與 agy 使用相同的指令，把 `claude` 換成 `codex` 或 `agy`：
+
+| | 登入時的操作 | Host 保存的檔案 | `--check` 通過時的輸出 |
+| --- | --- | --- | --- |
+| Codex | 瀏覽器會自動開啟，登入 ChatGPT 並同意授權 | `~/.drydock-eval/codex/auth.json` | `{"loggedIn": true, "authMethod": "ChatGPT"}` |
+| agy | 在瀏覽器登入 Google，把授權碼貼回終端機，再輸入方案編號 | `~/.drydock-eval/agy/` 內的 `antigravity-oauth-token-unified` 與 `antigravity-oauth-token-unified-session` | `{"loggedIn": true}` |
+
+Codex 使用 Host 已安裝的 `codex`，以暫時的 `CODEX_HOME` 登入，不會讀取或改動 `~/.codex`，也不需要在帳號啟用裝置代碼登入。agy 在容器內的 tmpfs 登入。兩家都只有上表的檔案會存到 Host。Codex 的檢查只讀取本機檔案；agy 的檢查會連線向 Google 確認。
+
 ### Claude 單對驗證
 
-主機清單尚待實測。取得授權並通過上述邊界驗證後，指定模型與原題目錄執行。`--effort` 為選填，兩模式使用同一個值；省略時兩模式都維持 CLI 預設。`$sources` 是前面 `harbor download` 的輸出目錄。此命令會消耗訂閱額度，依序執行 Native 與 Dry，不重試。`doctor --harness claude` 只檢查本機條件。
+取得授權並通過上述邊界驗證後，指定模型與原題目錄執行。`--effort` 為選填，兩模式使用同一個值；省略時兩模式都維持 CLI 預設。`$sources` 是前面 `harbor download` 的輸出目錄。此命令會消耗訂閱額度，依序執行 Native 與 Dry，不重試。`doctor --harness claude` 只檢查本機條件。
 
 ```sh
 uv run --locked python -m drydock_eval run --live --suite terminal --task polyglot-c-py --harness claude --source "$sources/terminal-bench-2-1/polyglot-c-py" --model "$model" --effort "$effort" --campaign claude-first

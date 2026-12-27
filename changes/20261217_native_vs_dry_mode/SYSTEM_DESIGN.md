@@ -121,7 +121,7 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 
 ## 認證與生命週期
 
-**授權由使用者負責，`init` 只由使用者觸發。** `init --harness H` 建立 `~/.drydock-eval/<backend>/`，啟動無題目的 Login Container，使用者在 Host 瀏覽器完成原生 OAuth，登入資料只寫入該目錄，容器結束即刪除，最後顯示登入狀態。登入後由使用者執行 `init --harness H --check` 確認：以新容器唯讀掛入該目錄、複製到 tmpfs，顯示是否登入、登入方式與訂閱類型（不含 email），由使用者判斷。這和 trial 使用登入資料的方式相同，所以通過即代表登入可帶進 trial。`init` 不自動驗證或切換登入資料；trial 從該目錄複製登入資料，只在 harness 更新 token 後寫回登入檔；目錄不存在時提示先執行 `init`。
+**授權由使用者負責，`init` 只由使用者觸發。** `init --harness H` 建立 `~/.drydock-eval/<backend>/`，啟動無題目的 Login Container，使用者在 Host 瀏覽器完成原生 OAuth，登入資料只寫入該目錄，容器結束即刪除，最後顯示登入狀態。Codex 例外：直接在 Host 以暫時的 `CODEX_HOME` 執行瀏覽器登入，避免啟用裝置代碼登入，見 [TASK-005](TASK-005-codex.md)。登入後由使用者執行 `init --harness H --check` 確認：以新容器唯讀掛入該目錄、複製到 tmpfs，顯示是否登入、登入方式與訂閱類型（不含 email），由使用者判斷。這和 trial 使用登入資料的方式相同，所以通過即代表登入可帶進 trial。`init` 不自動驗證或切換登入資料；trial 從該目錄複製登入資料，只在 harness 更新 token 後寫回登入檔；目錄不存在時提示先執行 `init`。
 
 **訂閱制只有使用者本人的帳號，共用的是該帳號下另外為評測登入的一份登入資料。** 不重用日常登入，評測結束後只撤銷這份登入，不影響使用者平常的使用。各家撤銷單一登入的方式在對應 TASK 實測。每個 trial 單獨建立執行狀態。Host 的 `~/.drydock-eval/<backend>/` 只保存這份評測登入資料或安全儲存引用。Native 與 Dry 的執行時 profile 都只建立在 trial 容器內，Host 上不建立，見下節。
 
@@ -161,7 +161,7 @@ Native 與 Dry 是不同 trial、不同容器，各自只建立該模式的目�
 | Harness | 已知限制 | 優先驗證方式 |
 | --- | --- | --- |
 | Claude Code | [Harbor 認證解析](https://docs.harborframework.com/agents/agent-auth-resolution) 列出 `CLAUDE_CODE_OAUTH_TOKEN`。內建 adapter 可選擇 OAuth，但 Drydock 過濾此外部變數。 | Login Container 透過 `claude auth login` 驗證 Linux 專用登入，兩模式分別核對。不得移除產品的環境過濾。 |
-| Codex | Harbor 0.29.0 內建 adapter 可指定 `CODEX_AUTH_JSON_PATH`，會上傳至容器的 `/tmp/codex-secrets/auth.json`。上傳檔案與唯讀掛載的生命週期不同。 | Login Container 優先驗證 `codex login --device-auth` 與檔案儲存。評測只允許專用 `auth.json` 唯讀來源。若需寫入則只在 tmpfs 建立私有副本。只有上傳路徑、更新位置與日誌符合隔離條件時才重用內建流程。核對登入類型為 ChatGPT 訂閱。 |
+| Codex | Harbor 0.29.0 內建 adapter 可指定 `CODEX_AUTH_JSON_PATH`，會上傳至容器的 `/tmp/codex-secrets/auth.json`。上傳檔案與唯讀掛載的生命週期不同。 | 在 Host 以暫時的 `CODEX_HOME` 執行 `codex login` 與檔案儲存，不使用裝置代碼登入。評測只允許專用 `auth.json` 唯讀來源。若需寫入則只在 tmpfs 建立私有副本。只有上傳路徑、更新位置與日誌符合隔離條件時才重用內建流程。核對登入類型為 ChatGPT 訂閱。 |
 | agy | [原生登入可能依賴 OS keyring](https://antigravity.google/docs/cli/troubleshooting/)。不能假設 macOS 的 token 檔可以直接在 Linux 使用。 | 在專用 Linux 登入容器試驗 `agy login --no-browser`，把最少必要狀態保存至外部專用儲存，立即移除登入容器。後續只讀掛載。若需要不可攜的金鑰圈或只能使用 API Key，標記受阻。 |
 
 ### 每輪的安全檢查
