@@ -14,7 +14,7 @@ class CampaignTests(unittest.TestCase):
             args = ["run", "--fixture", "--campaign", "pilot", "--results-dir", tmp]
             pair = [
                 "--suite",
-                "terminal",
+                "terminal-bench-2.1",
                 "--task",
                 "cancel-async-tasks",
                 "--harness",
@@ -51,7 +51,7 @@ class CampaignTests(unittest.TestCase):
                 "--results-dir",
                 tmp,
                 "--suite",
-                "terminal",
+                "terminal-bench-2.1",
                 "--task",
                 "cancel-async-tasks",
                 "--harness",

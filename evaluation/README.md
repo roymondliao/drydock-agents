@@ -27,7 +27,7 @@ uv run --locked python -m drydock_eval run --fixture --campaign demo --all-selec
 uv run --locked python -m drydock_eval report --campaign demo
 ```
 
-執行資料集中於 `.eval-run/`（`0700`），租約在 `leases/`，暫存 trial 在 `trials/`，下載的原題在 `sources/`。預約前若 Docker 有任何 checkout 的 `drydock.smoke` 標籤容器（含已停止者），即停止派工並回報 `Capacity unavailable or cleanup pending`。批次資料在 `.eval-run/results/<campaign>/`。使用 `--suite terminal --task cancel-async-tasks --harness claude` 取代 `--all-selected` 可先選一對。用原命令加 `--resume` 接續未啟動項目。指定 `--rerun <pair_id> --mode dry` 另存額外嘗試，主報告仍使用首次資料。單對本機 smoke 只支援新批次。
+執行資料集中於 `.eval-run/`（`0700`），租約在 `leases/`，暫存 trial 在 `trials/`，下載的原題在 `sources/`。預約前若 Docker 有任何 checkout 的 `drydock.smoke` 標籤容器（含已停止者），即停止派工並回報 `Capacity unavailable or cleanup pending`。批次資料在 `.eval-run/results/<campaign>/`。使用 `--suite terminal-bench-2.1 --task cancel-async-tasks --harness claude` 取代 `--all-selected` 可先選一對。用原命令加 `--resume` 接續未啟動項目。指定 `--rerun <pair_id> --mode dry` 另存額外嘗試，主報告仍使用首次資料。單對本機 smoke 只支援新批次。
 
 ## 無憑證 Docker 驗收
 
@@ -121,7 +121,7 @@ Codex 使用 Host 已安裝的 `codex`，以暫時的 `CODEX_HOME` 登入，不�
 取得授權並通過上述邊界驗證後，指定模型與原題目錄執行。`--effort` 為選填，兩模式使用同一個值；省略時兩模式都維持 CLI 預設。`$sources` 是前面 `harbor download` 的輸出目錄。此命令會消耗訂閱額度，依序執行 Native 與 Dry，不重試。`doctor --harness claude` 只檢查本機條件。Codex 與 agy 把 `--harness`、`--model` 與 `--campaign` 換成對應的值。
 
 ```sh
-uv run --locked python -m drydock_eval run --live --suite terminal --task polyglot-c-py --harness claude --source "$sources/terminal-bench-2-1/polyglot-c-py" --model "$model" --effort "$effort" --campaign claude-first
+uv run --locked python -m drydock_eval run --live --suite terminal-bench-2.1 --task polyglot-c-py --harness claude --source "$sources/terminal-bench-2-1/polyglot-c-py" --model "$model" --effort "$effort" --campaign claude-first
 ```
 
 ### 每次執行的安全條件

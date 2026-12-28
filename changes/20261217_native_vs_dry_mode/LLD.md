@@ -55,6 +55,8 @@ TASK-001 至 003 是先完成的共用基礎。之後改採 vertical slice：每
 
 ## 題單和計畫
 
+題單 schema 2 的 `suites` 依順序列出題庫全名，只允許小寫英文字母、數字、句點和連字號。`acquisition` 為 `registry` 時記錄 Harbor 資料集參照與 revision，為 `adapter` 時記錄上游網址、壓縮檔 SHA-256 和 adapter 版本。每列的 `suite` 必須已宣告。用 `plan --campaign preview --suite terminal-bench-2.1` 篩選題庫。配對 ID 以全名開頭，雜湊包含全名和版本。
+
 題目準備不新增 evaluation 子命令。Terminal-Bench 用 `harbor download`，HumanEval 執行 adapter 的 `run_adapter.py` 產生 task 目錄，兩者都以 `harbor lint` 檢查格式。`plan` 與 `run` 只核對本機 task 目錄的 digest 與題單一致。
 
 `manifest.py` 讀取版本化的 `evaluation/manifests/v1.json`。只保存選題規則、排除原因、題庫內連續序號、題號、task 參照（Harbor task digest；HumanEval 另含來源 commit、資料校驗值與 adapter 版本）、平台及同時容器峰值。映像、CPU、記憶體、磁碟、網路、時限與 verifier 從該題的 `task.toml` 讀取，題單不重複記錄。未知需求列入阻擋原因。HumanEval 只發送原 prompt 和統一交付指示，測試與參考解分開保存。

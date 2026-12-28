@@ -44,7 +44,10 @@ async def run_selected(args) -> int:
         not args.source or len({t.pair_id for t in selected}) != 1
     ):
         raise StoreError("Sandbox requires a single pair and --source")
-    if kind == "sandbox" and selected[0].suite == "terminal":
+    if (
+        kind == "sandbox"
+        and m["suites"][selected[0].suite]["acquisition"] == "registry"
+    ):
         raise StoreError("Use smoke --docker with a pinned runtime")
     with store.write_lock():
         if store.exists() != bool(args.resume or args.rerun):

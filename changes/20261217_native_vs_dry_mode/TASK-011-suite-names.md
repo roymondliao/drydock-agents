@@ -1,7 +1,7 @@
 ---
 id: TASK-011
 title: 題庫以資料集全名識別
-status: todo
+status: done
 depends_on: [TASK-004]
 ---
 
@@ -45,3 +45,11 @@ depends_on: [TASK-004]
 cd evaluation
 LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked pytest -q
 ```
+
+## Review 後驗證紀錄
+
+2026-12-28 Reviewer 重播：
+
+- 離線測試 `116 passed`，pre-commit 通過。`plan` 對完整題單預覽 90 筆，`--harness codex` 為 30 筆，`--suite terminal-bench-2.1 --harness codex` 為 20 筆。未知名稱與舊名稱 `terminal` 都以 exit 2 拒絕。
+- Docker 接線配對（`polyglot-c-py`，codex 替身）兩模式 reward 1，兩個不同容器，RW=false，無殘留。`smoke` 的輸出不含 suite 欄位，因此「紀錄中的 suite 為全名」由 `plan` 輸出與離線測試確認，真實配對的紀錄待下次執行時核對。
+- 儲存計畫時不再依鍵名排序，因為 `suites` 的順序就是題庫順序。

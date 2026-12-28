@@ -22,6 +22,8 @@ depends_on: [TASK-011]
 
 ## 驗收
 
+在 `evaluation/` 預覽選題可用 `uv run --locked python -m drydock_eval plan --campaign preview --suite terminal-bench-2.1`。
+
 - 執行 [E10 全部案例](VALIDATION.md#映像與排程驗收案例)。三題 18 筆，第一題 Claude 雙模式先跑，Dry 先完成補 Codex Native，Native 再完成補 Codex Dry。測同來源不同別名、雙容器獨占與未知需求。
 - 兩個 OS 程序搶租約，另用無密鑰 Docker 確認實際峰值。注入限流、磁碟失敗、送出前後崩潰、清理失敗及中斷。未知不重送，殘留佔額，全部限流時結束。
 - 續跑跳過已完成，重跑另存 #2，拒絕設定漂移。

@@ -28,6 +28,8 @@ depends_on: [TASK-011]
 
 ## 驗收
 
+在 `evaluation/` 預覽選題可用 `uv run --locked python -m drydock_eval plan --campaign preview --suite terminal-bench-2.1 --task polyglot-c-py --harness agy`。
+
 - 離線測 keyring 不可攜、更新無法延續、缺 Web hook 及僅有 API Key 時阻擋。驗證 input 加 cache_read 的推定標記，保留 thinking 與 session 範圍未知原因。
 - 經使用者授權後跑 `polyglot-c-py` 真實一對，證據要求同 S1；受阻時報告列出 agy 與受阻原因。
 

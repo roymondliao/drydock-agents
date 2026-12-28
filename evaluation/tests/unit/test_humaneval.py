@@ -22,8 +22,10 @@ class HumanEvalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             gz = Path(tmp) / "HumanEval.jsonl.gz"
             gz.write_bytes(gzip.compress(raw))
-            manifest = {"humaneval_sha256": humaneval._sha256(gz.read_bytes())}
+            digest = humaneval._sha256(gz.read_bytes())
+            manifest = {"suites": {"humaneval": {"sha256": digest}}}
             row = {
+                "suite": "humaneval",
                 "task": "HumanEval/0",
                 "source_sha256": humaneval._sha256(raw),
                 "verifier_sha256": humaneval._sha256(rec["test"].encode("utf-8")),
@@ -38,7 +40,7 @@ class HumanEvalTests(unittest.TestCase):
             )
             self.assertFalse(hasattr(prob, "canonical_solution"))
             for bad_m, bad_r in (
-                ({"humaneval_sha256": "0" * 64}, row),
+                ({"suites": {"humaneval": {"sha256": "0" * 64}}}, row),
                 (manifest, {**row, "source_sha256": "0" * 64}),
                 (manifest, {**row, "verifier_sha256": "0" * 64}),
             ):

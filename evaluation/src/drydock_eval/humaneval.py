@@ -40,7 +40,7 @@ def _sha256(data: bytes) -> str:
 
 def load_problem(gzip_path: str | Path, manifest: dict, row: dict) -> Problem:
     path = Path(gzip_path)
-    expected_gz = manifest["humaneval_sha256"]
+    expected_gz = manifest["suites"][row["suite"]]["sha256"]
     if _sha256(path.read_bytes()) != expected_gz:
         raise ValueError("HumanEval gzip sha256 mismatch")
     task_id = row["task"]

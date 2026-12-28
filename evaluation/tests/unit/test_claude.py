@@ -85,7 +85,7 @@ class ClaudeTest(unittest.TestCase):
                 "run",
                 "--live",
                 "--suite",
-                "terminal",
+                "terminal-bench-2.1",
                 "--task",
                 "polyglot-c-py",
                 "--harness",

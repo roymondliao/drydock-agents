@@ -4,6 +4,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
+import pytest
+
+from drydock_eval.__main__ import main
+
 from drydock_eval.manifest import MANIFEST_SHA256, load_manifest, validate_manifest
 from drydock_eval.plan import TrialSpec, expand, expand_pairs, summarize
 
@@ -14,9 +18,9 @@ class PlanTests(unittest.TestCase):
 
     def test_load_manifest_pinned_and_counts(self) -> None:
         tasks = self.manifest["tasks"]
-        terminal = [t for t in tasks if t["suite"] == "terminal"]
+        terminal = [t for t in tasks if t["suite"] == "terminal-bench-2.1"]
         humaneval = [t for t in tasks if t["suite"] == "humaneval"]
-        self.assertEqual(self.manifest["schema"], 1)
+        self.assertEqual(self.manifest["schema"], 2)
         self.assertEqual(len(tasks), 15)
         self.assertEqual(len(terminal), 10)
         self.assertEqual(len(humaneval), 5)
@@ -40,12 +44,18 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(len(single_harness), 30)
 
         task2 = self.manifest["tasks"][1]["task"]
-        single_task = expand(self.manifest, "pilot", suite="terminal", task=task2)
+        single_task = expand(
+            self.manifest, "pilot", suite="terminal-bench-2.1", task=task2
+        )
         self.assertEqual(summarize(single_task)["pairs"], 3)
         self.assertEqual(len(single_task), 6)
 
         single_pair = expand(
-            self.manifest, "pilot", suite="terminal", task=task2, harness="codex"
+            self.manifest,
+            "pilot",
+            suite="terminal-bench-2.1",
+            task=task2,
+            harness="codex",
         )
         self.assertEqual(summarize(single_pair)["pairs"], 1)
         self.assertEqual(len(single_pair), 2)
@@ -61,7 +71,7 @@ class PlanTests(unittest.TestCase):
 
     def test_second_task_starts_codex_dry_without_renumbering(self) -> None:
         task2 = self.manifest["tasks"][1]["task"]
-        trials = expand(self.manifest, "pilot", suite="terminal", task=task2)
+        trials = expand(self.manifest, "pilot", suite="terminal-bench-2.1", task=task2)
         self.assertEqual(
             [(t.harness, t.mode, t.order) for t in trials],
             [
@@ -126,13 +136,13 @@ class PlanTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tampered = Path(tmp) / "v1.json"
             bad = copy.deepcopy(self.manifest)
-            bad["schema"] = 2
+            bad["schema"] = 3
             tampered.write_text(json.dumps(bad), encoding="utf-8")
             with self.assertRaises(ValueError):
                 load_manifest(tampered, expected_sha256=MANIFEST_SHA256)
 
         wrong_schema = copy.deepcopy(self.manifest)
-        wrong_schema["schema"] = 2
+        wrong_schema["schema"] = 3
         with self.assertRaises(ValueError):
             validate_manifest(wrong_schema)
 
@@ -149,7 +159,7 @@ class PlanTests(unittest.TestCase):
         swapped_suites = copy.deepcopy(self.manifest)
         swapped_suites["tasks"] = [
             t for t in self.manifest["tasks"] if t["suite"] == "humaneval"
-        ] + [t for t in self.manifest["tasks"] if t["suite"] == "terminal"]
+        ] + [t for t in self.manifest["tasks"] if t["suite"] == "terminal-bench-2.1"]
         with self.assertRaises(ValueError):
             validate_manifest(swapped_suites)
 
@@ -160,7 +170,12 @@ class PlanTests(unittest.TestCase):
 
     def test_reject_invalid_filters_and_empty_selection(self) -> None:
         with self.assertRaises(ValueError):
-            expand(self.manifest, "pilot", suite="terminal", task="does-not-exist")
+            expand(
+                self.manifest,
+                "pilot",
+                suite="terminal-bench-2.1",
+                task="does-not-exist",
+            )
         with self.assertRaises(ValueError):
             expand(self.manifest, "pilot", task=self.manifest["tasks"][0]["task"])
         with self.assertRaises(ValueError):
@@ -173,3 +188,56 @@ class PlanTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_full_plan_cli(tmp_path, capsys):
+    assert main(["plan", "--campaign", "pilot", "--results-dir", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out)["trials"] == 90
+
+
+def test_second_registry_suite(monkeypatch, tmp_path, capsys):
+    manifest = load_manifest()
+    name = "terminal-bench-9.9"
+    spec = dict(manifest["suites"]["terminal-bench-2.1"], dataset="fake/data@9")
+    manifest["suites"][name] = spec
+    manifest["tasks"].append(dict(manifest["tasks"][0], suite=name, task="fake"))
+    monkeypatch.setattr("drydock_eval.manifest.load_manifest", lambda: manifest)
+    args = ["plan", "--campaign", "pilot", "--results-dir", str(tmp_path)]
+    assert main([*args, "--suite", name]) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert preview["trials"] == 6
+    assert {p["suite"] for p in preview["pair_states"]} == {name}
+    first = preview["pair_states"][0]["pair_id"]
+    spec["revision"] = "changed"
+    assert expand(manifest, "pilot", suite=name)[0].pair_id != first
+
+
+def test_pair_id_includes_suite_name():
+    manifest = load_manifest()
+    original = expand(manifest, "pilot")[0]
+    name = "terminal-bench-9.9"
+    manifest["suites"] = {name: manifest["suites"][original.suite]}
+    manifest["tasks"] = [dict(manifest["tasks"][0], suite=name)]
+    changed = expand(manifest, "pilot")[0]
+    assert changed.task == original.task
+    assert changed.pair_id.split("-")[-1] != original.pair_id.split("-")[-1]
+
+
+def test_unknown_suite_cli(capsys):
+    assert main(["plan", "--campaign", "pilot", "--suite", "unknown"]) == 2
+    error = capsys.readouterr().err
+    assert "unknown" in error and "Traceback" not in error
+
+
+def test_invalid_suites():
+    manifest = load_manifest()
+    suites = manifest["suites"]
+    for name in ("Upper", "bad_name", "a/b", ""):
+        with pytest.raises(ValueError, match="invalid suite name"):
+            validate_manifest(dict(manifest, suites={name: {}}))
+    for spec in ({}, {"acquisition": "unknown"}):
+        with pytest.raises(ValueError, match="acquisition"):
+            validate_manifest(dict(manifest, suites={"fake": spec}))
+    del suites["terminal-bench-2.1"]
+    with pytest.raises(ValueError, match="unknown suite"):
+        validate_manifest(manifest)

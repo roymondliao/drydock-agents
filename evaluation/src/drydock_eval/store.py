@@ -80,7 +80,8 @@ def _atomic_write_text(path: Path, text: str) -> None:
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    text = json.dumps(payload, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+    # The order of manifest suite keys defines the task order.
+    text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
     _atomic_write_text(path, text)
 
 

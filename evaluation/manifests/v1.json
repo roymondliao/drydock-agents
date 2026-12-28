@@ -1,12 +1,21 @@
 {
-  "schema": 1,
-  "terminal": "terminal-bench/terminal-bench-2-1@5",
-  "terminal_revision": "sha256:8c4a30ef474d3321930bd574e4b1e47d9e9bb9d01670f7114c5df982c7a5f37a",
-  "humaneval": "https://github.com/openai/human-eval",
-  "humaneval_sha256": "b796127e635a67f93fb35c04f4cb03cf06f38c8072ee7cee8833d7bee06979ef",
+  "schema": 2,
+  "suites": {
+    "terminal-bench-2.1": {
+      "acquisition": "registry",
+      "dataset": "terminal-bench/terminal-bench-2-1@5",
+      "revision": "sha256:8c4a30ef474d3321930bd574e4b1e47d9e9bb9d01670f7114c5df982c7a5f37a"
+    },
+    "humaneval": {
+      "acquisition": "adapter",
+      "url": "https://github.com/openai/human-eval",
+      "sha256": "b796127e635a67f93fb35c04f4cb03cf06f38c8072ee7cee8833d7bee06979ef",
+      "adapter_version": "1"
+    }
+  },
   "tasks": [
     {
-      "suite": "terminal",
+      "suite": "terminal-bench-2.1",
       "ordinal": 1,
       "task": "cancel-async-tasks",
       "revision": "sha256:d036cdc26595c36d1d12419439e8cf07b2a22f5cdd89d92bcb3258127679f88b",
@@ -16,7 +25,7 @@
       "peak": 2
     },
     {
-      "suite": "terminal",
+      "suite": "terminal-bench-2.1",
       "ordinal": 2,
       "task": "circuit-fibsqrt",
       "revision": "sha256:8cb939046f004aa5fa7c4522c950af94c63c5806371c08e6503508a9ba7f7450",
@@ -26,7 +35,7 @@
       "peak": 2
     },
     {
-      "suite": "terminal",
+      "suite": "terminal-bench-2.1",
       "ordinal": 3,
       "task": "distribution-search",
       "revision": "sha256:18fd70aefffef6ccdf000c2ee1f697f149621348cc5f338872e608e8c3fe98fe",
@@ -36,7 +45,7 @@
       "peak": 2
     },
     {
-      "suite": "terminal",
+      "suite": "terminal-bench-2.1",
       "ordinal": 4,
       "task": "large-scale-text-editing",
       "revision": "sha256:85311e4e6be86ce64e0ce7033bb115e9d668d7d9b8bc2d8c33791c70c499fbe1",
@@ -46,7 +55,7 @@
       "peak": 2
     },
     {
-      "suite": "terminal",
+      "suite": "terminal-bench-2.1",
       "ordinal": 5,
       "task": "log-summary-date-ranges",
       "revision": "sha256:556baac6504350d1d3d9cf6baa71af558c2fc7bdc633a07f778edb8717c411ee",
@@ -56,7 +65,7 @@
       "peak": 2
     },
     {
-      "suite": "terminal",
+      "suite": "terminal-bench-2.1",
       "ordinal": 6,
       "task": "multi-source-data-merger",
       "revision": "sha256:40a6f950a6f06e49a555a4ac577bcb60daa4a4d454c2bd00bd4f93b5c2e9ebe2",
@@ -66,7 +75,7 @@
       "peak": 2
     },
     {
-      "suite": "terminal",
+      "suite": "terminal-bench-2.1",
       "ordinal": 7,
       "task": "polyglot-c-py",
       "revision": "sha256:fcdf7eec57ce2a37ea5ba955e775787d13bb74e1c13a1efe584ff5523592930c",
@@ -76,7 +85,7 @@
       "peak": 2
     },
     {
-      "suite": "terminal",
+      "suite": "terminal-bench-2.1",
       "ordinal": 8,
       "task": "polyglot-rust-c",
       "revision": "sha256:e72333088eda8cfc7aaff0547cb103dab467719ed96e368644533e563d95f3d1",
@@ -86,7 +95,7 @@
       "peak": 2
     },
     {
-      "suite": "terminal",
+      "suite": "terminal-bench-2.1",
       "ordinal": 9,
       "task": "regex-chess",
       "revision": "sha256:3ea6c4a21c71b059556576b651ea54d996cab78a6d7dbef487f78c14aca0e13c",
@@ -96,7 +105,7 @@
       "peak": 2
     },
     {
-      "suite": "terminal",
+      "suite": "terminal-bench-2.1",
       "ordinal": 10,
       "task": "regex-log",
       "revision": "sha256:2afc7cf14353b8e1c2575e1cc3b605ece345033ee1ecee5423b4e426a24a60bd",

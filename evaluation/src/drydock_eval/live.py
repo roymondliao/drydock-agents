@@ -235,11 +235,8 @@ def offline_checks():
 async def run_pair(args, store, manifest, selected, rows):
     if (
         args.harness not in ("claude", "codex", "agy")
-        or (args.suite, args.task)
-        != (
-            "terminal",
-            "polyglot-c-py",
-        )
+        or args.task != "polyglot-c-py"
+        or manifest["suites"][args.suite]["acquisition"] != "registry"
         or (
             args.all_selected
             or args.resume

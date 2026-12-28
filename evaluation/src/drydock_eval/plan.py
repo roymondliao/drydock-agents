@@ -4,7 +4,7 @@ import hashlib
 import re
 from typing import Any
 
-from .manifest import SUITES, validate_manifest
+from .manifest import validate_manifest
 
 HARNESSES: tuple[str, ...] = ("claude", "codex", "agy")
 MODES: tuple[str, ...] = ("native", "dry")
@@ -48,6 +48,7 @@ def make_pair_id(
 
 
 def _validate_filters(
+    manifest: Mapping[str, Any],
     campaign: str,
     suite: str | None,
     task: str | None,
@@ -55,7 +56,7 @@ def _validate_filters(
 ) -> None:
     if not isinstance(campaign, str) or not _CAMPAIGN_RE.fullmatch(campaign):
         raise ValueError(f"invalid campaign name: {campaign!r}")
-    if suite is not None and suite not in SUITES:
+    if suite is not None and suite not in manifest.get("suites", {}):
         raise ValueError(f"unknown suite: {suite!r}")
     if task is not None:
         if suite is None:
@@ -67,11 +68,10 @@ def _validate_filters(
 
 
 def _suite_version(manifest: Mapping[str, Any], suite: str) -> str:
-    if suite == "terminal":
-        return str(
-            manifest.get("terminal_revision") or manifest.get("terminal") or suite
-        )
-    return str(manifest.get("humaneval_sha256") or manifest.get("humaneval") or suite)
+    spec = manifest["suites"][suite]
+    if spec["acquisition"] == "registry":
+        return str(spec["revision"])
+    return f"{spec['sha256']}:{spec['adapter_version']}"
 
 
 def _expand_all(
@@ -148,7 +148,7 @@ def expand_pairs(
     task: str | None = None,
     harness: str | None = None,
 ) -> list[PairSpec]:
-    _validate_filters(campaign, suite, task, harness)
+    _validate_filters(manifest, campaign, suite, task, harness)
     pairs, _ = _expand_all(manifest, campaign)
     selected = [p for p in pairs if _matches(p, suite, task, harness)]
     if not selected:
@@ -163,7 +163,7 @@ def expand(
     task: str | None = None,
     harness: str | None = None,
 ) -> list[TrialSpec]:
-    _validate_filters(campaign, suite, task, harness)
+    _validate_filters(manifest, campaign, suite, task, harness)
     _, trials = _expand_all(manifest, campaign)
     selected = [t for t in trials if _matches(t, suite, task, harness)]
     if not selected:

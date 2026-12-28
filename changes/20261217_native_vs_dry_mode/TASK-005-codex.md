@@ -24,6 +24,8 @@ depends_on: [TASK-011]
 
 ## 驗收
 
+在 `evaluation/` 預覽選題可用 `uv run --locked python -m drydock_eval plan --campaign preview --suite terminal-bench-2.1 --task polyglot-c-py --harness codex`。
+
 - 離線測登入目錄不存在、sandbox 不是 full access、載入題目 `.codex/` 設定層、`web_search` 未關閉。輸入已含 cached，驗證不重加。只接受新單輪 session 的累計值，無法確認時標缺值。
 - 經使用者授權後跑 `polyglot-c-py` 真實一對，證據要求同 S1，報告新增 Codex 一列。
 

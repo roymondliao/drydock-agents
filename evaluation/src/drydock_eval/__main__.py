@@ -48,7 +48,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--campaign", required=True)
     run_p.add_argument("--results-dir", type=Path, default=storage.RUN_ROOT / "results")
     run_p.add_argument("--slots", type=int, choices=(1, 2))
-    run_p.add_argument("--suite", choices=("terminal", "humaneval"))
+    run_p.add_argument("--suite")
     run_p.add_argument("--task")
     run_p.add_argument("--harness", choices=("claude", "codex", "agy"))
     run_p.add_argument("--source", type=Path)
@@ -66,7 +66,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     plan.add_argument("--campaign", required=True)
     plan.add_argument("--results-dir", type=Path, default=storage.RUN_ROOT / "results")
-    plan.add_argument("--suite", choices=("terminal", "humaneval"))
+    plan.add_argument("--suite")
     plan.add_argument("--harness", choices=("claude", "codex", "agy"))
     plan.add_argument("--task")
     plan.add_argument("--slots", type=int, choices=(1, 2))
@@ -133,6 +133,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "run" and args.effort is not None:
             if not args.live or not args.effort.strip():
                 print("--effort requires --live and a nonblank value", file=sys.stderr)
+                return 2
+        if getattr(args, "suite", None) is not None:
+            from .manifest import load_manifest
+
+            if args.suite not in load_manifest()["suites"]:
+                print(f"Unknown --suite: {args.suite}", file=sys.stderr)
                 return 2
         validate_campaign(args.campaign)
         if args.command == "plan":

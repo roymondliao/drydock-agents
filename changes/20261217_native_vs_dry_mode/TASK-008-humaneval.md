@@ -22,6 +22,8 @@ depends_on: [TASK-011]
 
 ## 驗收
 
+在 `evaluation/` 預覽選題可用 `uv run --locked python -m drydock_eval plan --campaign preview --suite humaneval`。
+
 - 離線測保留前導空白、缺檔、連結、越界、語法錯誤及 Markdown 圍欄。
 - Docker 單題配對：錯誤答案進品質分母，驗證環境故障另列，單側通過不產生節省率。
 - 經使用者授權後，以已放行的家各跑一題真實配對，報告新增 HumanEval 分組。

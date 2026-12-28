@@ -1,13 +1,13 @@
 from collections.abc import Mapping
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
-MANIFEST_SCHEMA = 1
-MANIFEST_SHA256 = "b7f9e22e59cad61eebd46027b2add677ff750fc2d305c272ba11d3ea54789760"
+MANIFEST_SCHEMA = 2
+MANIFEST_SHA256 = "7e370e28efbe3d0eb1999a296e075eaefe4eb4689dbdc06bc59483fd646266ea"
 MANIFEST_PATH = Path(__file__).resolve().parents[2] / "manifests" / "v1.json"
-SUITES: tuple[str, ...] = ("terminal", "humaneval")
 _REQUIRED_STR_FIELDS: tuple[str, ...] = (
     "task",
     "revision",
@@ -20,23 +20,41 @@ def validate_manifest(data: Mapping[str, Any]) -> dict[str, Any]:
     if data.get("schema") != MANIFEST_SCHEMA:
         raise ValueError(f"unsupported manifest schema: {data.get('schema')!r}")
 
+    suites = data.get("suites")
+    if not isinstance(suites, Mapping) or not suites:
+        raise ValueError("manifest suites must be a non-empty object")
+    for name, spec in suites.items():
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9.-]+", name):
+            raise ValueError(f"invalid suite name: {name!r}")
+        kind = spec.get("acquisition") if isinstance(spec, Mapping) else None
+        if kind == "registry":
+            fields = ("dataset", "revision")
+        elif kind == "adapter":
+            fields = ("url", "sha256", "adapter_version")
+        else:
+            raise ValueError(f"missing or unknown acquisition for {name}: {kind!r}")
+        for field in fields:
+            if not isinstance(spec.get(field), str) or not spec[field].strip():
+                raise ValueError(f"missing or invalid {field} for {name}")
+
+    suite_names = tuple(suites)
     tasks = data.get("tasks")
     if not isinstance(tasks, list) or not tasks:
         raise ValueError("manifest tasks must be a non-empty list")
 
     seen_ids: set[str] = set()
     suite_index = 0
-    next_ordinal: dict[str, int] = {suite: 1 for suite in SUITES}
+    next_ordinal: dict[str, int] = {suite: 1 for suite in suite_names}
 
     for row in tasks:
         if not isinstance(row, Mapping):
             raise ValueError("each task entry must be an object")
 
         suite = row.get("suite")
-        if not isinstance(suite, str) or suite not in SUITES:
+        if not isinstance(suite, str) or suite not in suite_names:
             raise ValueError(f"unknown suite: {suite!r}")
 
-        idx = SUITES.index(suite)
+        idx = suite_names.index(suite)
         if idx < suite_index:
             raise ValueError(f"out-of-order suite: {suite!r}")
         suite_index = idx

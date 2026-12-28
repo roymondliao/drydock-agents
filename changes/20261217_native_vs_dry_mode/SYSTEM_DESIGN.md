@@ -33,6 +33,8 @@ flowchart TD
 
 ## 題單與對照條件
 
+題庫以資料集全名識別。選題時使用 `--suite terminal-bench-2.1` 或 `--suite humaneval`，紀錄與報表沿用全名。程式依題單宣告的取得方式選擇 Harbor registry 或 adapter。新增相同取得方式的資料集版本時，更新題單和固定的雜湊即可。
+
 題單是可追蹤的實驗輸入，只保存實驗本身的資訊：選題方法、題序、排除理由、各題的 task 參照與 Harbor 未記錄的排程資訊（平台、同時容器峰值）。Terminal-Bench 2.1 參照 [Harbor Hub 版本](https://hub.harborframework.com/orgs/terminal-bench/datasets/terminal-bench-2-1/5/readme) `terminal-bench/terminal-bench-2-1@5` 及各題的 Harbor task digest。HumanEval 參照來源 commit、資料校驗值、problem ID、adapter 版本，以及轉換後由 Harbor 計算的 task digest。映像、CPU、記憶體、磁碟、外網、時限與 verifier 一律讀 `task.toml`，題單不重複記錄，避免兩份資料不同步。先固定候選與排除理由，再執行模型。
 
 每個配對的識別資料包含題庫與版本、題號、harness 與版本、實際模型、推理強度、資源、權限、兩組 profile 設定版本、Drydock revision 及評測程式版本。將這些非敏感資料正規化後產生設定指紋。不得把憑證或其雜湊納入指紋。模式和嘗試序號另列。每個 harness 在各題庫內按題序交替優先派送的模式，保存實際執行順序。

@@ -650,10 +650,12 @@ async def smoke(
     fault=None,
     prove=False,
 ):
+    manifest = load_manifest()
     (row,) = [
         r
-        for r in load_manifest()["tasks"]
-        if r["suite"] == "terminal" and r["task"] == task
+        for r in manifest["tasks"]
+        if r["task"] == task
+        and manifest["suites"][r["suite"]]["acquisition"] == "registry"
     ]
     with exclusive(row["peak"]):
         try:

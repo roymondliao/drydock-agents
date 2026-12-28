@@ -303,7 +303,7 @@ class LivePairTest(unittest.TestCase):
                                 "--results-dir",
                                 str(store.results_root),
                                 "--suite",
-                                "terminal",
+                                "terminal-bench-2.1",
                                 "--task",
                                 "polyglot-c-py",
                                 "--harness",

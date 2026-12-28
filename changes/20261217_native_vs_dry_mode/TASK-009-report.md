@@ -21,6 +21,8 @@ depends_on: [TASK-007, TASK-008]
 
 ## 驗收
 
+在 `evaluation/` 預覽選題可用 `uv run --locked python -m drydock_eval plan --campaign preview --suite terminal-bench-2.1`。
+
 - 以 90 筆替身及部分紀錄各產生六組，含整家受阻。驗證 LLD 三題時間案例的中位數為 10 秒、8 秒與 −15%，並檢查快取、單側缺值、逾時、限流及分母為零。
 - 改變資料列插入順序重算仍逐位元相同。注入重跑、跨批次、設定變更、未知 schema、假密鑰與聊天內容，確認拒絕衝突且不洩漏。報告期間沒有模型、Docker 或網路操作。
 - E5 至少一家有兩題庫真實配對才可通過。完整 90 筆正式執行經使用者授權後進行，不屬於自動驗收。
