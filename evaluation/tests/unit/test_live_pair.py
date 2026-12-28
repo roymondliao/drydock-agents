@@ -66,6 +66,8 @@ class LivePairTest(unittest.TestCase):
                 self.assertEqual({p.name for p in target.iterdir()}, set(files))
                 with live.archive.set(payload), live.needles.set(secrets):
                     new = credentials(h, 2)
+                    # A real agy refresh drops this field.
+                    new.pop("tier_display_name", None)
                     key = "tokens" if h == "codex" else "token"
                     invalid = [
                         credentials(h, 1)
@@ -87,6 +89,7 @@ class LivePairTest(unittest.TestCase):
                             [
                                 dict(new, auth_method="other"),
                                 dict(new, id_token_email="other"),
+                                {k: v for k, v in new.items() if k != "unified"},
                             ]
                         )
                     for candidate in invalid:
@@ -107,8 +110,8 @@ class LivePairTest(unittest.TestCase):
                 "1.6.3",
                 [
                     "oauth2.googleapis.com",
-                    "cloudcode-pa.googleapis.com",
                     "daily-cloudcode-pa.googleapis.com",
+                    "www.googleapis.com",
                 ],
             ),
             ("codex", "0.179.0", ["auth.openai.com", "chatgpt.com"]),

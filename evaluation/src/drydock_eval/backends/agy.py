@@ -6,10 +6,12 @@ from ..doctor import ModeEvidence, NormalizedUsage, finalize_usage
 HOSTS = {
     "1.6.3": [
         "oauth2.googleapis.com",
-        "cloudcode-pa.googleapis.com",
         "daily-cloudcode-pa.googleapis.com",
+        "www.googleapis.com",
     ]
 }
+# agy drops this display-only field when it refreshes the token.
+OPTIONAL_FIELDS = {"tier_display_name"}
 DRY_FLAGS = ["--sandbox", "--settings permissions.allow", "--settings permissions.deny"]
 
 

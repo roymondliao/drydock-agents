@@ -152,7 +152,7 @@ Native 與 Dry 是不同 trial、不同容器，各自只建立該模式的目�
 
 1. 停止容器內 agent 帳號的所有程序，取出該模式 profile 的登入檔，再清空 `/home/agent`。
 2. 登入檔經 `docker exec` 的 stdout 交給 Host 程式，不掛載 Host 目錄，也不寫入日誌或紀錄。
-3. Host 檢查後才以原子替換寫回（`0600`）：內容有變、結構與原檔相同、token 不為空、到期時間比原檔晚，且原檔在執行期間沒有被其他登入改過。任一項不符就保留原檔，並回報 `login_not_saved`。
+3. Host 檢查後才以原子替換寫回（`0600`）：內容有變、結構與原檔相同（只有各家 TASK 註明的顯示用欄位可以增減）、token 不為空、到期時間比原檔晚，且原檔在執行期間沒有被其他登入改過。任一項不符就保留原檔，並回報 `login_not_saved`。
 4. 驗收前掃描容器：停止 agent 程序、清空 `/home/agent` 與其他 tmpfs 內 agent 帳號的檔案後，以新舊 token 比對容器日誌與 `docker export` 的內容。發現殘留或掃描失敗時不驗收、不保留 trial、不派送下一個模式，記錄 `credential_residue` 或 `credential_scan_failed`。
 5. 下一個模式重新讀取 Host 的登入資料。
 

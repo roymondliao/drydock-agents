@@ -93,13 +93,14 @@ def save_login(data, harness="claude"):
         if data == sent:
             return
         old, new = json.loads(sent), json.loads(data)
+        backend = load_backend(harness)
         if (
             not isinstance(old, dict)
             or not isinstance(new, dict)
-            or old.keys() != new.keys()
+            or (old.keys() ^ new.keys()) - getattr(backend, "OPTIONAL_FIELDS", set())
         ):
             raise ValueError
-        if not load_backend(harness).valid_refresh(old, new):
+        if not backend.valid_refresh(old, new):
             raise ValueError
         folder = _login_dir(True, harness)
         if folder is None:
