@@ -1,7 +1,7 @@
 ---
 id: TASK-007
 title: 擴大到完整題單與中斷續跑（S4）
-status: in_progress
+status: done
 depends_on: [TASK-011]
 ---
 
@@ -89,4 +89,6 @@ LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked pytest -q tests/unit/test_sche
 - 移除 lint 後重跑：離線測試 `138 passed`，兩個平台的邊界檢查各六項通過，Codex 十五題（三十次）預檢全部通過，耗時 31 秒，沒有送出模型請求，無殘留容器。
 - 加入評測版本與保留目錄的紀錄後再次重跑：離線測試 `139 passed`，兩個平台的邊界檢查各六項通過，Codex 十五題預檢全部通過，無殘留容器。
 - 開跑前發現 Dry 受 Drydock 每輪預設 900 秒限制，時限較長的四題（`regex-chess`、`circuit-fibsqrt`、`distribution-search`、`large-scale-text-editing`）會比 Native 提早中止。改為固定傳入 `--timeout-s 14400`，由 Harbor 依題目時限中止兩個模式。修正後離線測試 `139 passed`，兩個平台的邊界檢查各六項通過，HumanEval/0 接線配對兩模式 reward 1，Codex 十五題預檢（`gpt-6.1-terra`、`max`）全部通過，無殘留容器。
-- 待驗：真實批次（Codex、`gpt-6.1-terra`、effort `max`，批次名稱 `codex-gpt-6-1-terra-max`）。
+- 2026-12-28 真實批次 `codex-gpt-6-1-terra-max`（`gpt-6.1-terra`、`max`）：十五題三十次一次跑完，exit 0，兩模式皆 15/15，無錯誤、逾時、保留目錄或殘留容器。總時間 Native 3,369 秒、Dry 3,432 秒；總 tokens Native 3,463,647、Dry 3,842,046，逐題差異方向不一致。
+- 2026-12-28 至 29 真實批次 `claude-sonnet-5-6-medium`（`claude-sonnet-5-6`、`medium`）：十五題三十次一次跑完，exit 0，兩模式皆 15/15，無錯誤、逾時、保留目錄或殘留容器。總時間 Native 2,366 秒、Dry 1,784 秒，差異集中在少數題目；總 tokens Native 1,095,013、Dry 556,407，十五題 Dry 都較少。兩模式的用量都取自 Claude Code 結果的同一個 `usage` 欄位。
+- 真實批次沒有遇到額度用完或登入失效，續跑只有離線測試驗證。
