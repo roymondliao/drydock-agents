@@ -19,13 +19,44 @@ def obj(value):
     return value if isinstance(value, dict) else {}
 
 
-def parse_live(stdout, backend, dry):
+LOGIN = {
+    "claude": (
+        r"\bAPI Error:\s*401\b|\bauthentication_error\b|\bnot logged in\b"
+        r"|please run /login|\bfailed to authenticate\b"
+    ),
+    "codex": (
+        r"\b401 Unauthorized\b|\bnot signed in\b|\bcodex login\b"
+        r"|\bno codex credentials were found\b"
+    ),
+    "agy": r"\bauthentication required\b|\bauthentication failed\b|\bnot authenticated\b",
+}
+
+
+def classify(backend, errors, stderr, auth):
+    text = (
+        json.dumps(errors, ensure_ascii=False) + "\n" + stderr.decode(errors="replace")
+    )
+    if re.search(
+        r"hit your [^\n]*?limit|usage limit reached|individual quota reached"
+        r"|(?:error|status|code|http)\W{0,3}429\b|\b429 too many"
+        r"|quota limit reached|rate[ _-]?limit|RESOURCE_EXHAUSTED",
+        text,
+        re.I,
+    ):
+        return "rate_limited"
+    if auth or re.search(LOGIN[backend], text, re.I):
+        return "login_unavailable"
+    return "command_failed"
+
+
+def parse_live(stdout, backend, dry, errors):
     denials = None
     model = None
     kind = None
     if dry or backend == "claude":
         raw = obj(json.loads(stdout))
         if dry:
+            errors.append(obj(raw.get("error")))
             meta = obj(raw.get("metadata"))
             usage = obj(meta.get("usage")).get(
                 "round" if backend == "claude" else "session"
@@ -39,6 +70,9 @@ def parse_live(stdout, backend, dry):
             failed = raw.get("status") != "completed" or raw.get("backend") != backend
             kind = obj(raw.get("error")).get("code")
         else:
+            errors.append(raw.get("errors"))
+            if raw.get("is_error"):
+                errors.append(raw.get("result"))
             models = obj(raw.get("modelUsage"))
             model = next(iter(models)) if len(models) == 1 else None
             denied = raw.get("permission_denials")
@@ -50,6 +84,11 @@ def parse_live(stdout, backend, dry):
     else:
         events = [obj(json.loads(line)) for line in stdout.splitlines() if line.strip()]
         if backend == "codex":
+            for event in events:
+                if event.get("type") == "turn.failed":
+                    errors.append(obj(event.get("error")).get("message"))
+                elif event.get("type") == "error":
+                    errors.append(event.get("message"))
             completed = [e for e in events if e.get("type") == "turn.completed"]
             turn_failed = any(e.get("type") == "turn.failed" for e in events)
             failed = not completed or turn_failed
@@ -62,6 +101,7 @@ def parse_live(stdout, backend, dry):
             results = [
                 obj(e.get("result")) for e in events if e.get("event") == "result"
             ]
+            errors.extend(r.get("error") for r in results)
             last = results[0] if len(results) == 1 else {}
             failed = last.get("status") != "SUCCESS"
             kind = "result_error" if failed else None
@@ -146,10 +186,11 @@ result = subprocess.run(
 )
 elapsed = time.monotonic_ns() - start
 if live:
+    errors = []
     # Keep free-form replies and diagnostics inside the sandbox.
     try:
         failed, model, error_kind, usage, denials = parse_live(
-            result.stdout, backend, dry
+            result.stdout, backend, dry, errors
         )
     except ValueError, RecursionError:
         failed, model, error_kind, usage, denials = (
@@ -162,23 +203,11 @@ if live:
     failed = failed or result.returncode
     reason = None
     if failed:
-        text = (result.stdout + result.stderr).lower()
-        reason = (
-            "login_unavailable"
-            if any(
-                word in text
-                for word in (
-                    b"login",
-                    b"log in",
-                    b"not logged in",
-                    b"oauth",
-                    b"unauthorized",
-                    b"authentication",
-                    b"401",
-                    b"api key",
-                )
-            )
-            else "command_failed"
+        reason = classify(
+            backend,
+            errors,
+            result.stderr,
+            dry and error_kind == "authentication_failed",
         )
     counts = {k: v for k, v in usage.items() if type(v) is int}
     keys = (

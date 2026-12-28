@@ -280,14 +280,15 @@ def timed(backend, mode, args, identity):
     ]
 
 
-def preflight(row, source, runtime):
+def preflight(row, source, runtime, cache=None):
     if row.get("peak") != 2 or type(row["peak"]) is not int:
         raise RuntimeError("unknown or unsafe peak")
-    if "io.containerd.snapshotter.v1" not in docker(
-        "info", "--format", "{{json .DriverStatus}}"
-    ):
-        raise RuntimeError("image_mount_unsupported")
-    docker("compose", "version")
+    if not cache:
+        if "io.containerd.snapshotter.v1" not in docker(
+            "info", "--format", "{{json .DriverStatus}}"
+        ):
+            raise RuntimeError("image_mount_unsupported")
+        docker("compose", "version")
     verify_task_source(row, source)
     subprocess.run(
         ["harbor", "lint", "--ignore", "shared-verifier", str(source)], check=True
@@ -295,13 +296,26 @@ def preflight(row, source, runtime):
     env = tomllib.loads((source / "task.toml").read_text())["environment"]
     platform = row["platform"]
     image = env["docker_image"]
+    key = (platform, image, runtime)
+    if cache is None:
+        return check_task_image(image, platform), resolve(runtime, platform)
+    if key not in cache:
+        try:
+            cache[key] = check_task_image(image, platform)
+        except Exception as error:
+            cache[key] = error
+    if isinstance(cache[key], Exception):
+        raise cache[key]
+    return cache[key], runtime
+
+
+def check_task_image(image, platform):
     try:
         task = resolve(image, platform)
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(
             f"Task image {image} unavailable locally. Run docker pull --platform {platform} {image}"
         ) from exc
-    runtime = resolve(runtime, platform)
     config = inspect_image(task, platform)["Config"]
     if config["WorkingDir"] != "/app" or config.get("User", "") not in (
         "",
@@ -320,7 +334,7 @@ def preflight(row, source, runtime):
         "-ec",
         f"test ! -e {MOUNT} && test ! -L {MOUNT} && test ! -e /home/agent",
     )
-    return task, runtime
+    return task
 
 
 def project_containers(label):
@@ -591,16 +605,18 @@ async def execute(
             rewards = result.verifier_result.rewards if result.verifier_result else None
             reward = (rewards or {}).get("reward")
             reason = meta.get("reason")
-            if result.exception_info:
-                kind = result.exception_info.exception_type
-                if kind == "AgentTimeoutError":
-                    reason = "timeout"
-                elif reason != "login_unavailable":
-                    reason = f"execution_failed:{kind}"
-            elif not cid or not meta:
-                reason = reason or "execution_failed:MissingAgentResult"
-            elif reward is None:
-                reason = "missing_reward"
+            if reason not in ("login_unavailable", "rate_limited"):
+                if result.exception_info:
+                    kind = result.exception_info.exception_type
+                    reason = (
+                        "timeout"
+                        if kind == "AgentTimeoutError"
+                        else f"execution_failed:{kind}"
+                    )
+                elif not cid or not meta:
+                    reason = reason or "execution_failed:MissingAgentResult"
+                elif reward is None:
+                    reason = "missing_reward"
             outcome.update(
                 meta, container_id=cid, reward=None if reason else reward, reason=reason
             )

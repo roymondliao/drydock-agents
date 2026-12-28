@@ -1,9 +1,11 @@
-"""Single sequential live pair. No credential data in Harbor configuration."""
+"""Sequential live trials. No credential data in Harbor configuration."""
 
+import asyncio
 import io
 import json
 import os
 import re
+import signal
 import sys
 import tarfile
 import tempfile
@@ -20,7 +22,7 @@ from .manifest import MANIFEST_SHA256
 from .measure import TrialResult, Usage, compute_fingerprint
 from .report import render_campaign_report
 from .scheduler import trial_key
-from .store import StoreError
+from .store import RETRYABLE, RUN_ROOT, StoreError
 
 archive = ContextVar("login_archive")
 needles = ContextVar("login_secrets")
@@ -232,26 +234,96 @@ def offline_checks():
     )
 
 
-async def run_pair(args, store, manifest, selected, rows):
-    if (
-        args.harness not in ("claude", "codex", "agy")
-        or len(selected) != 2
-        or not args.task
-        or (
-            args.all_selected
-            or args.resume
-            or args.rerun
-            or args.mode
-            or args.slots not in (None, 1)
-            or not args.source
-            or not args.model
-            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", args.model)
+def preflight(args, manifest, selected, rows):
+    errors = []
+    try:
+        folder = _login_dir(True, args.harness)
+        if not folder:
+            raise Blocked(f"Run init --harness {args.harness} first")
+        if args.harness in PORTABLE:
+            login_paths(folder, args.harness)
+        else:
+            credential = folder / credential_name(args.harness)
+            if credential.is_symlink() or not credential.is_file():
+                raise Blocked(f"Run init --harness {args.harness} first")
+    except (Blocked, OSError) as error:
+        errors.append(str(error))
+
+    runtimes = {}
+    images = {}
+    configs = {}
+    prepared = {}
+    for trial in selected[::2]:
+        row = rows[trial.suite, trial.task]
+        platform = row["platform"]
+        source = args.source or (
+            RUN_ROOT
+            / "sources"
+            / manifest["suites"][trial.suite]["path"]
+            / trial.task.replace("/", "-").lower()
         )
+        if platform not in runtimes:
+            runtimes[platform] = None
+            try:
+                runtime = terminal.resolve(
+                    args.runtime or runtime_tag(platform), platform
+                )
+                runtimes[platform] = runtime
+                proof.require_record(runtime, platform)
+            except Exception as error:
+                errors.append(f"{platform}: {proof.BLOCKED} {error}")
+        runtime = runtimes[platform]
+        try:
+            task, _ = terminal.preflight(row, source, runtime, images)
+            if not runtime:
+                continue
+            key = (task, runtime, platform)
+            if key not in configs:
+                configs[key] = None
+                version, entry = terminal.check_tools(
+                    task, platform, runtime, args.harness, live=True
+                )
+                check_env(terminal.inspect_image(task, platform)["Config"])
+                configs[key] = parity(
+                    args.model, version, entry["version"], args.effort, args.harness
+                )
+            config = configs[key]
+            if config is None:
+                continue
+            identity = dict(
+                task_digest=row["revision"],
+                image_digest=task,
+                runtime_digest=runtime,
+                **config,
+            )
+            pair = dict(
+                schema_version=1,
+                campaign=args.campaign,
+                pair_id=trial.pair_id,
+                suite=trial.suite,
+                task_id=trial.task,
+                ordinal=trial.ordinal,
+                harness=args.harness,
+                fingerprint=compute_fingerprint(identity),
+                **identity,
+            )
+            prepared[trial.pair_id] = (row, source, config, identity, pair)
+        except Exception as error:
+            errors.append(f"{trial.task}: preflight_failed: {error}")
+    return prepared, errors
+
+
+async def run_live(args, store, manifest, selected, rows):
+    if (
+        not args.harness
+        or args.all_selected == bool(args.task)
+        or (args.source and not args.task)
+        or args.rerun
+        or args.mode
+        or args.slots not in (None, 1)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", args.model)
     ):
-        raise StoreError("Specify one task pair, --source and --model")
-    row = rows[args.suite, args.task]
-    platform = row["platform"]
-    states = {}
+        raise StoreError("Specify one task pair or --all-selected")
     plan = dict(
         schema_version=1,
         campaign=args.campaign,
@@ -259,58 +331,84 @@ async def run_pair(args, store, manifest, selected, rows):
         run_kind="live",
         manifest=manifest,
         manifest_sha256=MANIFEST_SHA256,
-        states=states,
+        selection=[trial_key(t) for t in selected],
+        harness=args.harness,
+        model=args.model,
+        effort=args.effort,
     )
-
-    def blocked(reason):
-        print(reason)
-        plan["blocked_reason"] = reason
-        for trial in selected:
-            states.setdefault(trial_key(trial), "blocked")
-        store.save_plan(plan)
-        store.write_report(render_campaign_report(store.load_snapshot()))
-        return 3
-
     with store.write_lock():
-        if store.exists():
-            raise StoreError("Campaign already exists")
-        # Cheap local prerequisite before even resolving a Docker tag.
-        folder = _login_dir(True, args.harness)
-        if not folder:
-            return blocked(f"Run init --harness {args.harness} first")
-        try:
-            if args.harness in PORTABLE:
-                login_paths(folder, args.harness)
-        except Blocked as error:
-            return blocked(str(error))
-        try:
-            runtime = terminal.resolve(args.runtime or runtime_tag(platform), platform)
-            proof.require_record(runtime, platform)
-        except Exception:
-            return blocked(proof.BLOCKED)
-        folder = _login_dir(True, args.harness)
-        if not folder:
-            return blocked(f"Run init --harness {args.harness} first")
-        try:
-            with terminal.exclusive(row["peak"]):
-                try:
-                    task, runtime = terminal.preflight(row, args.source, runtime)
-                    version, entry = terminal.check_tools(
-                        task, platform, runtime, args.harness, live=True
+        if store.exists() != args.resume:
+            raise StoreError("Use --resume only for an existing campaign")
+        prev = store.load_snapshot() if args.resume else None
+        if prev and any(prev.plan.get(k) != v for k, v in plan.items()):
+            raise StoreError("Campaign configuration changed")
+        states = plan["states"] = prev.plan["states"] if prev else {}
+        latest = {}
+        if prev:
+            for result in prev.results:
+                latest[trial_key(result)] = result
+            for key, state in states.items():
+                if state in ("dispatching", "running"):
+                    result = latest.get(key)
+                    states[key] = (
+                        result.outcome
+                        if result and result.attempt == prev.plan.get("attempt", 1)
+                        else "unknown"
                     )
-                    check_env(terminal.inspect_image(task, platform)["Config"])
-                    config = parity(
-                        args.model, version, entry["version"], args.effort, args.harness
-                    )
-                except Exception as error:
-                    return blocked(f"preflight_failed: {error}")
-                with needles.set(set()):
-                    try:
-                        return await dispatch(
-                            args, store, selected, row, plan, task, runtime, config
+                elif key not in latest and state not in (
+                    "pending",
+                    "blocked",
+                    "deferred",
+                ):
+                    states[key] = "unknown"
+            store.save_plan(plan)
+            store.write_report(render_campaign_report(store.load_snapshot()))
+
+        def blocked(reason):
+            print(reason)
+            plan["blocked_reason"] = reason
+            for trial in selected:
+                states.setdefault(trial_key(trial), "blocked")
+            store.save_plan(plan)
+            store.write_report(render_campaign_report(store.load_snapshot()))
+            return 3
+
+        try:
+            peak = max(rows[t.suite, t.task]["peak"] for t in selected)
+            with terminal.exclusive(peak):
+                prepared, errors = preflight(args, manifest, selected, rows)
+                for pair_id, (*_, pair) in prepared.items():
+                    if prev and pair_id in prev.pairs and prev.pairs[pair_id] != pair:
+                        errors.append(
+                            f"{pair_id}: image, Runtime or CLI configuration changed"
                         )
-                    except Blocked as error:
-                        return blocked(str(error))
+                if errors:
+                    return blocked("\n".join(errors))
+                store.save_plan(plan)
+                for pair_id, (*_, pair) in prepared.items():
+                    store.save_pair(pair_id, pair)
+                loop = asyncio.get_running_loop()
+                prior = signal.getsignal(signal.SIGINT)
+                stop = asyncio.Event()
+
+                def restore():
+                    loop.remove_signal_handler(signal.SIGINT)
+                    signal.signal(signal.SIGINT, prior)
+
+                def interrupt():
+                    stop.set()
+                    restore()
+
+                loop.add_signal_handler(signal.SIGINT, interrupt)
+                try:
+                    with needles.set(set()):
+                        return await dispatch(
+                            args, store, selected, plan, prepared, latest, stop
+                        )
+                except Blocked as error:
+                    return blocked(str(error))
+                finally:
+                    restore()
         except RuntimeError as error:
             if str(error) in (
                 proof.BLOCKED,
@@ -321,30 +419,25 @@ async def run_pair(args, store, manifest, selected, rows):
             raise
 
 
-async def dispatch(args, store, selected, row, plan, task, runtime, config):
-    first = selected[0]
-    identity = dict(
-        task_digest=row["revision"], image_digest=task, runtime_digest=runtime, **config
-    )
-    fp = compute_fingerprint(identity)
-    store.save_plan(plan)
-    store.save_pair(
-        first.pair_id,
-        dict(
-            schema_version=1,
-            campaign=args.campaign,
-            pair_id=first.pair_id,
-            suite=first.suite,
-            task_id=first.task,
-            ordinal=first.ordinal,
-            harness=args.harness,
-            fingerprint=fp,
-            **identity,
-        ),
-    )
+async def dispatch(args, store, selected, plan, prepared, latest, stop):
     code = 0
     containers = set()
-    for order, trial in enumerate(selected, 1):
+    order = max((r.order for r in latest.values()), default=0)
+    for trial in selected:
+        key = trial_key(trial)
+        previous = latest.get(key)
+        if plan["states"].get(key) == "unknown":
+            continue
+        if previous and previous.reason_code not in RETRYABLE:
+            continue
+        if stop.is_set():
+            return 130
+        row, source, config, identity, pair = prepared[trial.pair_id]
+        task = identity["image_digest"]
+        runtime = identity["runtime_digest"]
+        fp = pair["fingerprint"]
+        attempt = previous.attempt + 1 if previous else 1
+        order += 1
         try:
             folder = _login_dir(True, args.harness)
             if folder is None:
@@ -355,7 +448,7 @@ async def dispatch(args, store, selected, row, plan, task, runtime, config):
             raise
         except Exception:
             raise Blocked("login_pack_failed") from None
-        key = trial_key(trial)
+        plan["attempt"] = attempt
         plan["states"][key] = "dispatching"
         store.save_plan(plan)
         start = stamp()
@@ -363,7 +456,7 @@ async def dispatch(args, store, selected, row, plan, task, runtime, config):
         try:
             with archive.set(payload):
                 data = await terminal.execute(
-                    args.source,
+                    source,
                     row,
                     trial.mode,
                     args.harness,
@@ -374,17 +467,17 @@ async def dispatch(args, store, selected, row, plan, task, runtime, config):
                     effort=args.effort,
                 )
         except Blocked:
-            del plan["states"][key]
+            plan["states"][key] = "unknown"
             raise
         except Exception as error:
-            if str(error) in ("cleanup pending", proof.BLOCKED):
-                del plan["states"][key]
-                raise
-            data = dict(
-                reason="login_unavailable"
-                if "login" in str(error).lower()
-                else f"execution_failed:{type(error).__name__}"
-            )
+            reason = f"execution_failed:{type(error).__name__}"
+            if isinstance(error, terminal.Residue):
+                reason = "credential_residue"
+            elif str(error) == proof.BLOCKED:
+                reason = "credential_scan_failed"
+            elif str(error) == "cleanup pending":
+                reason = "cleanup_pending"
+            data = dict(reason=reason)
         cid = data.get("container_id")
         if cid and cid in containers:
             raise Blocked("container_reused")
@@ -401,15 +494,18 @@ async def dispatch(args, store, selected, row, plan, task, runtime, config):
         exit_code = data.get("exit_code")
         raw_usage = data.get("usage")
         reason = data.get("reason") or ("missing_reward" if reward is None else None)
-        outcome = (
-            "timeout"
-            if reason == "timeout"
-            else "failed_execution"
-            if reason
-            else "passed"
-            if reward == 1
-            else "failed_verification"
-        )
+        if reason == "rate_limited":
+            outcome = "rate_limited"
+        elif reason in (
+            "login_unavailable",
+            "cleanup_pending",
+            *terminal.SCAN_FAILURES,
+        ):
+            outcome = "infra_error"
+        elif reason:
+            outcome = "timeout" if reason == "timeout" else "failed_execution"
+        else:
+            outcome = "passed" if reward == 1 else "failed_verification"
         if reason:
             code = 3
         usage = (
@@ -426,7 +522,7 @@ async def dispatch(args, store, selected, row, plan, task, runtime, config):
                 ordinal=trial.ordinal,
                 harness=args.harness,
                 mode=trial.mode,
-                attempt=1,
+                attempt=attempt,
                 run_kind="live",
                 fingerprint=fp,
                 order=order,
@@ -438,7 +534,7 @@ async def dispatch(args, store, selected, row, plan, task, runtime, config):
                 model=args.model,
                 effort=config["effort"],
                 reason_code=reason,
-                cleaned=True,
+                cleaned=reason != "cleanup_pending",
                 configured=identity,
                 observed={
                     "runtime_digest": runtime,
@@ -457,13 +553,16 @@ async def dispatch(args, store, selected, row, plan, task, runtime, config):
             )
         )
         plan["states"][key] = outcome
-        if reason in terminal.SCAN_FAILURES:
-            for pending in selected:
-                plan["states"].setdefault(trial_key(pending), "blocked")
         store.save_plan(plan)
         store.write_report(render_campaign_report(store.load_snapshot()))
-        if reason in terminal.SCAN_FAILURES:
+        scan_login(store.campaign_dir)
+        if reason == "cleanup_pending":
+            raise RuntimeError("cleanup pending")
+        # Process SIGINT queued while the report was written before sending again.
+        await asyncio.sleep(0)
+        if stop.is_set():
+            return 130
+        if reason in RETRYABLE or reason in terminal.SCAN_FAILURES:
             break
-    scan_login(store.campaign_dir)
     print(store.report_path)
     return code

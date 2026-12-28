@@ -355,3 +355,58 @@ class LivePairTest(unittest.TestCase):
                 io.BytesIO(b"x" * (1024 * 1024 - 3) + b"new-secret"),
                 {b"old-secret", b"new-secret"},
             )
+
+    def test_live_error_sources(self):
+        for h, limit, login in (
+            ("claude", "You've hit your weekly limit", "Please run /login"),
+            ("codex", "You've hit your usage limit.", "401 Unauthorized"),
+            ("agy", "Individual quota reached", "authentication failed or timed out"),
+        ):
+            for dry in (False, True):
+                for text, reason in (
+                    (limit + " " + login, "rate_limited"),
+                    ("RESOURCE_EXHAUSTED", "rate_limited"),
+                    ("Quota limit reached", "rate_limited"),
+                    ("rate limit", "rate_limited"),
+                    ("API Error: 429", "rate_limited"),
+                    ("last status: 429 Too Many Requests", "rate_limited"),
+                    ("05:43:46.429 worker stopped", "command_failed"),
+                    (login, "login_unavailable"),
+                    (
+                        "Eligibility check failed: Get "
+                        "https://www.googleapis.com/oauth2/v2/userinfo: EOF",
+                        "command_failed",
+                    ),
+                ):
+                    event: dict[str, object]
+                    if dry:
+                        event = {"error": {"message": text}}
+                    elif h == "claude":
+                        event = {"is_error": True, "result": text}
+                    elif h == "codex":
+                        event = {"type": "turn.failed", "error": {"message": text}}
+                    else:
+                        event = {"event": "result", "result": {"error": text}}
+                    event["tool_output"] = "quota 429"
+                    self.assertEqual(self.measure(h, [event], dry, 1)["reason"], reason)
+            event = {"error": {"code": "authentication_failed"}}
+            self.assertEqual(
+                self.measure(h, [event], True, 1)["reason"], "login_unavailable"
+            )
+
+    def test_limit_precedence_and_tool_output(self):
+        for h, event in (
+            ("claude", {"is_error": True, "errors": ["usage limit reached"]}),
+            ("codex", {"type": "error", "message": "status 429"}),
+        ):
+            self.assertEqual(self.measure(h, [event], code=1)["reason"], "rate_limited")
+        event = {"error": {"code": "authentication_failed", "message": "rate limit"}}
+        self.assertEqual(
+            self.measure("agy", [event], True, 1)["reason"], "rate_limited"
+        )
+        tool = {"type": "item.completed", "item": {"output": "429 quota"}}
+        self.assertEqual(self.measure("codex", [tool])["reason"], "command_failed")
+        reply = {"result": "429 quota", "is_error": False}
+        self.assertEqual(
+            self.measure("claude", [reply], code=1)["reason"], "command_failed"
+        )

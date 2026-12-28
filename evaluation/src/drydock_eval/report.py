@@ -92,7 +92,7 @@ def _compute_metric_summary(
 
 
 def summarize_snapshot(snapshot: CampaignSnapshot) -> list[GroupSummary]:
-    """Compute grouped quality and performance summaries from primary (#1) attempts."""
+    """Compute grouped quality and performance summaries from primary attempts."""
     for res in snapshot.results:
         if res.run_kind != snapshot.run_kind:
             raise StoreError(
@@ -100,9 +100,8 @@ def summarize_snapshot(snapshot: CampaignSnapshot) -> list[GroupSummary]:
             )
 
     grouped: dict[tuple[str, str], list[TrialResult]] = defaultdict(list)
-    for res in snapshot.results:
-        if res.attempt == 1:
-            grouped[(res.harness, res.suite)].append(res)
+    for res in snapshot.primary_results():
+        grouped[(res.harness, res.suite)].append(res)
 
     summaries: list[GroupSummary] = []
     for harness, suite in sorted(grouped):
@@ -208,6 +207,7 @@ def _fmt_int(value: int | None) -> str:
 
 def render_campaign_report(snapshot: CampaignSnapshot) -> str:
     """Render a deterministic Markdown report from a validated CampaignSnapshot."""
+    primary = snapshot.primary_results()
     summaries = summarize_snapshot(snapshot)
     lines: list[str] = [
         f"# Evaluation Report: {snapshot.campaign}",
@@ -238,13 +238,15 @@ def render_campaign_report(snapshot: CampaignSnapshot) -> str:
                 "|---|---|---:|---:|---:|---:|---:|",
             ]
         )
-        primary_keys = {
-            f"{r.pair_id}:{r.mode}" for r in snapshot.results if r.attempt == 1
-        }
+        primary_keys = {f"{r.pair_id}:{r.mode}" for r in primary}
         groups = defaultdict(list)
         for trial in expand(snapshot.plan["manifest"], snapshot.campaign):
             key = f"{trial.pair_id}:{trial.mode}"
+            if "selection" in snapshot.plan and key not in snapshot.plan["selection"]:
+                continue
             state = "recorded" if key in primary_keys else states.get(key, "pending")
+            if states.get(key) == "unknown":
+                state = "unknown"
             groups[trial.harness, trial.suite].append(
                 state
                 if state in ("recorded", "pending", "blocked", "deferred")
@@ -309,13 +311,14 @@ def render_campaign_report(snapshot: CampaignSnapshot) -> str:
                 f"| {m.ratio_n} |"
             )
 
-    primary = [r for r in snapshot.results if r.attempt == 1]
     if snapshot.run_kind == "live" and primary:
-        by_mode = {r.mode: r for r in primary}
+        pairs = defaultdict(dict)
+        for result in sorted(primary, key=lambda r: r.order):
+            pairs[result.pair_id][result.mode] = result
 
-        def cell(mode):
+        def cell(by_mode, mode):
             if mode not in by_mode:
-                return "blocked"
+                return "—"
             result = by_mode[mode]
             u = result.usage
             counts = " / ".join(
@@ -347,52 +350,57 @@ def render_campaign_report(snapshot: CampaignSnapshot) -> str:
         lines.extend(
             [
                 "",
-                f"## {primary[0].harness} pair",
+                f"## {primary[0].harness} pairs",
                 "",
                 "Tokens in order — plain input / cache creation / cache read / output",
                 "",
                 "| Task | Requested model | Native | Dry |",
                 "| --- | --- | --- | --- |",
-                f"| {primary[0].task_id} | {primary[0].model} | {cell('native')} | {cell('dry')} |",
             ]
         )
-        return "\n".join(lines) + "\n"
-    lines.extend(
-        [
-            "",
-            "## Primary Trials (#1)",
-            "",
-            "| Ordinal | Pair | Mode | Outcome | Elapsed (s) | Input | Cached | Uncached | Output | Total | Verified | Cleaned | Reason |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-        ]
-    )
-    for res in primary:
-        elapsed_s = _extract_metric(res, "elapsed_s")
-        reason = redact_secrets(res.reason_code) if res.reason_code else ""
-        lines.append(
-            f"| {res.ordinal} | {res.pair_id} | {res.mode} | {res.outcome} "
-            f"| {_fmt_num(elapsed_s)} | {_fmt_int(res.usage.input)} "
-            f"| {_fmt_int(res.usage.cached)} | {_fmt_int(res.usage.uncached())} "
-            f"| {_fmt_int(res.usage.output)} | {_fmt_int(res.usage.total())} "
-            f"| {res.verified} | {res.cleaned} | {reason} |"
+        for by_mode in pairs.values():
+            first = next(iter(by_mode.values()))
+            lines.append(
+                f"| {first.task_id} | {first.model} | {cell(by_mode, 'native')} "
+                f"| {cell(by_mode, 'dry')} |"
+            )
+    else:
+        lines.extend(
+            [
+                "",
+                "## Primary Trials",
+                "",
+                "| Ordinal | Pair | Mode | Outcome | Elapsed (s) | Input | Cached | Uncached | Output | Total | Verified | Cleaned | Reason |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            ]
         )
+        for res in primary:
+            elapsed_s = _extract_metric(res, "elapsed_s")
+            reason = redact_secrets(res.reason_code) if res.reason_code else ""
+            lines.append(
+                f"| {res.ordinal} | {res.pair_id} | {res.mode} | {res.outcome} "
+                f"| {_fmt_num(elapsed_s)} | {_fmt_int(res.usage.input)} "
+                f"| {_fmt_int(res.usage.cached)} | {_fmt_int(res.usage.uncached())} "
+                f"| {_fmt_int(res.usage.output)} | {_fmt_int(res.usage.total())} "
+                f"| {res.verified} | {res.cleaned} | {reason} |"
+            )
 
-    reruns = [r for r in snapshot.results if r.attempt > 1]
+    reruns = [r for r in snapshot.results if r not in primary]
     if reruns:
         lines.extend(
             [
                 "",
                 "## Appendix: Reruns",
                 "",
-                "| Pair | Mode | Attempt | Outcome | Elapsed (s) | Verified | Cleaned |",
-                "| --- | --- | --- | --- | --- | --- | --- |",
+                "| Pair | Mode | Attempt | Outcome | Elapsed (s) | Verified | Cleaned | Reason |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- |",
             ]
         )
         for res in reruns:
             lines.append(
                 f"| {res.pair_id} | {res.mode} | {res.attempt} | {res.outcome} "
                 f"| {_fmt_num(_extract_metric(res, 'elapsed_s'))} "
-                f"| {res.verified} | {res.cleaned} |"
+                f"| {res.verified} | {res.cleaned} | {redact_secrets(res.reason_code or '')} |"
             )
 
     return "\n".join(lines) + "\n"

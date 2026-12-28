@@ -89,7 +89,7 @@ except RuntimeError:
                             self.fail()
             self.assertFalse(list(root.glob("*.json")))
 
-    def test_live_rejects_bulk_dispatch(self):
+    def test_live_requires_harness(self):
         with TemporaryDirectory() as tmp:
             self.assertEqual(
                 main(

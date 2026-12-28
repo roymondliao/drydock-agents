@@ -109,7 +109,7 @@ class ClaudeTest(unittest.TestCase):
 
     def test_missing_login(self):
         self.blocked("init --harness claude")
-        self.resolve.assert_not_called()
+        self.resolve.assert_called_once()
 
     def test_boundary(self):
         self.prepare()
@@ -175,7 +175,7 @@ class ClaudeTest(unittest.TestCase):
         self.assertEqual(self.invoke(), 3)
         results = {r.mode: r for r in self.store.load_snapshot().results}
         self.assertEqual(results["native"].reason_code, "execution_failed:ValueError")
-        self.assertEqual(results["dry"].reason_code, "login_unavailable")
+        self.assertEqual(results["dry"].reason_code, "execution_failed:RuntimeError")
         self.assertNotIn("private text", self.store.report_path.read_text())
 
     def test_pair(self):
@@ -203,7 +203,7 @@ class ClaudeTest(unittest.TestCase):
         results = {r.mode: r for r in self.store.load_snapshot().results}
         self.assertEqual(results["native"].outcome, "failed_verification")
         self.assertEqual(results["native"].usage.cache_creation, 3)
-        self.assertEqual(results["dry"].outcome, "failed_execution")
+        self.assertEqual(results["dry"].outcome, "infra_error")
         self.assertEqual(results["dry"].reason_code, "login_unavailable")
         self.assertEqual(results["dry"].exit_code, 17)
         self.assertEqual(results["dry"].observed["error_kind"], "auth.failed")
@@ -430,7 +430,7 @@ class ClaudeTest(unittest.TestCase):
                 "dry-worker",
                 b'{"error":{"code":"private text"}}',
                 b"oauth",
-                "login_unavailable",
+                "command_failed",
                 None,
             ),
         ):

@@ -18,7 +18,7 @@
 | [TASK-011](TASK-011-suite-names.md) | TASK-004 | suite 改為資料集全名（如 `terminal-bench-2.1`），題目取得方式由 manifest 宣告 | E2 |
 | [TASK-005](TASK-005-codex.md) | TASK-011 | S2：Codex 接上同一條路徑，報告新增一列 | E3、E4、E5 |
 | [TASK-006](TASK-006-agy.md) | TASK-011 | S3：agy 接上同一條路徑，或記錄登入不可攜的受阻原因 | E3、E4、E5 |
-| [TASK-007](TASK-007-schedule.md) | TASK-011 | S4：擴大到十題 Terminal-Bench，雙槽補位、中斷與續跑，部分報告可重建 | E7、E10 |
+| [TASK-007](TASK-007-schedule.md) | TASK-011 | S4：依序跑完整題單、中斷續跑、額度用完時停止，部分報告可重建；雙槽與 SQLite 暫緩 | E7、E10 |
 | [TASK-008](TASK-008-humaneval.md) | TASK-011 | S5：HumanEval adapter 接上同一條路徑，報告新增題庫分組 | E3、E9 |
 | [TASK-009](TASK-009-report.md) | TASK-007、TASK-008 | S6：完整 45 對與六組比較、驗收清單 | E5、E6、E7、E8、E10 |
 

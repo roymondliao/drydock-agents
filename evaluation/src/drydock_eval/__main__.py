@@ -126,8 +126,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = run_doctor(args.harness)
             print(json.dumps(asdict(result), indent=2))
             return 0 if result.allowed else 3
-        if args.command == "run" and args.live and not args.model:
-            print("--live requires --model", file=sys.stderr)
+        if args.command == "run" and args.live and not (args.model and args.harness):
+            print("--live requires --model and --harness", file=sys.stderr)
             return 2
         if args.command == "run" and args.effort is not None:
             if not args.live or not args.effort.strip():
@@ -161,9 +161,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             ):
                 raise StoreError("Campaign settings differ from this plan")
             records = (
-                [r.to_dict() for r in snapshot.results if r.attempt == 1]
-                if snapshot
-                else []
+                [r.to_dict() for r in snapshot.primary_results()] if snapshot else []
             )
             if snapshot:
                 for key, state in snapshot.plan.get("states", {}).items():
@@ -225,5 +223,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 2
 
 
+def supervise(command: Sequence[str]) -> int:
+    """Run a live batch in its own session, so Ctrl+C reaches only the batch.
+
+    The terminal signals the whole foreground group. Without this, the docker
+    commands of the running trial would stop together with the first Ctrl+C.
+    """
+    import signal
+    import subprocess
+
+    child = subprocess.Popen(command, start_new_session=True)
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, lambda received, _: child.send_signal(received))
+    code = child.wait()
+    return 128 - code if code < 0 else code
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["run"] and "--live" in sys.argv:
+        entry = "import sys; from drydock_eval.__main__ import main; sys.exit(main())"
+        raise SystemExit(supervise([sys.executable, "-c", entry, *sys.argv[1:]]))
     raise SystemExit(main())

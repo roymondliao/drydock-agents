@@ -1,6 +1,20 @@
 from __future__ import annotations
 import asyncio
+import os
+import signal
+import subprocess
+import sys
 import unittest
+from typing import Any
+from contextlib import nullcontext
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from drydock_eval import live, terminal
+from drydock_eval.__main__ import main
+from drydock_eval.manifest import load_manifest
+from drydock_eval.store import CampaignStore
 from drydock_eval.scheduler import ExecResult, SimClock, schedule, trial_key
 from drydock_eval.plan import TrialSpec
 
@@ -141,3 +155,210 @@ class ScheduleTests(unittest.IsolatedAsyncioTestCase):
             clock=SimClock(),
         )
         self.assertEqual([r.status for r in r2], ["rate_limited", "rate_limited"])
+
+
+def mocked(function) -> Any:
+    """Expose the mock methods of a patched function to the type checker."""
+    return function
+
+
+@pytest.fixture
+def batch(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    folder = live._login_dir(False)
+    assert folder
+    (folder / ".credentials.json").write_bytes(b"fake-batch-credential")
+    monkeypatch.setattr(terminal, "exclusive", lambda peak: nullcontext())
+    monkeypatch.setattr(live.proof, "require_record", Mock())
+    monkeypatch.setattr(terminal, "resolve", Mock(side_effect=lambda tag, arch: tag))
+    monkeypatch.setattr(
+        terminal, "preflight", Mock(side_effect=lambda row, src, rt, cache: ("img", rt))
+    )
+    version = "2.1.357"
+    monkeypatch.setattr(
+        terminal, "check_tools", Mock(return_value=(version, {"version": version}))
+    )
+    monkeypatch.setattr(
+        terminal, "inspect_image", Mock(return_value={"Config": {"Env": []}})
+    )
+    monkeypatch.setattr(terminal, "execute", AsyncMock(return_value={"reward": 1}))
+    store = CampaignStore(tmp_path / "results", "batch")
+
+    def run(*flags):
+        return main(
+            [
+                "run",
+                "--live",
+                "--model",
+                "sonnet",
+                "--campaign",
+                "batch",
+                "--results-dir",
+                str(store.results_root),
+                "--harness",
+                "claude",
+                "--all-selected",
+                *flags,
+            ]
+        )
+
+    return run, store
+
+
+def test_live_batch(batch):
+    run, store = batch
+    assert run() == 0
+    calls = mocked(terminal.execute).await_args_list
+    assert len(calls) == 30
+    for i, row in enumerate(load_manifest()["tasks"]):
+        pair = calls[2 * i : 2 * i + 2]
+        modes = ["native", "dry"] if row["ordinal"] % 2 else ["dry", "native"]
+        assert [c.args[2] for c in pair] == modes
+        assert all(c.args[1] == row for c in pair)
+    assert calls[-1].args[0].as_posix().endswith("humaneval/tasks/humaneval-132")
+    assert (
+        mocked(terminal.check_tools).call_count
+        == mocked(live.proof.require_record).call_count
+        == 2
+    )
+    assert store.report_path.read_text().count("| HumanEval/") == 5
+    assert run("--resume") == 0
+    assert mocked(terminal.execute).await_count == 30
+
+
+def test_collect_preflight_errors(batch, capsys):
+    run, _ = batch
+    mocked(terminal.preflight).side_effect = [
+        ValueError("bad hash"),
+        RuntimeError("missing image"),
+        *[("img", "rt")] * 13,
+    ]
+    assert run() == 3
+    out = capsys.readouterr().out
+    assert "bad hash" in out and "missing image" in out
+    assert mocked(terminal.preflight).call_count == 15
+    mocked(terminal.execute).assert_not_awaited()
+
+
+@pytest.mark.parametrize("reason", ["rate_limited", "login_unavailable"])
+def test_retry_and_primary(batch, reason):
+    run, store = batch
+    flags = ["--suite", "humaneval"]
+    mocked(terminal.execute).side_effect = [{"reward": 0}, {"reason": reason}]
+    assert run(*flags) == 3
+    assert mocked(terminal.execute).await_count == 2
+    assert reason in store.report_path.read_text()
+    mocked(terminal.execute).side_effect = None
+    assert run(*flags, "--resume") == 0
+    snapshot = store.load_snapshot()
+    assert len(snapshot.results) == 11
+    assert len(snapshot.primary_results()) == 10
+    (retry,) = [r for r in snapshot.primary_results() if r.attempt == 2]
+    assert retry.mode == "dry" and retry.reward == 1
+    primary, appendix = store.report_path.read_text().split("## Appendix")
+    assert reason not in primary and reason in appendix
+    assert run(*flags, "--resume", "--model", "other") == 2
+    assert run(*flags, "--resume", "--effort", "high") == 2
+    assert run(*flags, "--resume", "--runtime", "new") == 3
+    assert mocked(terminal.execute).await_count == 11
+
+
+def test_continue_and_stop(batch):
+    run, store = batch
+    mocked(terminal.execute).side_effect = [
+        {"reward": 0},
+        {"reason": "timeout"},
+        RuntimeError("failed"),
+        {"reason": "credential_scan_failed"},
+    ]
+    assert run() == 3
+    assert len(store.load_snapshot().results) == 4
+    assert mocked(terminal.execute).await_count == 4
+
+
+def test_interrupt_then_unknown(batch):
+    run, store = batch
+
+    async def interrupt(*args, **kwargs):
+        signal.raise_signal(signal.SIGINT)
+        await asyncio.sleep(0.01)
+        return {"reward": 1}
+
+    mocked(terminal.execute).side_effect = interrupt
+    assert run("--suite", "humaneval") == 130
+    snapshot = store.load_snapshot()
+    assert len(snapshot.results) == 1
+    plan = snapshot.plan
+    key = plan["selection"][1]
+    plan["states"][key] = "dispatching"
+    store.save_plan(plan)
+    mocked(terminal.execute).side_effect = None
+    assert run("--suite", "humaneval", "--resume") == 0
+    assert store.load_snapshot().plan["states"][key] == "unknown"
+    assert mocked(terminal.execute).await_count == 9
+
+
+def test_cleanup_failure(batch):
+    run, store = batch
+    mocked(terminal.execute).side_effect = RuntimeError("cleanup pending")
+    assert run() == 3
+    (result,) = store.load_snapshot().results
+    assert not result.cleaned and result.reason_code == "cleanup_pending"
+    assert mocked(terminal.execute).await_count == 1
+
+
+def test_lost_retry_result_is_unknown(batch):
+    run, store = batch
+    flags = ["--suite", "humaneval"]
+    mocked(terminal.execute).return_value = {"reason": "rate_limited"}
+    assert run(*flags) == 3
+    plan = store.load_snapshot().plan
+    key = plan["selection"][0]
+    plan["states"][key] = "dispatching"
+    plan["attempt"] = 2
+    store.save_plan(plan)
+    mocked(terminal.execute).return_value = {"reward": 1}
+    assert run(*flags, "--resume") == 0
+    assert store.load_snapshot().plan["states"][key] == "unknown"
+    assert mocked(terminal.execute).await_count == 10
+
+
+def test_reuse_image_checks(tmp_path, monkeypatch):
+    (tmp_path / "task.toml").write_text('[environment]\ndocker_image="task:1"')
+    checks = Mock(return_value="digest")
+    verify = Mock()
+    monkeypatch.setattr(terminal, "check_task_image", checks)
+    monkeypatch.setattr(terminal, "verify_task_source", verify)
+    monkeypatch.setattr(
+        terminal, "docker", Mock(return_value="io.containerd.snapshotter.v1")
+    )
+    monkeypatch.setattr(terminal.subprocess, "run", Mock())
+    cache = {}
+    for row in load_manifest()["tasks"][-5:]:
+        terminal.preflight(row, tmp_path, "runtime", cache)
+    assert verify.call_count == 5
+    checks.assert_called_once_with("task:1", "linux/arm64")
+
+
+def test_ctrl_c_spares_running_commands():
+    child = """
+import signal, subprocess
+seen = []
+signal.signal(signal.SIGINT, lambda *_: seen.append(1))
+running = subprocess.Popen(["sleep", "1"])
+print("ready", flush=True)
+print(running.wait(), seen, flush=True)
+"""
+    code = "import sys; from drydock_eval.__main__ import supervise; "
+    code += "sys.exit(supervise([sys.executable, '-c', sys.argv[1]]))"
+    process = subprocess.Popen(
+        [sys.executable, "-c", code, child],
+        stdout=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    assert process.stdout
+    assert process.stdout.readline() == "ready\n"
+    os.killpg(process.pid, signal.SIGINT)
+    assert process.stdout.read() == "0 [1]\n"
+    assert process.wait() == 0

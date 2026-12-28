@@ -76,7 +76,7 @@ uv run --locked python -m drydock_eval smoke --docker --boundary \
 
 依序建立獨立 Trial，涵蓋正常、可寫層外洩、Host 輸出外洩、錯誤、逾時與模擬取消。正常案例檢查 sudo、setuid、封包 mark、未列主機、偽造 SNI，以及映像、可寫層與日誌。TLS 使用 Runtime 的 certifi，以 example.com 作對照。兩個反例分別在容器 `/tmp` 與 Host trial 目錄直接寫入假值，驗證可寫層與 Host 掃描都能抓到殘留。預期每個案例印出 boundary passed，最後回傳 passed=true。
 
-全部通過才寫入被忽略的 `.eval-run/boundary/`。Runtime digest、平台、Harbor 或 Docker Engine 版本、安全設定指紋變動時須重跑。live 使用紀錄中的不可變 Runtime 引用，缺少匹配紀錄時回報 blocked:credential_isolation。通過仍須滿足訂閱與正式主機清單等條件，目前支援 Claude Code、Codex 與 agy 各自在題單內選一題跑一對，須經授權。
+全部通過才寫入被忽略的 `.eval-run/boundary/`。Runtime digest、平台、Harbor 或 Docker Engine 版本、安全設定指紋變動時須重跑。live 使用紀錄中的不可變 Runtime 引用，缺少匹配紀錄時回報 blocked:credential_isolation。通過仍須滿足訂閱與正式主機清單等條件，目前支援 Claude Code、Codex 與 agy 各自依序執行選定的題目，須經授權。
 
 預檢失敗且尚未派工時會釋放租約。派工中斷或失敗後用 `uv run --locked python -m drydock_eval smoke --docker --recover` 回收已退出程序留下的容器、sidecar 和暫存區。檢查失敗會保留租約，禁止全域 prune。
 
@@ -104,7 +104,7 @@ uv run --locked python -m drydock_eval smoke --docker --task HumanEval/0 --sourc
 
 ## 評測專用認證
 
-**目前只有 Claude Code 支援手動登入，僅限授權後執行單對驗證。** 目前的離線測試使用模擬 harness。直接啟動 Harbor 會略過評測端的認證與資源檢查。
+**三家都由使用者執行 `init` 登入，真實評測須先取得授權。** 離線測試使用模擬 harness。直接啟動 Harbor 會略過評測端的認證與資源檢查。
 
 Host 以 `~/.drydock-eval/<backend>/` 管理評測專用登入，與日常及 `~/.drydock-agents/` 的派工資料分開。Native 和 Dry 使用同一帳號與認證來源，各自在乾淨的容器執行。容器內的 Drydock 仍依 [OS 帳號](../src/drydock_agents/core/profiles.py) 尋找專用 profile，無須修改產品的環境過濾規則。
 
@@ -138,11 +138,26 @@ Codex 使用 Host 已安裝的 `codex`，以暫時的 `CODEX_HOME` 登入，不�
 
 ### 單對驗證
 
-取得授權並通過上述邊界驗證後，指定模型與原題目錄執行。`--effort` 為選填，兩模式使用同一個值；省略時兩模式都維持 CLI 預設。`$sources` 是前面 `harbor download` 的輸出目錄。此命令會消耗訂閱額度，依序執行 Native 與 Dry，不重試。`doctor --harness claude` 只檢查本機條件。Codex 與 agy 把 `--harness`、`--model` 與 `--campaign` 換成對應的值。
+取得授權並通過上述邊界驗證後，指定模型與題號執行。`--source` 只供單題覆寫預設目錄。`--effort` 為選填，兩模式使用同一個值；省略時兩模式都維持 CLI 預設。`$sources` 是前面 `harbor download` 的輸出目錄。此命令會消耗訂閱額度，依序執行 Native 與 Dry，不重試。`doctor --harness claude` 只檢查本機條件。Codex 與 agy 把 `--harness`、`--model` 與 `--campaign` 換成對應的值。
 
 ```sh
 uv run --locked python -m drydock_eval run --live --suite terminal-bench-2.1 --task polyglot-c-py --harness claude --source "$sources/terminal-bench-2-1/polyglot-c-py" --model "$model" --effort "$effort" --campaign claude-first
 ```
+
+### 依序執行批次與續跑
+
+從 `evaluation/` 執行。先取得授權並確認訂閱額度。更新 `sandbox/measure.py` 後須重建 amd64 和 arm64 的 Runtime，並重跑兩個平台的邊界檢查。備妥十題 Terminal-Bench 的映像與 HumanEval 的共用映像。題目依題單的 `path` 從 `.eval-run/sources/terminal-bench-2-1/` 和 `.eval-run/sources/humaneval/tasks/` 讀取，例如 `HumanEval/0` 對應 `humaneval-0/`。
+
+每批指定一家和一個模型。下方第一行跑十五題，共三十次。只跑一個題庫時，在首次執行與續跑都加上 `--suite humaneval` 或 `--suite terminal-bench-2.1`。第二行只在需要續跑時執行。
+
+```sh
+uv run --locked python -m drydock_eval run --live --harness claude --model "$model" --campaign claude-batch --all-selected
+uv run --locked python -m drydock_eval run --live --harness claude --model "$model" --campaign claude-batch --all-selected --resume
+```
+
+整批共用機器租約。送出第一個請求前會檢查所有選題，一次列出問題。每題兩個模式接連執行，題庫內奇數題先跑 Native，偶數題先跑 Dry。每次完成都更新報告。答錯、逾時或單次執行失敗會繼續。額度不足、登入失效、憑證掃描或清理失敗會停止。按一次 Ctrl+C 會等當次驗收和存檔完成，第二次才取消。若仍有容器或租約，先依上方說明回收。
+
+續跑須維持原選題、題單、執行工具、模型、effort、CLI 版本與映像。已送出卻沒有結果的項目標成 `unknown`，不重送。只有 `rate_limited` 和 `login_unavailable` 會用新序號重試，原紀錄保留。主報告採第一筆不屬於這兩種原因的結果，若尚無這種結果則顯示最近一次中斷。其他嘗試列在附錄。
 
 ### 每次執行的安全條件
 
@@ -172,7 +187,7 @@ Host 的 uv 只安裝評測工具。Terminal-Bench 由容器內共用 Runtime �
 
 ## 映像與並行規劃
 
-第一版採用[共用 Runtime Image 唯讀掛載](../changes/20261217_native_vs_dry_mode/SYSTEM_DESIGN.md#共用-runtime-image-mount)。Terminal-Bench 沿用原題官方映像，每對共用相同的 Task 與 Runtime digest，容器逐次重建。離線支援完整排程，Docker 目前一次選一對。
+第一版採用[共用 Runtime Image 唯讀掛載](../changes/20261217_native_vs_dry_mode/SYSTEM_DESIGN.md#共用-runtime-image-mount)。Terminal-Bench 沿用原題官方映像，每對共用相同的 Task 與 Runtime digest，容器逐次重建。真實批次一次只執行一個 trial。
 
 以題目為主，按題序交替 Native／Dry 優先模式及輪替 harness 順序。本機最多兩個執行槽、兩個評測容器，另依資源降載。同一 harness 或認證來源一次一筆，其他家可動態補位。可調成單槽模式，兩種設定分開統計。每筆保存、每題彙整、每對比較。
 
@@ -184,7 +199,7 @@ Host 的 uv 只安裝評測工具。Terminal-Bench 由容器內共用 Runtime �
 2. 在 agent 身分下執行。Native 直接使用各家非互動介面，Dry 透過既有 dry-worker start，指定 backend、JSON 輸出及容器內的任務根目錄作為 --worktree。原題內容透過 stdin 或資料檔送入，不拼接 shell。兩組收到相同的任務路徑與交付要求，保留工具本身的封裝差異。
 3. --worktree 授予存取，不會切換 Drydock 的起始 cwd。驗證兩組都能讀取原題、在指定路徑寫入產物、執行必要命令並由 verifier 取得產物。不可只讀取乾淨副本就當作完成，不能把參考解或驗證腳本交給 agent。
 4. 程序退出後收集計時、退出碼及標準化用量，將必要數值交給 Harbor 的 AgentContext 和本地報告。執行原生 verifier，獨立記錄分數與驗證時間。HumanEval 和 Terminal-Bench 都透過 Harbor Trial 執行。
-5. 首次只選一題一家，兩模式依序執行，只用訂閱登入。若要沿用於雙槽報告，保留雙槽上限並記錄實際無重疊。禁止掛載整個主機家目錄或複製日常憑證到映像和日誌。若某家登入無法隔離、會自動改走付費 API，或必須放寬工具權限，停止該組並記錄原因。
+5. 首次只選一題一家，兩模式依序執行，只用訂閱登入。禁止掛載整個主機家目錄或複製日常憑證到映像和日誌。若某家登入無法隔離、會自動改走付費 API，或必須放寬工具權限，停止該組並記錄原因。
 
 ## 比較與報告
 

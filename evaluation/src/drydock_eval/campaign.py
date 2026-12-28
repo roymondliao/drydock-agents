@@ -1,4 +1,4 @@
-"""Execute a frozen selection. Live execution is restricted to one pair."""
+"""Execute a frozen selection. Live trials run sequentially."""
 
 import asyncio
 from collections import defaultdict
@@ -27,9 +27,9 @@ async def run_selected(args) -> int:
         m, args.campaign, suite=args.suite, task=args.task, harness=args.harness
     )
     if kind == "live":
-        from .live import run_pair
+        from .live import run_live
 
-        return await run_pair(args, store, m, selected, rows)
+        return await run_live(args, store, m, selected, rows)
     if args.rerun:
         if not args.mode or args.resume or args.all_selected:
             raise StoreError("Specify one rerun")

@@ -97,6 +97,9 @@ def _read_json(path: Path) -> dict[str, Any]:
     return data
 
 
+RETRYABLE = ("rate_limited", "login_unavailable")
+
+
 @dataclass(frozen=True)
 class CampaignSnapshot:
     """Validated, read-only snapshot of a campaign's persisted files."""
@@ -107,6 +110,14 @@ class CampaignSnapshot:
     plan: dict[str, Any]
     pairs: dict[str, dict[str, Any]]
     results: list[TrialResult]
+
+    def primary_results(self) -> list[TrialResult]:
+        chosen: dict[tuple[str, str], TrialResult] = {}
+        for result in sorted(self.results, key=lambda r: r.attempt):
+            key = result.pair_id, result.mode
+            if key not in chosen or chosen[key].reason_code in RETRYABLE:
+                chosen[key] = result
+        return list(chosen.values())
 
 
 class CampaignStore:

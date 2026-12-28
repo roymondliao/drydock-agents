@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 MANIFEST_SCHEMA = 2
-MANIFEST_SHA256 = "60061602c7340f6531727ee5f5c3cc06b79e72b6f14a4a488d7e59dac4dc912a"
+MANIFEST_SHA256 = "d5f5913a66c2d526f67c992cc795e44e7eb4665b7accfd9f1b3f00b97af2164c"
 MANIFEST_PATH = Path(__file__).resolve().parents[2] / "manifests" / "v1.json"
 _REQUIRED_STR_FIELDS: tuple[str, ...] = (
     "task",
@@ -33,9 +33,13 @@ def validate_manifest(data: Mapping[str, Any]) -> dict[str, Any]:
             fields = ("url", "sha256", "adapter_version")
         else:
             raise ValueError(f"missing or unknown acquisition for {name}: {kind!r}")
-        for field in fields:
+        for field in (*fields, "path"):
             if not isinstance(spec.get(field), str) or not spec[field].strip():
                 raise ValueError(f"missing or invalid {field} for {name}")
+
+        path = Path(spec["path"])
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError(f"invalid source path for {name}")
 
     suite_names = tuple(suites)
     tasks = data.get("tasks")

@@ -4,13 +4,15 @@
     "terminal-bench-2.1": {
       "acquisition": "registry",
       "dataset": "terminal-bench/terminal-bench-2-1@5",
-      "revision": "sha256:8c4a30ef474d3321930bd574e4b1e47d9e9bb9d01670f7114c5df982c7a5f37a"
+      "revision": "sha256:8c4a30ef474d3321930bd574e4b1e47d9e9bb9d01670f7114c5df982c7a5f37a",
+      "path": "terminal-bench-2-1"
     },
     "humaneval": {
       "acquisition": "adapter",
       "url": "https://raw.githubusercontent.com/openai/human-eval/b9453e8f1865df0a0057a1383767caa400acfbcf/data/HumanEval.jsonl.gz",
       "sha256": "b796127e635a67f93fb35c04f4cb03cf06f38c8072ee7cee8833d7bee06979ef",
-      "adapter_version": "1"
+      "adapter_version": "1",
+      "path": "humaneval/tasks"
     }
   },
   "tasks": [
