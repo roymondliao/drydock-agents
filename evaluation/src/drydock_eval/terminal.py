@@ -333,7 +333,7 @@ def project_containers(label):
 
 
 def recover(root):
-    if root.is_symlink() or not re.fullmatch("eval-[0-9a-f]{32}", root.name):
+    if root.is_symlink() or not re.fullmatch("drydock-eval-[0-9a-f]{32}", root.name):
         raise RuntimeError("unsafe recovery path")
     needle = marker(root.name)
     containers = project_containers(root.name)
@@ -443,7 +443,7 @@ async def execute(
     else:
         hosts = [] if wiring else ["example.com"]
         model = "fixture-model"
-    label = "eval-" + uuid4().hex
+    label = "drydock-eval-" + uuid4().hex
     needle = marker(label)
     cls = {"dry": "DryModeAgent", "native": "NativeAgent"}[mode]
     outcome = {}

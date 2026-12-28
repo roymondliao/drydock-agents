@@ -62,7 +62,7 @@ class TerminalChecks(unittest.TestCase):
         with patch.object(terminal, "project_containers", return_value=[]):
             errors = (RuntimeError("Harbor"), TimeoutError(), asyncio.CancelledError())
             for error in errors:
-                label = "eval-" + uuid4().hex
+                label = "drydock-eval-" + uuid4().hex
                 with (
                     self.assertRaises(type(error)),
                     terminal.attempt(label, None, {}) as root,
@@ -70,7 +70,7 @@ class TerminalChecks(unittest.TestCase):
                     (root / "trials" / label).mkdir(parents=True)
                     raise error
                 self.assertTrue((self.root / "retained-trials" / label).is_dir())
-            label = "eval-" + uuid4().hex
+            label = "drydock-eval-" + uuid4().hex
             outcome = {}
             with terminal.attempt(label, None, outcome) as root:
                 (root / "trials" / label).mkdir(parents=True)
@@ -112,7 +112,7 @@ class TerminalChecks(unittest.TestCase):
     def test_recovery_requires_dead_owner_and_clean_scan(self):
         with self.assertRaises(RuntimeError), capacity.exclusive(2):
             raise RuntimeError()
-        attempt = self.root / "trials" / ("eval-" + uuid4().hex)
+        attempt = self.root / "trials" / ("drydock-eval-" + uuid4().hex)
         attempt.mkdir(parents=True)
         with self.assertRaises(RuntimeError):
             capacity.recover_smoke(terminal.recover)
@@ -229,7 +229,7 @@ class TerminalChecks(unittest.TestCase):
                 self.assertEqual(data["reward"], 1)
                 self.assertEqual(data["task"], "wiring" if wiring else row["revision"])
             self.assertEqual(factory.await_count, 2)
-            self.assertFalse(list((self.root / "trials").glob("eval-*")))
+            self.assertFalse(list((self.root / "trials").glob("drydock-eval-*")))
             self.assertFalse((self.root / "retained-trials").exists())
             self.assertEqual(
                 [call.args[1] for call in boundary.call_args_list],
@@ -248,7 +248,7 @@ class TerminalChecks(unittest.TestCase):
                 self.assertEqual(data["reward"], reward)
                 self.assertNotIn("retained_trial", data)
                 self.assertFalse((self.root / "retained-trials").exists())
-                self.assertFalse(list((self.root / "trials").glob("eval-*")))
+                self.assertFalse(list((self.root / "trials").glob("drydock-eval-*")))
             simulate_error = True
             with (
                 redirect_stderr(io.StringIO()) as errors,
@@ -332,7 +332,7 @@ class TerminalChecks(unittest.TestCase):
                 "verifier/reward.json",
                 "verifier/ctrf.json",
             ):
-                label = "eval-" + uuid4().hex
+                label = "drydock-eval-" + uuid4().hex
                 with (
                     self.assertRaises(terminal.Residue),
                     terminal.attempt(label, None) as root,
@@ -570,7 +570,7 @@ class TerminalChecks(unittest.TestCase):
             redirect_stderr(io.StringIO()) as errors,
         ):
             for fault in ("error", "timeout", "cancel", "layer"):
-                label = "eval-" + uuid4().hex
+                label = "drydock-eval-" + uuid4().hex
                 with (
                     self.assertRaises(TimeoutError),
                     terminal.attempt(label, fault) as root,
@@ -579,7 +579,7 @@ class TerminalChecks(unittest.TestCase):
                     raise TimeoutError
                 self.assertFalse(root.exists())
             self.assertFalse((self.root / "retained-trials").exists())
-            label = "eval-" + uuid4().hex
+            label = "drydock-eval-" + uuid4().hex
             with (
                 self.assertRaises(asyncio.CancelledError),
                 capacity.exclusive(2),
@@ -601,7 +601,7 @@ class TerminalChecks(unittest.TestCase):
         with (
             patch.object(terminal, "project_containers", return_value=[]),
         ):
-            label = "eval-" + uuid4().hex
+            label = "drydock-eval-" + uuid4().hex
             with terminal.attempt(label, "host") as root:
                 logs = root / "trials" / label
                 logs.mkdir(parents=True)

@@ -55,6 +55,11 @@ class LoginTest(unittest.TestCase):
         for call, config in ((login, "/login"), (check, "/tmp/home/claude")):
             argv = call.args[0]
             self.assertEqual(argv[:3], ["docker", "run", "--rm"])
+            kind = "login" if call is login else "check"
+            self.assertRegex(
+                argv[argv.index("--name") + 1],
+                f"^drydock-eval-{kind}-claude-[0-9a-f]{{12}}$",
+            )
             self.assertIn("--read-only", argv)
             for flag, value in {
                 "--user": f"{uid}:{gid}",

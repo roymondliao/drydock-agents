@@ -65,7 +65,7 @@ def recover_smoke(cleanup):
             try:
                 os.kill(lease["owner"], 0)
             except ProcessLookupError:
-                for root in (store.RUN_ROOT / "trials").glob("eval-*"):
+                for root in (store.RUN_ROOT / "trials").glob("drydock-eval-*"):
                     cleanup(root)
                 path.unlink()
             else:

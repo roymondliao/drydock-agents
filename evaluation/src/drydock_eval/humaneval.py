@@ -97,7 +97,10 @@ def verify(
     problem: Problem, completion: bytes, image_digest: str, timeout_s: float
 ) -> VerifyResult:
     validate_image_ref(image_digest)
-    name, mem = f"he-verify-{uuid.uuid4().hex[:12]}", f"{problem.memory_mb}m"
+    name, mem = (
+        f"drydock-eval-humaneval-verify-{uuid.uuid4().hex[:12]}",
+        f"{problem.memory_mb}m",
+    )
     cmd = [
         "docker",
         "run",
@@ -173,7 +176,7 @@ def execute(source: Path, row: dict, mode: str, digest: str) -> dict:
     from tempfile import TemporaryDirectory
 
     problem = load_problem(source, load_manifest(), row)
-    name = "he-agent-" + uuid.uuid4().hex[:12]
+    name = "drydock-eval-humaneval-agent-" + uuid.uuid4().hex[:12]
     command = ["claude", "-p", "--model", "fixture-model", "--output-format", "json"]
     payload = problem.prompt
     if mode == "dry":

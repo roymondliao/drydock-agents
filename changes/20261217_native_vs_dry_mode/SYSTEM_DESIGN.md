@@ -138,6 +138,14 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 | 評測登入 | Host `~/.drydock-eval/<backend>/` | 使用者執行 `init` 登入產生的資料，複製進 trial 使用。harness 更新過的 token 會寫回此處。此目錄不放結果或日誌 |
 | 執行時 profile | trial 容器內 | 設定範本、登入資料副本，以及 harness 寫入的 session 與日誌，隨容器丟棄 |
 
+**容器名稱一律以 `drydock-eval-` 開頭**，方便與使用者的其他容器區分：
+
+| 容器 | 名稱 |
+| --- | --- |
+| Terminal-Bench trial | `drydock-eval-<32 碼 ID>__env-main-1`，網路代理為 `…__env-harbor-docker-egress-control-sidecar-1`；`__env` 之後由 Harbor 命名 |
+| HumanEval | `drydock-eval-humaneval-agent-<ID>`、`drydock-eval-humaneval-verify-<ID>` |
+| `init` 登入與 `--check` | `drydock-eval-login-<harness>-<ID>`、`drydock-eval-check-<harness>-<ID>` |
+
 Native 與 Dry 是不同 trial、不同容器，各自只建立該模式的目錄。以下路徑都在容器內，`/home/agent` 是容器內 agent 帳號的家目錄。以 Codex 為例，Native 用原生預設的 `/home/agent/.codex/`，Dry 用 `/home/agent/.drydock-agents/codex/`，由 Drydock 設定 `CODEX_HOME`。Claude Code 與 agy 依各自的原生位置與 [profiles.py](../../src/drydock_agents/core/profiles.py) 的對應目錄，細節在 TASK-004（Claude Code）、TASK-006（agy）實測。兩邊設定由同一份範本產生，登入資料從同一個唯讀來源複製。
 
 每個 trial 在計時外依序：

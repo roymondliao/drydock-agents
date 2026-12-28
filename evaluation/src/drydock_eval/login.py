@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from uuid import uuid4
 
 MOUNT = "/opt/drydock-eval"
 STATUS_FIELDS = ("loggedIn", "authMethod", "apiProvider", "subscriptionType")
@@ -166,9 +167,11 @@ def _argv(
         if check:
             command = 'mkdir -p "$CLAUDE_CONFIG_DIR"\ncp -a /src/. "$CLAUDE_CONFIG_DIR"/\nclaude auth status'
     script = f"export PATH={MOUNT}/bin:$PATH\n{command}"
+    name = f"drydock-eval-{'check' if check else 'login'}-{harness}-{uuid4().hex[:12]}"
     # fmt: off
     return [
         "docker", "run", "--rm", *tty,
+        "--name", name,
         "--platform", platform,
         "--user", f"{uid}:{gid}",
         *HARDENING,
