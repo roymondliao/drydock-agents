@@ -1,4 +1,4 @@
-"""Single sequential Claude pair. No credential data in Harbor configuration."""
+"""Single sequential live pair. No credential data in Harbor configuration."""
 
 import io
 import json
@@ -12,10 +12,10 @@ from contextvars import ContextVar
 from time import monotonic_ns
 
 from . import proof, terminal
-from .backends import claude
+from .doctor import load_backend
 from .campaign import stamp
 from .images import SANDBOX
-from .login import _login_dir
+from .login import _login_dir, PORTABLE
 from .manifest import MANIFEST_SHA256
 from .measure import TrialResult, Usage, compute_fingerprint
 from .report import render_campaign_report
@@ -40,21 +40,42 @@ def collect_secrets(secrets, data, name):
     )
     secrets.update(re.findall(rb"sk-ant-[A-Za-z0-9_-]+", data))
 
+    # Also match the decoded form of JSON-escaped credentials in logs or files.
+    def collect_fields(fields):
+        for key, value in fields.items():
+            if (
+                isinstance(value, str)
+                and value
+                and key.lower().endswith(("token", "secret", "key"))
+            ):
+                secrets.add(value.encode("utf-8", errors="surrogatepass"))
+        return fields
 
-def sent_credentials():
+    if name in (".credentials.json", "auth.json", "antigravity-oauth-token-unified"):
+        try:
+            json.loads(data, object_hook=collect_fields)
+        except ValueError, RecursionError:
+            pass
+
+
+def credential_name(harness):
+    return PORTABLE[harness][1][-1] if harness in PORTABLE else ".credentials.json"
+
+
+def sent_credentials(harness="claude"):
     with tarfile.open(fileobj=io.BytesIO(archive.get()), mode="r:") as tar:
-        stream = tar.extractfile(".credentials.json")
+        stream = tar.extractfile(credential_name(harness))
         if stream is None:
             raise ValueError
         with stream:
             return stream.read()
 
 
-def save_login(data):
-    name = ".credentials.json"
+def save_login(data, harness="claude"):
+    name = credential_name(harness)
     collect_secrets(needles.get(), data, name)
     try:
-        sent = sent_credentials()
+        sent = sent_credentials(harness)
         if data == sent:
             return
         old, new = json.loads(sent), json.loads(data)
@@ -64,17 +85,9 @@ def save_login(data):
             or old.keys() != new.keys()
         ):
             raise ValueError
-        oauth = new["claudeAiOauth"]
-        previous = old["claudeAiOauth"]["expiresAt"]
-        if not isinstance(oauth, dict) or any(
-            not isinstance(oauth.get(key), str) or not oauth[key].strip()
-            for key in ("accessToken", "refreshToken")
-        ):
+        if not load_backend(harness).valid_refresh(old, new):
             raise ValueError
-        expiry = oauth["expiresAt"]
-        if type(previous) is not int or type(expiry) is not int or expiry <= previous:
-            raise ValueError
-        folder = _login_dir(True)
+        folder = _login_dir(True, harness)
         if folder is None:
             raise ValueError
         target = folder / name
@@ -98,11 +111,20 @@ def save_login(data):
         print("login_not_saved", file=sys.stderr)
 
 
-def pack(folder):
+def login_paths(folder, harness):
+    paths = [folder / name for name in PORTABLE[harness][1]]
+    if any(p.is_symlink() or not p.is_file() for p in paths):
+        raise Blocked(f"Run init --harness {harness} first")
+    return paths
+
+
+def pack(folder, harness="claude"):
     stream = io.BytesIO()
     secrets = set()
     with tarfile.open(fileobj=stream, mode="w") as tar:
-        for path in folder.rglob("*"):
+        for path in (
+            login_paths(folder, harness) if harness in PORTABLE else folder.rglob("*")
+        ):
             info = tar.gettarinfo(str(path), str(path.relative_to(folder)))
             if info.isdir():
                 tar.addfile(info)
@@ -129,19 +151,27 @@ def check_env(config):
             raise Blocked("container_credential_variable")
 
 
-def settings(mode, model, version, effort=None):
+def settings(mode, model, version, effort=None, harness="claude"):
     from .agent import dry_argv
 
+    backend = load_backend(harness)
     argv = (
-        claude.native_argv(model, effort)
+        backend.native_argv(model, effort)
         if mode == "native"
-        else dry_argv("claude", "/app", model, effort)
+        else dry_argv(harness, "/app", model, effort)
     )
-    template = json.loads((SANDBOX / "settings.json").read_bytes())["claude"]
-    permissions = json.loads(template["settings.json"]).get("permissions", "default")
+    template = json.loads((SANDBOX / "settings.json").read_bytes())[harness]
+    permissions = backend.permissions(template)
 
     def option(name, default):
-        return argv[argv.index(name) + 1] if name in argv else default
+        if name in argv:
+            return argv[argv.index(name) + 1]
+        for arg in argv:
+            if arg.startswith(name + "="):
+                return arg.split("=", 1)[1]
+            if name == "--effort" and arg.startswith("model_reasoning_effort="):
+                return json.loads(arg.split("=", 1)[1])
+        return default
 
     return dict(
         model=option("--model", None),
@@ -149,19 +179,19 @@ def settings(mode, model, version, effort=None):
         permissions=option("--permission-mode", permissions),
         config_digest=compute_fingerprint(template),
         cli_version=version,
-        allowed_hosts=list(claude.HOSTS[version]),
+        allowed_hosts=list(backend.HOSTS[version]),
     )
 
 
-def parity(model, native_version, dry_version, effort=None):
-    native = settings("native", model, native_version, effort)
-    dry = settings("dry", model, dry_version, effort)
+def parity(model, native_version, dry_version, effort=None, harness="claude"):
+    native = settings("native", model, native_version, effort, harness)
+    dry = settings("dry", model, dry_version, effort, harness)
     if native["model"] != model or native["effort"] != (effort or "default"):
         raise Blocked("parity_mismatch:requested_settings")
     for field in native:
         if native[field] != dry.get(field):
             raise Blocked("parity_mismatch:" + field)
-    return native
+    return dict(native, dry_permission_flags=load_backend(harness).DRY_FLAGS)
 
 
 def offline_checks():
@@ -188,21 +218,25 @@ def offline_checks():
 
 
 async def run_pair(args, store, manifest, selected, rows):
-    if (args.suite, args.task, args.harness) != (
-        "terminal",
-        "polyglot-c-py",
-        "claude",
-    ) or (
-        args.all_selected
-        or args.resume
-        or args.rerun
-        or args.mode
-        or args.slots not in (None, 1)
-        or not args.source
-        or not args.model
-        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", args.model)
+    if (
+        args.harness not in ("claude", "codex", "agy")
+        or (args.suite, args.task)
+        != (
+            "terminal",
+            "polyglot-c-py",
+        )
+        or (
+            args.all_selected
+            or args.resume
+            or args.rerun
+            or args.mode
+            or args.slots not in (None, 1)
+            or not args.source
+            or not args.model
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", args.model)
+        )
     ):
-        raise StoreError("Specify one Claude polyglot-c-py pair, --source and --model")
+        raise StoreError("Specify one polyglot-c-py pair, --source and --model")
     row = rows[args.suite, args.task]
     platform = row["platform"]
     states = {}
@@ -229,25 +263,33 @@ async def run_pair(args, store, manifest, selected, rows):
         if store.exists():
             raise StoreError("Campaign already exists")
         # Cheap local prerequisite before even resolving a Docker tag.
-        if not _login_dir(True):
-            return blocked("Run init --harness claude first")
+        folder = _login_dir(True, args.harness)
+        if not folder:
+            return blocked(f"Run init --harness {args.harness} first")
+        try:
+            if args.harness in PORTABLE:
+                login_paths(folder, args.harness)
+        except Blocked as error:
+            return blocked(str(error))
         try:
             runtime = terminal.resolve(args.runtime, platform)
             proof.require_record(runtime, platform)
         except Exception:
             return blocked(proof.BLOCKED)
-        folder = _login_dir(True)
+        folder = _login_dir(True, args.harness)
         if not folder:
-            return blocked("Run init --harness claude first")
+            return blocked(f"Run init --harness {args.harness} first")
         try:
             with terminal.exclusive(row["peak"]):
                 try:
                     task, runtime = terminal.preflight(row, args.source, runtime)
                     version, entry = terminal.check_tools(
-                        task, platform, runtime, "claude", live=True
+                        task, platform, runtime, args.harness, live=True
                     )
                     check_env(terminal.inspect_image(task, platform)["Config"])
-                    config = parity(args.model, version, entry["version"], args.effort)
+                    config = parity(
+                        args.model, version, entry["version"], args.effort, args.harness
+                    )
                 except Exception as error:
                     return blocked(f"preflight_failed: {error}")
                 with needles.set(set()):
@@ -283,7 +325,7 @@ async def dispatch(args, store, selected, row, plan, task, runtime, config):
             suite=first.suite,
             task_id=first.task,
             ordinal=first.ordinal,
-            harness="claude",
+            harness=args.harness,
             fingerprint=fp,
             **identity,
         ),
@@ -292,10 +334,10 @@ async def dispatch(args, store, selected, row, plan, task, runtime, config):
     containers = set()
     for order, trial in enumerate(selected, 1):
         try:
-            folder = _login_dir(True)
+            folder = _login_dir(True, args.harness)
             if folder is None:
                 raise Blocked("login_pack_failed")
-            payload, secrets = pack(folder)
+            payload, secrets = pack(folder, args.harness)
             needles.get().update(secrets)
         except Blocked:
             raise
@@ -312,7 +354,7 @@ async def dispatch(args, store, selected, row, plan, task, runtime, config):
                     args.source,
                     row,
                     trial.mode,
-                    "claude",
+                    args.harness,
                     task,
                     runtime,
                     live=True,
@@ -361,7 +403,7 @@ async def dispatch(args, store, selected, row, plan, task, runtime, config):
         usage = (
             Usage.from_dict(raw_usage)
             if isinstance(raw_usage, dict) and raw_usage
-            else Usage(None, None, None, None, "unknown", "claude", "not_completed")
+            else Usage(None, None, None, None, "unknown", args.harness, "not_completed")
         )
         store.save_result(
             TrialResult(
@@ -370,7 +412,7 @@ async def dispatch(args, store, selected, row, plan, task, runtime, config):
                 suite=trial.suite,
                 task_id=trial.task,
                 ordinal=trial.ordinal,
-                harness="claude",
+                harness=args.harness,
                 mode=trial.mode,
                 attempt=1,
                 run_kind="live",
@@ -390,6 +432,7 @@ async def dispatch(args, store, selected, row, plan, task, runtime, config):
                     "runtime_digest": runtime,
                     "task_digest": row["revision"],
                     "model": data.get("reported_model"),
+                    "permission_denials": data.get("permission_denials"),
                     "error_kind": data.get("error_kind"),
                 },
                 started_at=start,
@@ -402,8 +445,13 @@ async def dispatch(args, store, selected, row, plan, task, runtime, config):
             )
         )
         plan["states"][key] = outcome
+        if reason in terminal.SCAN_FAILURES:
+            for pending in selected:
+                plan["states"].setdefault(trial_key(pending), "blocked")
         store.save_plan(plan)
         store.write_report(render_campaign_report(store.load_snapshot()))
+        if reason in terminal.SCAN_FAILURES:
+            break
     scan_login(store.campaign_dir)
     print(store.report_path)
     return code

@@ -322,7 +322,12 @@ def render_campaign_report(snapshot: CampaignSnapshot) -> str:
             u = result.usage
             counts = " / ".join(
                 _fmt_int(n)
-                for n in (u.plain_input, u.cache_creation, u.cached, u.output)
+                for n in (
+                    u.plain_input if result.harness == "claude" else u.uncached(),
+                    u.cache_creation,
+                    u.cached,
+                    u.output,
+                )
             )
             return " ".join(
                 filter(
@@ -331,6 +336,8 @@ def render_campaign_report(snapshot: CampaignSnapshot) -> str:
                         result.outcome,
                         result.reason_code,
                         result.observed.get("model"),
+                        "denials="
+                        + _fmt_int(result.observed.get("permission_denials")),
                         f"reward={result.reward}",
                         _fmt_num(_extract_metric(result, "elapsed_s")) + "s",
                         counts,
@@ -342,7 +349,7 @@ def render_campaign_report(snapshot: CampaignSnapshot) -> str:
         lines.extend(
             [
                 "",
-                "## Claude pair",
+                f"## {primary[0].harness} pair",
                 "",
                 "Tokens in order — plain input / cache creation / cache read / output",
                 "",

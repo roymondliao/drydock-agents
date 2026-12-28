@@ -1,11 +1,11 @@
 {
   "claude": {
-    "settings.json": "{\"env\":{\"DISABLE_AUTOUPDATER\":\"1\",\"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC\":\"1\"}}"
+    "settings.json": "{\"env\":{\"DISABLE_AUTOUPDATER\":\"1\",\"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC\":\"1\"},\"permissions\":{\"defaultMode\":\"bypassPermissions\"}}"
   },
   "codex": {
-    "config.toml": "sandbox_mode = \"danger-full-access\"\napproval_policy = \"never\"\nweb_search = \"disabled\"\ncheck_for_update_on_startup = false\n"
+    "config.toml": "sandbox_mode = \"danger-full-access\"\napproval_policy = \"never\"\nweb_search = \"disabled\"\ncheck_for_update_on_startup = false\ncli_auth_credentials_store = \"file\"\n[analytics]\nenabled = false\n"
   },
   "agy": {
-    ".gemini/antigravity-cli/settings.json": "{\"autoUpdate\":false}"
+    ".gemini/antigravity-cli/settings.json": "{\"autoUpdate\":false,\"toolPermission\":\"always-proceed\"}"
   }
 }

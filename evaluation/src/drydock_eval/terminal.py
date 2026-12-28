@@ -37,13 +37,18 @@ class Residue(RuntimeError):
     pass
 
 
-def scan(stream, needle: bytes):
+SCAN_FAILURES = ("credential_residue", "credential_scan_failed")
+
+
+def scan(stream, needle):
+    patterns = (needle,) if isinstance(needle, bytes) else tuple(needle)
+    overlap = max(map(len, patterns))
     tail = b""
     while block := stream.read(1024 * 1024):
         data = tail + block
-        if needle in data:
+        if any(token in data for token in patterns):
             raise Residue("blocked:credential_isolation")
-        tail = data[-len(needle) :]
+        tail = data[-overlap:]
 
 
 def scan_tree(root: Path, needle: bytes):
@@ -122,7 +127,7 @@ def container(label):
 
 def boundary(cid, action, *args, data=b"", user="root"):
     home = "/root" if user == "root" else "/home/agent"
-    refresh = action == "clean" and args[:1] == ("claude",)
+    refresh = action == "clean" and bool(args)
     result = subprocess.run(
         [
             "docker",
@@ -362,8 +367,11 @@ def attempt(label, fault, outcome=None, *, live=False):
     finally:
         if project_containers(label):
             raise RuntimeError("cleanup pending")
+        discard = (
+            live and outcome is not None and outcome.get("reason") in SCAN_FAILURES
+        )
         try:
-            if trial_dir.is_dir():
+            if not discard and trial_dir.is_dir():
                 if live:
                     from .live import scan_login
 
@@ -378,7 +386,7 @@ def attempt(label, fault, outcome=None, *, live=False):
             shutil.rmtree(root)
             raise RuntimeError("blocked:credential_isolation") from exc
         else:
-            if failed and fault is None and trial_dir.is_dir():
+            if not discard and failed and fault is None and trial_dir.is_dir():
                 retained = store.RUN_ROOT / "retained-trials"
                 _ensure_private_dir(retained)
                 trial_dir.chmod(0o700)
@@ -420,7 +428,13 @@ async def execute(
         from .proof import require_record
 
         require_record(runtime, row["platform"])
-        if not settings or backend != "claude" or wiring or proof or fault:
+        if (
+            not settings
+            or backend not in ("claude", "codex", "agy")
+            or wiring
+            or proof
+            or fault
+        ):
             raise RuntimeError("Live transport requires checked settings")
         if settings["effort"] != (effort or "default"):
             raise RuntimeError("parity_mismatch:effort")
@@ -494,8 +508,30 @@ async def execute(
         async def agent_end(event):
             nonlocal cid
             current = getattr(trial.agent, "cleaned_container", None)
+            if live and getattr(trial.agent, "cleanup_failed", False):
+                outcome["reason"] = "credential_scan_failed"
+                raise RuntimeError("credential_scan_failed")
             if not current:
+                if live:
+                    outcome["reason"] = "credential_scan_failed"
+                    raise RuntimeError("credential_scan_failed")
                 return
+            if live:
+                from .live import needles
+                from .proof import scan_docker
+
+                try:
+                    for command in ("logs", "export"):
+                        scan_docker(needles.get(), command, current)
+                except Exception as error:
+                    reason = (
+                        "credential_residue"
+                        if isinstance(error, Residue)
+                        else "credential_scan_failed"
+                    )
+                    outcome.update(getattr(trial.agent, "live_metadata", {}))
+                    outcome.update(reason=reason, container_id=current)
+                    raise RuntimeError(reason) from None
             if proof:
                 from .proof import scan_container
 
@@ -510,6 +546,10 @@ async def execute(
         trial.add_hook(TrialEvent.VERIFICATION_START, verify)
         try:
             result = await trial.run()
+        except Exception:
+            if outcome.get("reason") in SCAN_FAILURES:
+                return outcome
+            raise
         except asyncio.CancelledError as exc:
             if (
                 proof
@@ -523,6 +563,8 @@ async def execute(
             verify_task_source(row, source)
             if docker("ps", "-aq", "--filter", "label=drydock.smoke=" + label):
                 raise RuntimeError("cleanup pending")
+        if outcome.get("reason") in SCAN_FAILURES:
+            return outcome
         if proof and fault == "cancel":
             raise RuntimeError("expected cancellation not observed")
         if proof and cid and fault in ("error", "timeout"):

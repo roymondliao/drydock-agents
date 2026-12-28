@@ -66,25 +66,31 @@ async def _dispatch(agent, environment, args, payload):
             from .terminal import boundary, container
 
             cid = container(identity["label"])
-            if identity.get("live") and agent.backend == "claude":
+            if identity.get("live"):
                 from .live import save_login
 
-                save_login(boundary(cid, "clean", "claude", agent.name()))
+                try:
+                    refreshed = boundary(cid, "clean", agent.backend, agent.name())
+                    save_login(refreshed, agent.backend)
+                except Exception:
+                    agent.cleanup_failed = True
+                    raise RuntimeError("credential_scan_failed") from None
             else:
                 boundary(cid, "clean")
             agent.cleaned_container = cid
 
 
 def _live_result(agent, data, context):
-    from .backends.claude import trial_usage
+    from .backends import trial_usage
 
     mode = "native" if agent.name() == "native" else "dry"
-    usage = trial_usage(data.get("usage"), mode)
+    usage = trial_usage(agent.backend, data.get("usage"), mode)
     agent.live_metadata = dict(
         elapsed_ns=data["elapsed_ns"],
         usage=usage.to_dict(),
         reason=data.get("reason"),
         reported_model=data.get("reported_model"),
+        permission_denials=data.get("permission_denials"),
         exit_code=data.get("exit_code"),
         error_kind=data.get("error_kind"),
     )

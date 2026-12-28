@@ -111,6 +111,7 @@ flowchart TD
 - 兩模式共用同一份 Codex 設定：`sandbox_mode = "danger-full-access"`、`approval_policy = "never"`、`web_search = "disabled"`。搜尋由 OpenAI 服務端執行，容器白名單管不到，所以明確關閉。設定納入設定指紋。
 - Native 在題目目錄執行 `codex exec --skip-git-repo-check --json`，輸出按 JSONL 解析。argv 不加 bypass 旗標，權限只由設定決定。
 - Dry 不帶 `--worktree`。Drydock 只在 Codex 原生權限為 read-only 或 workspace-write 時才能劃出可寫範圍，遇到 full access 會拒絕（[workspace_access.py](../../src/drydock_agents/adapters/codex/workspace_access.py)）。不帶時 Drydock 不加任何 sandbox 參數，Codex 依 profile 設定執行。Drydock 產品不為評測修改。
+- **兩模式的工具權限相同，由共用設定範本決定。** Claude Code 用 `permissions.defaultMode = "bypassPermissions"`，agy 用 `toolPermission = "always-proceed"`，Codex 用上述 full access。`claude -p` 遇到需要同意的操作會直接拒絕，未統一前 Native 無法寫檔，結果不可比。Drydock 仍會替 Dry 加上自己的權限參數，記錄在配對的 `dry_permission_flags`；每次執行記錄被拒次數，harness 沒有提供時為缺值。
 - Claude Code 與 agy 的權限在工具層，不需在容器內再建 namespace，暫時保留 `--worktree`。各家實測若遇到同樣問題再比照處理。
 - 報告註明：兩模式的 Codex 都沒有原生 sandbox，隔離由容器負責。Codex 的 Dry 數據代表「不帶 `--worktree` 的 Dry」，不含 workspace access 的 `codex app-server` 權限查詢，該查詢另外量測並附註。Drydock 在無 sandbox 時仍可能把 "permission denied" 標為疑似 sandbox 失敗，不得據此歸因。
 5. **回傳與驗收**。由兩組相同的容器內計時器記錄耗時。將可取得的 token 數回填 Harbor AgentContext。保存命令狀態、耗時及 verifier 結果。派工回傳 completed 仍須經原題驗收。
@@ -152,7 +153,8 @@ Native 與 Dry 是不同 trial、不同容器，各自只建立該模式的目�
 1. 停止容器內 agent 帳號的所有程序，取出該模式 profile 的登入檔，再清空 `/home/agent`。
 2. 登入檔經 `docker exec` 的 stdout 交給 Host 程式，不掛載 Host 目錄，也不寫入日誌或紀錄。
 3. Host 檢查後才以原子替換寫回（`0600`）：內容有變、結構與原檔相同、token 不為空、到期時間比原檔晚，且原檔在執行期間沒有被其他登入改過。任一項不符就保留原檔，並回報 `login_not_saved`。
-4. 殘留掃描同時比對新舊 token。下一個模式重新讀取 Host 的登入資料。
+4. 驗收前掃描容器：停止 agent 程序、清空 `/home/agent` 與其他 tmpfs 內 agent 帳號的檔案後，以新舊 token 比對容器日誌與 `docker export` 的內容。發現殘留或掃描失敗時不驗收、不保留 trial、不派送下一個模式，記錄 `credential_residue` 或 `credential_scan_failed`。
+5. 下一個模式重新讀取 Host 的登入資料。
 
 只寫回登入檔，不寫回設定、session 或其他檔案。容器內的命令和 harness 是同一個身分，理論上能竄改登入檔；上述檢查只能擋下損壞或被清空的內容，這是已接受的限制。各家登入檔與欄位由各自的 TASK 實作。
 

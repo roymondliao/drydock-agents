@@ -1,7 +1,7 @@
 ---
 id: TASK-005
 title: Codex 接上同一條路徑（S2）
-status: todo
+status: in_progress
 depends_on: [TASK-011]
 ---
 
@@ -20,7 +20,7 @@ depends_on: [TASK-011]
 - 交付 `init --harness codex`，由使用者觸發，可先於 TASK-011 進行：建立 Host 的 `~/.drydock-eval/codex/`，在 Host 以暫時的 `CODEX_HOME` 執行一般瀏覽器登入 `codex login`，並固定 `cli_auth_credentials_store = "file"`。只保存 `auth.json`，刪除暫時目錄，不讀取或改動 `~/.codex`，之後顯示登入狀態。不使用 `--device-auth`：它需要在帳號啟用裝置代碼登入，而裝置代碼可能被釣魚；瀏覽器登入的結果只送回本機 `localhost:1455`。[官方文件](https://learn.chatgpt.com/docs/auth) 提供登入後把 `auth.json` 複製進容器的做法。`init --harness codex --check` 以新容器執行 `codex login status`：0.179.0 把結果寫在 stderr，只有 `Logged in using ChatGPT` 算通過，API Key 登入視為失敗，且不顯示原始輸出。
 - 每個模式結束後把更新過的 `auth.json` 寫回 Host，兩模式依序執行，不同時使用同一份登入。[官方文件](https://learn.chatgpt.com/docs/auth/ci-cd-auth) 要求保存更新後的檔案，且不得由多個工作同時使用。
 - 在 `check_mode` 以 `codex app-server` 讀兩模式實際生效的 sandbox、設定層與 `web_search`，先記錄 0.179.0 的實際回傳再寫檢查。
-- 實測並固定 Codex 的 `allowed_hosts` 與 CA 處理，確認撤銷評測登入的方式。檢查用的容器實測需要以 `SSL_CERT_FILE` 指向 Runtime 內的 CA 憑證，否則連線失敗；題目容器也可能沒有 CA 憑證，兩模式都要確認，Dry 另需確認 Drydock 會保留這個變數。
+- Codex 的 `allowed_hosts` 為 `auth.openai.com`、`chatgpt.com`，取自官方原始碼的 [manager.rs](https://github.com/openai/codex/blob/main/codex-rs/login/src/auth/manager.rs) 與 [model-provider-info](https://github.com/openai/codex/blob/main/codex-rs/model-provider-info/src/lib.rs)，官方文件沒有 CLI 專用清單。以真實配對確認，並確認撤銷評測登入的方式。檢查用的容器實測需要以 `SSL_CERT_FILE` 指向 Runtime 內的 CA 憑證，否則連線失敗；題目容器也可能沒有 CA 憑證，兩模式都要確認，Dry 另需確認 Drydock 會保留這個變數。
 
 ## 驗收
 

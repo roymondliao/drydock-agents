@@ -29,14 +29,31 @@ def require(ok):
 def processes():
     for proc in Path("/proc").glob("[0-9]*"):
         try:
-            if proc.stat().st_uid == UID:
+            # A zombie has exited; PID 1 of some task images never reaps it.
+            if (
+                proc.stat().st_uid == UID
+                and "\nState:\tZ" not in (proc / "status").read_text()
+            ):
                 yield int(proc.name)
-        except FileNotFoundError:
+        except FileNotFoundError, ProcessLookupError:
             pass
 
 
-def refreshed_credentials(mode):
-    relative = {"native": ".claude", "drydock": ".drydock-agents/claude"}.get(mode)
+# Native profile, Dry profile, login file followed by any required companions.
+PROFILES = {
+    "claude": (".claude", ".drydock-agents/claude", (".credentials.json",)),
+    "codex": (".codex", ".drydock-agents/codex", ("auth.json",)),
+    "agy": (
+        ".gemini/antigravity-cli",
+        ".drydock-agents/agy/.gemini/antigravity-cli",
+        ("antigravity-oauth-token-unified", "antigravity-oauth-token-unified-session"),
+    ),
+}
+
+
+def refreshed_credentials(mode, backend="claude"):
+    native, dry, files = PROFILES[backend]
+    relative = {"native": native, "drydock": dry}.get(mode)
     if not relative:
         return b""
     # Walk from / without following any links in the agent-controlled tree.
@@ -48,7 +65,7 @@ def refreshed_credentials(mode):
                     part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent
                 )
                 stack.callback(os.close, parent)
-            name = ".credentials.json"
+            name = files[0]
             info = os.stat(name, dir_fd=parent, follow_symlinks=False)
             if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
                 return b""
@@ -64,6 +81,30 @@ def refreshed_credentials(mode):
         return b""
 
 
+def clean_tmpfs():
+    # Never descend through another mount (notably /dev/pts or /proc).
+    mounts = {}
+    for line in Path("/proc/self/mounts").read_text().splitlines():
+        _, path, kind, options, *_ = line.split()
+        mounts[Path(path.replace(r"\040", " "))] = (kind, options.split(","))
+
+    def sweep(root):
+        for item in root.iterdir():
+            if item in mounts:
+                continue
+            info = item.lstat()
+            if stat.S_ISDIR(info.st_mode):
+                sweep(item)
+                if info.st_uid == UID:
+                    item.rmdir()
+            elif info.st_uid == UID:
+                item.unlink()
+
+    for path, (kind, options) in mounts.items():
+        if kind == "tmpfs" and "rw" in options and path != HOME and path.is_dir():
+            sweep(path)
+
+
 def clean(backend=None, mode=None):
     for _ in range(100):
         pids = list(processes())
@@ -76,7 +117,7 @@ def clean(backend=None, mode=None):
                 pass
         time.sleep(0.02)
     require(not list(processes()))
-    credentials = refreshed_credentials(mode) if backend == "claude" else b""
+    credentials = refreshed_credentials(mode, backend) if backend else b""
     for item in HOME.iterdir():
         if item.is_symlink() or not item.is_dir():
             item.unlink()
@@ -85,6 +126,8 @@ def clean(backend=None, mode=None):
     HOME.chmod(0)
     os.chown(HOME, 0, 0)
     require(not list(processes()) and not any(HOME.iterdir()))
+    if backend:
+        clean_tmpfs()
     if credentials:
         sys.stdout.buffer.write(credentials)
 
@@ -143,10 +186,14 @@ def probe():
             require(False)
 
 
-def extract_login(stream, folder):
+def extract_login(stream, folder, required=None):
+    remaining: set[str] = set(required or ())
     folder.chmod(0o700)
     with tarfile.open(fileobj=stream, mode="r|") as archive:
         for entry in archive:
+            if required:
+                require(entry.name in remaining and entry.isreg())
+                remaining.remove(entry.name)
             relative = Path(entry.name)
             require(
                 relative.parts
@@ -165,6 +212,7 @@ def extract_login(stream, folder):
                 with source, target.open("xb") as dest:
                     target.chmod(0o600)
                     shutil.copyfileobj(source, dest)
+    require(not remaining)
 
 
 def setup(backend, mode, live=False):
@@ -173,16 +221,16 @@ def setup(backend, mode, live=False):
     folder = profile(backend, mode)
     folder.mkdir(parents=True, exist_ok=True)
     if live:
-        require(backend == "claude")
-        extract_login(sys.stdin.buffer, folder)
+        native, dry, files = PROFILES[backend]
+        target = HOME / (dry if mode == "drydock" else native)
+        target.mkdir(parents=True, exist_ok=True)
+        extract_login(sys.stdin.buffer, target, None if backend == "claude" else files)
     for name, value in json.loads((HERE / "settings.json").read_text())[
         backend
     ].items():
         path = folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(value)
-    if live:
-        return
     name = {"claude": ".credentials.json", "codex": "auth.json", "agy": "fixture.json"}[
         backend
     ]
@@ -190,6 +238,8 @@ def setup(backend, mode, live=False):
         from drydock_agents.adapters.agy.hooks import install_web_hook  # ty: ignore[import-not-found]
 
         install_web_hook(folder)
+    if live:
+        return
     tools = HOME / "fixture-bin"
     tools.mkdir()
     wrapper = tools / backend

@@ -1,3 +1,6 @@
+import json
+import tomllib
+from . import later
 from typing import Any
 from ..doctor import (
     ModeEvidence,
@@ -6,14 +9,43 @@ from ..doctor import (
     finalize_usage,
 )
 
+HOSTS = {"0.179.0": ["auth.openai.com", "chatgpt.com"]}
+DRY_FLAGS = []
+
+
+def permissions(template):
+    config = tomllib.loads(template["config.toml"])
+    return {k: config[k] for k in ("sandbox_mode", "approval_policy", "web_search")}
+
+
+def valid_refresh(old, new):
+    before, after = old["tokens"], new["tokens"]
+    return (
+        before.keys() == after.keys()
+        and old["auth_mode"] == new["auth_mode"] == "chatgpt"
+        and old["OPENAI_API_KEY"] is None
+        and new["OPENAI_API_KEY"] is None
+        and before["account_id"] == after["account_id"]
+        and all(
+            isinstance(after[k], str) and after[k].strip()
+            for k in ("id_token", "access_token", "refresh_token", "account_id")
+        )
+        and later(old["last_refresh"], new["last_refresh"])
+    )
+
+
 DRY_WORKTREE = False
 NATIVE_FORMAT = "jsonl"
 
 
-def native_argv(model: str | None) -> list[str]:
+def native_argv(model: str | None, effort=None) -> list[str]:
     args = ["codex", "exec", "--skip-git-repo-check", "--json"]
     if model:
         args.extend(["--model", model])
+    if effort is not None:
+        args.extend(
+            ["-c", "model_reasoning_effort=" + json.dumps(effort, ensure_ascii=False)]
+        )
     return [*args, "-"]
 
 

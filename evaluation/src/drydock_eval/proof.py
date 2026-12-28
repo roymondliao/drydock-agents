@@ -22,6 +22,7 @@ def evidence(runtime, platform):
         Path(__file__).with_name("images.py"),
         Path(__file__).with_name("agent.py"),
         Path(__file__).with_name("terminal.py"),
+        Path(__file__).with_name("live.py"),
         SANDBOX / "settings.json",
         SANDBOX / "boundary.py",
     ):

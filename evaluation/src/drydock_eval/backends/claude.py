@@ -1,3 +1,4 @@
+import json
 from typing import Any
 from ..doctor import (
     ModeEvidence,
@@ -9,6 +10,27 @@ from ..doctor import (
 # From https://code.claude.com/docs/en/network-config (claude.ai account rows);
 # confirm with the first authorized pair.
 HOSTS = {"2.1.357": ["api.anthropic.com", "claude.ai", "platform.claude.com"]}
+DRY_FLAGS = ["--allowedTools", "--add-dir"]
+
+
+def permissions(template):
+    return json.loads(template["settings.json"])["permissions"]
+
+
+def valid_refresh(old, new):
+    oauth = new["claudeAiOauth"]
+    previous = old["claudeAiOauth"]["expiresAt"]
+    if not isinstance(oauth, dict) or any(
+        not isinstance(oauth.get(key), str) or not oauth[key].strip()
+        for key in ("accessToken", "refreshToken")
+    ):
+        raise ValueError
+    expiry = oauth["expiresAt"]
+    if type(previous) is not int or type(expiry) is not int or expiry <= previous:
+        raise ValueError
+    return True
+
+
 DRY_WORKTREE = True
 NATIVE_FORMAT = "json"
 

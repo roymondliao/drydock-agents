@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from drydock_eval import live, terminal
+from drydock_eval.backends import claude
 from drydock_eval.__main__ import main, _build_parser
 from drydock_eval.backends.claude import trial_usage
 from drydock_eval.images import SANDBOX, runtime_tag
@@ -354,7 +355,12 @@ class ClaudeTest(unittest.TestCase):
                     path.write_bytes(b"updated")
             output = io.BytesIO()
             with (
-                patch.dict(clean.__globals__, HOME=home, processes=lambda: []),
+                patch.dict(
+                    clean.__globals__,
+                    HOME=home,
+                    processes=lambda: [],
+                    clean_tmpfs=lambda: None,
+                ),
                 patch("os.chown"),
                 patch.object(Path, "chmod"),
                 patch.object(sys, "stdout", SimpleNamespace(buffer=output)),
@@ -479,13 +485,20 @@ class ClaudeTest(unittest.TestCase):
     def test_harbor_effort(self):
         self.harbor_pair(None, "custom")
 
-    def harbor_pair(self, failures, effort=None):
+    def test_residue_stops_pair(self):
+        self.harbor_pair(None, scan_error=terminal.Residue())
+
+    def test_scan_error_stops_pair(self):
+        self.harbor_pair(None, scan_error=OSError("private"))
+
+    def harbor_pair(self, failures, effort=None, scan_error=None):
         from drydock_eval.agent import dry_argv
         from drydock_eval.backends.claude import native_argv
         from harbor.trial.hooks import TrialEvent
 
         self.prepare()
         configs = []
+        verified = []
 
         async def create(config):
             configs.append(config)
@@ -497,7 +510,9 @@ class ClaudeTest(unittest.TestCase):
             )
 
             async def run():
+                (config.trials_dir / config.trial_name).mkdir(parents=True)
                 await hooks[TrialEvent.AGENT_END](None)
+                verified.append(True)
                 await hooks[TrialEvent.VERIFICATION_START](None)
                 return SimpleNamespace(
                     exception_info=SimpleNamespace(
@@ -538,10 +553,31 @@ class ClaudeTest(unittest.TestCase):
             ),
             patch.object(terminal, "verify_task_source"),
             patch.object(terminal, "docker", return_value=""),
+            patch.object(
+                live.proof,
+                "scan_docker",
+                side_effect=[None, scan_error] if scan_error else None,
+            ) as scanner,
             patch("harbor.trial.trial.Trial.create", side_effect=create),
         ):
             flags = [] if effort is None else ["--effort", effort]
-            self.assertEqual(self.invoke(*flags), 3 if failures else 0)
+            self.assertEqual(self.invoke(*flags), 3 if failures or scan_error else 0)
+        if scan_error:
+            self.assertFalse(verified)
+            self.assertEqual(len(configs), 1)
+            self.assertTrue(configs[0].environment.delete)
+            self.assertEqual(
+                [c.args[1] for c in scanner.call_args_list], ["logs", "export"]
+            )
+            self.assertFalse((self.root / "run/retained-trials").exists())
+            (result,) = self.store.load_snapshot().results
+            self.assertEqual(
+                result.reason_code,
+                "credential_residue"
+                if isinstance(scan_error, terminal.Residue)
+                else "credential_scan_failed",
+            )
+            return
         snapshot = self.store.load_snapshot()
         pair = next(iter(snapshot.pairs.values()))
         self.assertEqual(pair["effort"], effort or "default")
@@ -561,9 +597,7 @@ class ClaudeTest(unittest.TestCase):
                     self.assertNotIn("--effort", argv)
                 else:
                     self.assertEqual(argv[-2:], ["--effort", effort])
-            self.assertEqual(
-                config.agent.extra_allowed_hosts, live.claude.HOSTS[VERSION]
-            )
+            self.assertEqual(config.agent.extra_allowed_hosts, claude.HOSTS[VERSION])
             self.assertNotIn("fake-secret", config.model_dump_json())
 
     def test_success(self):

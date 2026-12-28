@@ -1,14 +1,53 @@
+import json
+from . import later
 from typing import Any
 from ..doctor import ModeEvidence, NormalizedUsage, finalize_usage
+
+HOSTS = {
+    "1.6.3": [
+        "oauth2.googleapis.com",
+        "www.googleapis.com",
+        "cloudcode-pa.googleapis.com",
+        "daily-cloudcode-pa.googleapis.com",
+    ]
+}
+DRY_FLAGS = ["--sandbox", "--settings permissions.allow", "--settings permissions.deny"]
+
+
+def permissions(template):
+    return json.loads(template[".gemini/antigravity-cli/settings.json"])[
+        "toolPermission"
+    ]
+
+
+def valid_refresh(old, new):
+    before, after = old["token"], new["token"]
+    return (
+        before.keys() == after.keys()
+        and all(
+            isinstance(new[k], str) and new[k].strip()
+            for k in ("auth_method", "id_token_email")
+        )
+        and old["auth_method"] == new["auth_method"]
+        and old["id_token_email"] == new["id_token_email"]
+        and all(
+            isinstance(after[k], str) and after[k].strip()
+            for k in ("access_token", "refresh_token")
+        )
+        and later(before["expiry"], after["expiry"])
+    )
+
 
 DRY_WORKTREE = True
 NATIVE_FORMAT = "jsonl"
 
 
-def native_argv(model: str | None) -> list[str]:
+def native_argv(model: str | None, effort=None) -> list[str]:
     args = ["agy", "--output-format", "stream-json"]
     if model:
         args.append("--model=" + model)
+    if effort is not None:
+        args.extend(["--effort", effort])
     return args
 
 
@@ -57,6 +96,17 @@ def normalize_usage(
             None,
             None,
             None,
+            source=src,
+            precision="inferred",
+            version=version,
+            notes=tuple(notes),
+        )
+    # Drydock session counts already include cache reads.
+    if "cached_input_tokens" in raw:
+        return finalize_usage(
+            raw.get("input_tokens"),
+            raw.get("cached_input_tokens"),
+            raw.get("output_tokens"),
             source=src,
             precision="inferred",
             version=version,
