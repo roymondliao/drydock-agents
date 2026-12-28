@@ -128,8 +128,8 @@ PASS: Harbor factory -> DryModeAgent -> Drydock CLI -> fixture -> task file + us
 | 1．離線與題單（E1、E2） | 從乾淨 checkout 分別安裝兩個專案。檢查產品依賴沒有 Harbor。鎖定公開題號和版本，產生全部、單一 harness、單一題目的計畫。 | 完整清單為 15 題、45 對，單題單家為 1 對。只產生計畫時沒有模型請求。 |
 | 2．無憑證容器（E3、E9） | 先用 [Cookbook simple-task](https://github.com/harbor-framework/harbor-cookbook/tree/main/harbor_cookbook/recipes/simple-task) 或等效的無模型接線測試核對安裝、cwd、產物、verifier。再放入唯一假憑證，涵蓋正常、失敗、取消、逾時和重新啟動。 | Host 來源未改寫。任務程式及驗證器讀不到假憑證，映像、一般可寫層、日誌及產物無殘留。未清除的容器可辨識並回收。 |
 | 3．逐家登入（E4） | 在可信任的最小環境分開驗證 Native、Dry 的訂閱來源、更新與下一個乾淨容器能否登入。透過 Login Container 分別核對 Claude OAuth、Codex 認證檔及 agy Linux keyring。 | 只讓兩種模式都能確認訂閱且通過隔離測試的 harness 進入模型評測。其餘記錄受阻，不切換付費 API。 |
-| 4．首組實測（E5） | 由正式題單挑一題 Terminal-Bench，單一支援的 harness 跑一對，再跑一題 HumanEval。核對同一計時邊界、官方驗收、用量來源及原始記錄。 | 能解釋各組結果、失敗與缺值。同一批次及設定可沿用。單槽試跑不能併入雙槽統計。 |
-| 5．報告及恢復（E6、E7、E10） | 用固定 SQLite 測試資料 測試正負節省、零分母、快取、缺值、單邊失敗與逾時。模擬中斷、設定變更和明確重跑。 | 不呼叫模型就能重建報告，未明及已完成項目不自動重跑。可在前幾階段先以替身開發此部分。 |
+| 4．首組實測（E5） | 由正式題單挑一題 Terminal-Bench，單一支援的 harness 跑一對，再跑一題 HumanEval。核對同一計時邊界、官方驗收、用量來源及原始記錄。 | 能解釋各組結果、失敗與缺值。同一批次及設定可沿用。 |
+| 5．報告及恢復（E6、E7、E10） | 用固定測試資料測試正負節省、零分母、快取、缺值、單邊失敗與逾時。模擬中斷、設定變更和明確重跑。 | 不呼叫模型就能重建報告，未明及已完成項目不自動重跑。可在前幾階段先以替身開發此部分。 |
 | 6．其餘題目（E8） | 逐題執行其餘可用配對。依 harness 及題庫分列成果與受阻原因。 | 六個 harness × 題庫組合都有結果或可追溯的限制。報告如實標明覆蓋率。 |
 
 ## 映像與排程驗收案例
@@ -141,12 +141,10 @@ PASS: Harbor factory -> DryModeAgent -> Drydock CLI -> fixture -> task file + us
 | E9 映像共用 | 同題同家兩個容器的 Task、Runtime digest 分別相同，容器 ID 相異。確認掛載唯讀、原題設定未變、不同題可重用 Runtime，未產生每題 Hybrid Image。 |
 | E9 不相容 | 模擬 classic store、平台不符、目標路徑衝突、缺 loader、能力不符、Runtime 或 Task digest 漂移。停止受影響配對，不變更主機設定。 |
 | E9 完整接線 | 兩模式都經 Harbor Trial 交付產物，保留原題判分。HumanEval 轉換後測原參考解、無效答案與逾時。獨立 verifier 只取得宣告的 completion。 |
-| E10 同對並行 | 以可並行來源模擬三題共 18 筆。首題 Claude Native 和 Claude Dry 優先。單選第二題仍以 Codex Dry、Codex Native 開始。 |
-| E10 不等時補位 | Claude Dry 先結束並回收後，派 Codex Native。Claude Native 隨後結束，派 Codex Dry。最後一對尚有一筆執行時，允許已就緒的下一題補位。 |
-| E10 容量 | 未驗證並行時同來源及別名互斥，其他家可補位。測兩個 OS 程序、單槽獨占、雙容器獨占及未知峰值。含輔助服務與驗收的峰值不得超過 2。 |
+| E10 容量 | 測兩個 OS 程序與殘留容器，確認一次只有一個 trial 執行。 |
 | E7、E10 中斷 | 在準備、派送邊界、執行和驗收時送 Ctrl+C。未啟動者可續跑，已執行者須走完驗收與清理。另測重複 callback、斷電、鎖競爭、磁碟滿及未回收租約。 |
 | E7、E10 限流與恢復 | 限流不自動重送，其他來源可執行。未明且清理已確認可手動追加 #2，#1 仍為未明。改變試次設定時拒絕續跑。 |
-| E6、E8 規模與統計 | 以大量合成題單驗證分頁派工與增量狀態更新。刪除匯出的報告後只靠 SQLite 重建，分開統計單雙槽，明列同對重疊情況。 |
+| E6、E8 規模與統計 | 以大量合成題單驗證分頁派工與增量狀態更新。刪除匯出的報告後只靠結果紀錄重建。 |
 
 ## 實作前要處理的差距
 

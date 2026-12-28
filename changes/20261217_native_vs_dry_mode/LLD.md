@@ -18,7 +18,7 @@
 | [TASK-011](TASK-011-suite-names.md) | TASK-004 | suite 改為資料集全名（如 `terminal-bench-2.1`），題目取得方式由 manifest 宣告 | E2 |
 | [TASK-005](TASK-005-codex.md) | TASK-011 | S2：Codex 接上同一條路徑，報告新增一列 | E3、E4、E5 |
 | [TASK-006](TASK-006-agy.md) | TASK-011 | S3：agy 接上同一條路徑，或記錄登入不可攜的受阻原因 | E3、E4、E5 |
-| [TASK-007](TASK-007-schedule.md) | TASK-011 | S4：依序跑完整題單、中斷續跑、額度用完時停止，部分報告可重建；雙槽與 SQLite 暫緩 | E7、E10 |
+| [TASK-007](TASK-007-schedule.md) | TASK-011 | S4：依序跑完整題單、中斷續跑、額度用完時停止，部分報告可重建；SQLite 暫緩 | E7、E10 |
 | [TASK-008](TASK-008-humaneval.md) | TASK-011 | S5：HumanEval adapter 接上同一條路徑，報告新增題庫分組 | E3、E9 |
 | [TASK-009](TASK-009-report.md) | TASK-007、TASK-008 | S6：完整 45 對與六組比較、驗收清單 | E5、E6、E7、E8、E10 |
 
@@ -40,18 +40,18 @@ TASK-001 至 003 是先完成的共用基礎。之後改採 vertical slice：每
 | --- | --- |
 | `init --harness H` | 由使用者執行：建立 `~/.drydock-eval/<backend>/`（`0700`），以一次性登入容器啟動該家原生 OAuth，登入後顯示登入狀態，容器即刪。不自動驗證或切換登入資料，不派模型任務 |
 | `init --harness H --check` | 由使用者執行：以新容器唯讀掛入該目錄、複製到 tmpfs，顯示登入狀態（是否登入、登入方式、訂閱類型，不含 email），由使用者判斷是否正確。不寫回、不派模型任務 |
-| `doctor [--harness H]` | 回報掛載、工具、隔離、登入及雙模式並行能力，逐項標明未知原因 |
+| `doctor [--harness H]` | 回報掛載、工具、隔離及登入，逐項標明未知原因 |
 | `plan` | 離線列出新批次的題數、配對、最多新增 trial、待檢及受阻原因，不建立正式批次 |
 | `run [--name NAME]` | 自動建立唯一 ID，可指定名稱。預覽選取範圍與訂閱消耗風險，確認後才派工。新批次以完整配對選取 |
 | `list / status ID` | 列出批次或顯示狀態、待回收項及下一步，可選 `--watch` |
 | `resume ID` | 先執行不耗額度的恢復步驟，再列出未啟動工作。沿用已凍結條件，允許從同一題單選取其他配對 |
 | `rerun ID --dataset D --task T --harness H --mode M` | 明選已結案試次，確認額外消耗後追加新 attempt，原始成績保留 |
-| `report ID [--format FORMAT]` | 離線查 SQLite，按需顯示或匯出 Markdown、CSV、JSON，禁止補跑 |
+| `report ID [--format FORMAT]` | 離線讀取結果紀錄，按需顯示或匯出 Markdown、CSV、JSON，禁止補跑 |
 | `smoke --offline / --docker` | 分別驗證替身與無密鑰容器，結果與正式資料分組 |
 
 `init`、`smoke`、`run` 的 `--runtime` 為選填，預設為目前版本的 amd64 Runtime tag。
 
-`plan/run` 共用 `--dataset`、`--task`（連同題庫）、`--harness`、`--concurrency`（1 或 2） 與 `--config`。未指定時使用已設定的題單、harness 與雙槽上限。續跑禁止改變實驗條件。`--yes` 只略過已選範圍的互動確認，不略過安全預檢。未提供明確確認的非互動付費派工應退出。退出碼 0 為執行完畢（含試題未通過），2 為選取或設定無效，3 為受阻、延後、未知或環境失敗，130 為使用者中斷。
+`plan/run` 共用 `--dataset`、`--task`（連同題庫）、`--harness` 與 `--config`。未指定時使用已設定的題單與 harness。續跑禁止改變實驗條件。`--yes` 只略過已選範圍的互動確認，不略過安全預檢。未提供明確確認的非互動付費派工應退出。退出碼 0 為執行完畢（含試題未通過），2 為選取或設定無效，3 為受阻、延後、未知或環境失敗，130 為使用者中斷。
 
 ## 題單和計畫
 
@@ -124,23 +124,21 @@ result = await trial.run()
 - 授權由使用者負責，因此 `init` 只由使用者觸發：建立 `~/.drydock-eval/<backend>/`，以 Runtime 唯讀掛入、非 root、`no-new-privileges`、不加 capability 的一次性登入容器執行該家原生登入，只把該目錄可寫掛入，結束即刪除容器，最後顯示登入狀態供使用者判斷。登入後由使用者執行 `init --harness H --check` 確認：以新容器唯讀掛入、複製到 tmpfs 再顯示登入狀態，和 trial 使用登入資料的方式相同。`init` 不自動驗證、不切換或合併登入資料。trial 從該目錄複製登入資料；不存在時提示先執行 `init`，不送模型。Trial 內的更新在私有 tmpfs 進行，結束時依 [容器內的 profile](SYSTEM_DESIGN.md#容器內的-profile) 檢查後只寫回登入檔。容器只傳入評測需要的環境變數，不帶 API Key，因此不會改走付費 API；登入失效時該次記為失敗並保留原因。不得將 token 放入 argv、Docker 設定、映像或正式紀錄。
 - 若隔離需要新增容器，納入峰值。原題工具語意或權限受影響時停止。現有 PoC 未證明任何一家能滿足此條件。只有針對該家驗證通過後才能啟用 live。
 
-## 雙槽與持久化
+## SQLite 持久化（暫緩）
+
+第一版以 JSON 紀錄保存，見 [結果保存與重跑](SYSTEM_DESIGN.md#結果保存與重跑)。以下設計尚未實作，需要跨批次查詢時再採用。評測版本以 `evaluation/pyproject.toml` 的 version 為準，不記 git commit。
 
 `store.py` 以 Python `sqlite3` 管理 `evaluation/.eval-run/evaluation.db`，目錄配置見 [結果保存與重跑](SYSTEM_DESIGN.md#結果保存與重跑)。同一 checkout 的所有程序共用；跨 checkout 的 Docker 占用由預約前查詢 evaluation 標籤的容器擋下。檔案與父目錄限本人存取，啟用外鍵、明確 schema 版本與有界鎖等待。資料庫忙碌或寫入失敗時停止新派工，禁止繞過租約直接呼叫模型。舊版 JSON 結果保留為歷史紀錄，不推斷為新批次的可續跑狀態。
 
 | 資料 | 必要欄位與約束 |
 | --- | --- |
-| campaigns | ID、名稱、狀態、建立時間、執行種類、設定快照與指紋、題單校驗值、工具 revision、並行上限 |
+| campaigns | ID、名稱、狀態、建立時間、執行種類、設定快照與指紋、題單校驗值、評測版本 |
 | campaign_tasks | 批次、題庫版本、題號、revision、順序、來源與驗證雜湊、adapter 版本、資源需求。相同批次與題庫內題號唯一 |
 | pairs | `UNIQUE(campaign_task_id, harness)`。固定 Task、Runtime 與適用的 verifier digest、平台、兩模式設定及指紋 |
 | trials | `UNIQUE(pair_id, mode)`。保存優先序及未啟動時的 pending、blocked、deferred 原因 |
 | attempts | `execution_id` 主鍵，`UNIQUE(trial_id, attempt_number)`。準備階段 attempt_number 為 NULL，送出前才分配。另存階段、派工意圖、起訖、結果、回收狀態。每個 trial 最多一個未結案 attempt |
 | metrics | 每次嘗試一筆原始量測，欄位見下節。衍生值及分組摘要查詢時計算 |
 | leases | owner 識別、execution ID、來源別名、CPU、記憶體、磁碟、容器峰值、實際容器與 Compose 識別。支援一對多容器，確認清理後刪除 |
-
-`scheduler.py` 依[動態補位順序](SYSTEM_DESIGN.md#以題目與模式排程)查詢有索引的待派工作。每次資源事件重掃可執行項。`capacity.py` 在同一個 `BEGIN IMMEDIATE` 交易核對批次尚在執行、試次未占用、全機配額和來源限制，建立保留與 attempt 後提交。Docker 和網路操作在交易外執行。預留登入、準備工作、sidecar 與 verifier 的實際同時峰值，禁止第三個評測容器。暫時放不下則換下一候選，單獨也放不下則受阻。
-
-同來源預設容量一。雙模式共享訂閱的並行能力經驗證後，僅允許同一 pair 的兩個不同模式重疊，仍使用獨立 session 和私有認證暫存。來源別名須正規化。登入、更新或未知殘留獨占來源。限流保存已派工結果，冷卻其餘同來源工作，禁止自動重試。無其他可用來源時保存退出。
 
 ## 識別與恢復
 
@@ -170,6 +168,6 @@ Callback 依 execution ID 與合法前置階段做條件更新，重複事件無
 | `outcome, stage, reason_code, exit_code, reward, verified` | `passed / failed_verification / failed_execution / timeout` 進品質分母。`infra_error / rate_limited / unknown / cancelled` 及未啟動項分列。驗證器故障屬 infra_error。CLI 完成不等於 passed。 |
 | `usage.input, cached, output, scope, precision, source, missing_reason` | 按[各家用量口徑](SYSTEM_DESIGN.md#計算口徑)正規化，來源分 round 或全新單輪 session。負值、快取超界或未知欄位只排除受影響指標及其衍生值。缺值用 null。 |
 
-按批次、並行設定、harness、題庫分組。雙側都可判定才列雙通過、單通過或雙失敗，其餘列不完整。每項效能指標只取雙通過、同條件且該項皆有效的配對。未快取為 input 減 cached，總量為 input 加 output。列樣本數、兩側中位數、逐題百分比中位數及其獨立分母。各題 `100 × (N − D) / N`，N 為 0 僅略過比例。先計算再顯示時取兩位小數。報告按固定題序、harness、模式與序號輸出，避免使用當下時間，重算須逐位元相同。
+按批次、harness、題庫分組。雙側都可判定才列雙通過、單通過或雙失敗，其餘列不完整。每項效能指標只取雙通過、同條件且該項皆有效的配對。未快取為 input 減 cached，總量為 input 加 output。列樣本數、兩側中位數、逐題百分比中位數及其獨立分母。各題 `100 × (N − D) / N`，N 為 0 僅略過比例。先計算再顯示時取兩位小數。報告按固定題序、harness、模式與序號輸出，避免使用當下時間，重算須逐位元相同。
 
 固定案例中，三題時間為 (10, 8)、(20, 30)、(0, 1) 秒。兩組中位數為 10 和 8 秒，有效節省率為 20% 和 −50%，中位數 −15%。若再加一題只有 Native 通過，時間樣本數仍為 3，品質分母各為 4（假設 Dry 驗收失敗）。若另一題限流，另列且不增加該模式分母。

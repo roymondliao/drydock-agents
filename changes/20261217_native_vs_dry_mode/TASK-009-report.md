@@ -11,11 +11,11 @@ depends_on: [TASK-007, TASK-008]
 
 ## 起點與交付
 
-[TASK-007](TASK-007-schedule.md)、[TASK-008](TASK-008-humaneval.md)。整合三家與兩種題庫，跑完整 45 對並產生最終報告。擴充 report.py、操作說明及 VALIDATION.md。沿用 TASK-001 的量測案例及 TASK-007 的 SQLite schema 和恢復規則。不得在 report 時自動補跑缺項。
+[TASK-007](TASK-007-schedule.md)、[TASK-008](TASK-008-humaneval.md)。整合三家與兩種題庫，跑完整 45 對並產生最終報告。擴充 report.py、操作說明及 VALIDATION.md。沿用 TASK-001 的量測案例及 TASK-007 的 JSON 紀錄和恢復規則。不得在 report 時自動補跑缺項。
 
 ## 實作範圍
 
-- 依 [報告規則](LLD.md#量測與離線報告) 從 SQLite 按題庫與 harness 動態分組，產生逐題明細與摘要，支援 Markdown、JSON、CSV 匯出。列首次嘗試、額外重跑、未執行、延後、受阻、實際負載與覆蓋限制。各模式分列分母及通過率百分點差。
+- 依 [報告規則](LLD.md#量測與離線報告) 從各批次的結果紀錄按題庫與 harness 動態分組，產生逐題明細與摘要，支援 Markdown、JSON、CSV 匯出。列首次嘗試、額外重跑、未執行、延後、受阻與覆蓋限制。各模式分列分母及通過率百分點差。
 - 完整離線替身與部分批次都需可重算。禁止把缺值補零、跨設定湊對或將任務次數當請求數。
 - 更新安裝、預覽、doctor、單對試跑、恢復與報告步驟。整理 E1–E10 各項證據及未放行原因，不發布或上傳。
 

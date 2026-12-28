@@ -298,6 +298,25 @@ def test_interrupt_then_unknown(batch):
     assert mocked(terminal.execute).await_count == 9
 
 
+def test_record_version_and_retained_trial(batch, monkeypatch):
+    run, store = batch
+    flags = ["--suite", "humaneval"]
+    path = "/private/run/retained-trials/eval-1"
+    mocked(terminal.execute).side_effect = [
+        {"reason": "timeout", "retained_trial": path},
+        {"reason": "rate_limited"},
+    ]
+    assert run(*flags) == 3
+    snapshot = store.load_snapshot()
+    kept = {r.reason_code: r.observed["retained_trial"] for r in snapshot.results}
+    assert kept == {"timeout": "eval-1", "rate_limited": None}
+    version = snapshot.plan["evaluation_version"]
+    assert f"- Evaluation Version: `{version}`" in store.report_path.read_text()
+    monkeypatch.setattr(live, "version", lambda name: "9.9.9")
+    assert run(*flags, "--resume") == 2
+    assert mocked(terminal.execute).await_count == 2
+
+
 def test_cleanup_failure(batch):
     run, store = batch
     mocked(terminal.execute).side_effect = RuntimeError("cleanup pending")

@@ -11,6 +11,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 from contextvars import ContextVar
+from importlib.metadata import version
 from time import monotonic_ns
 
 from . import proof, terminal
@@ -335,6 +336,7 @@ async def run_live(args, store, manifest, selected, rows):
         harness=args.harness,
         model=args.model,
         effort=args.effort,
+        evaluation_version=version("drydock-evaluation"),
     )
     with store.write_lock():
         if store.exists() != args.resume:
@@ -492,6 +494,7 @@ async def dispatch(args, store, selected, plan, prepared, latest, stop):
         if type(elapsed) is not int or elapsed < 0:
             elapsed = monotonic_ns() - before
         exit_code = data.get("exit_code")
+        retained = data.get("retained_trial")
         raw_usage = data.get("usage")
         reason = data.get("reason") or ("missing_reward" if reward is None else None)
         if reason == "rate_limited":
@@ -542,6 +545,7 @@ async def dispatch(args, store, selected, plan, prepared, latest, stop):
                     "model": data.get("reported_model"),
                     "permission_denials": data.get("permission_denials"),
                     "error_kind": data.get("error_kind"),
+                    "retained_trial": Path(retained).name if retained else None,
                 },
                 started_at=start,
                 ended_at=stamp(),

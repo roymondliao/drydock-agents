@@ -216,6 +216,8 @@ def render_campaign_report(snapshot: CampaignSnapshot) -> str:
         f"- Schema Version: `{snapshot.plan['schema_version']}`",
         f"- Slots: `{snapshot.slots}`",
     ]
+    if "evaluation_version" in snapshot.plan:
+        lines.append(f"- Evaluation Version: `{snapshot.plan['evaluation_version']}`")
     if snapshot.run_kind == "fixture":
         lines.extend(
             [

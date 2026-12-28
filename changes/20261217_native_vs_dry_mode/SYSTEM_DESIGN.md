@@ -13,10 +13,10 @@ flowchart TD
     T[Terminal-Bench 官方 Task] --> P[核對題目與環境]
     H[HumanEval 及其他題庫] --> A[Dataset Adapter 按需轉換]
     A --> P
-    P --> S[Dynamic Pair-first 排程器]
+    P --> S[依序派工]
     S --> G{資源與認證檢查}
     G -->|可執行| J[每次嘗試建立一個 Harbor Trial]
-    G -->|受阻或延後| D[(SQLite)]
+    G -->|受阻或延後| D[(結果紀錄)]
     J --> C[原題 Agent 容器]
     R[共用 Runtime Image] -->|唯讀掛載| C
     C --> N[NativeAgent 直接呼叫 CLI]
@@ -82,22 +82,14 @@ flowchart TD
 
 ## 以題目與模式排程
 
-**Pair 決定優先順序，Trial 決定派工，Attempt 是一次實際嘗試。** 依題單順序輪替 Claude、Codex、agy，奇數題 Native 優先，偶數題 Dry 優先。篩選或續跑保留原序號。每次有資源釋放，依次選出已開啟配對的另一模式、當前題下一對、後續已就緒題目。跳過暫時無法執行者，沒有整對或整題等待屏障。
+**一次只執行一個 trial。** 依題單順序逐題執行，同一題的兩個模式接連執行，奇數題 Native 優先，偶數題 Dry 優先。篩選或續跑保留原序號。
 
-以下假設每筆峰值一個容器、同來源雙模式已通過預檢。表格每列為一次回收後的狀態。
+不同時執行的原因：
 
-| 事件 | Slot 1 | Slot 2 |
-| --- | --- | --- |
-| T01 開始 | Claude Native | Claude Dry |
-| Claude Dry 先結束 | Claude Native | Codex Native |
-| Claude Native 結束 | Codex Dry | Codex Native |
-| Codex Native 結束 | Codex Dry | agy Native |
-| Codex Dry 結束 | agy Dry | agy Native |
-| agy Dry 結束且 T02 已就緒 | T02 Codex Dry | T01 agy Native |
+- **同一家**：兩個模式共用一份登入。harness 更新登入後，舊的 refresh token 會失效，同時執行會讓其中一方的登入失效。
+- **不同家**：同時執行會互搶 CPU、記憶體與網路，測到的時間差可能來自互搶，而不是模式本身。
 
-- 全機最多兩個評測容器和兩個 trial。依實際同時存在的 Agent、sidecar、verifier 及其他輔助容器預留峰值。兩容器任務獨占，峰值未知或大於二則受阻。單槽模式排除其他批次重疊。計時期間禁止安排會干擾量測的建置。
-- 僅在兩模式可安全使用同一訂閱、隔離 refresh 且並行測試通過時，允許同一對同時執行。未驗證並行能力時按來源互斥，其他家可補位。若單筆隔離也不成立，兩模式皆受阻。
-- 限流後保留已送出結果，暫停該來源，未送出者延後，其他家可繼續。全部來源限流時保存進度退出。記錄每筆排隊時間、起訖、實際重疊時長與同對是否並行，負載不同須標記。不同並行設定分開統計。
+每個 trial 含 agent 容器與網路 sidecar。整批持有本機租約，其他批次或殘留容器存在時不派工。計時期間不安排會干擾量測的建置。額度用完或登入失效時保留已送出的結果並停止，之後續跑。
 
 ## Harbor 如何啟動兩種模式
 
@@ -217,7 +209,7 @@ Native 與 Dry 是不同 trial、不同容器，各自只建立該模式的目�
 
 | 路徑 | 內容 |
 | --- | --- |
-| `evaluation.db` | SQLite，唯一狀態來源 |
+| `results/<批次>/` | JSON 紀錄，唯一狀態來源。`plan.json` 為批次設定、評測版本與進度，`pairs/<題目>/pair.json` 為該對共用設定，`native/<n>.json` 與 `dry/<n>.json` 為每次結果 |
 | `leases/` | 租約 |
 | `trials/` | Harbor 的 `trials_dir`，暫存 |
 | `retained-trials/` | 掃描通過後保留的失敗 trial |
@@ -226,10 +218,10 @@ Native 與 Dry 是不同 trial、不同容器，各自只建立該模式的目�
 
 放在 evaluation 專案內，跟著該專案的程式與設定走，根專案不需要知道它。`sources/` 的內容由 manifest 固定版本，執行前以 `source_sha256` 與 `verifier_sha256` 核對，刪除後可重新下載。結果跟著 checkout 走，刪除 worktree 前先匯出需要的報告。租約只存在該 checkout，因此預約前另查 Docker 是否有任何 checkout 留下、帶 evaluation 標籤的容器，有則不派工，避免兩個 checkout 同時占用 Docker。
 
-`evaluation.db` 是唯一狀態來源。由生命週期 callback 交易式更新進度、量測和租約。每筆結束即保存，進度及部分報告隨時從資料庫重建。Markdown、CSV 和 JSON 只作匯出，不依靠報告或檔案存在與否推斷是否已派工。
+JSON 紀錄是唯一狀態來源，以原子寫入與批次鎖更新。送出前先記錄派工意圖，每筆結束即保存，進度及部分報告隨時重建。報告只作匯出，不用來推斷是否已派工。SQLite 暫緩，設計保留在 [LLD](LLD.md#sqlite-持久化暫緩)。
 
 Ctrl+C 停止新派工，取消未啟動的準備工作。已開始的任務依原時限完成，接著驗收、保存並回收。異常退出先盤點殘留資源。無法判定是否已送出的工作記為 unknown，不自動重送。明確重跑追加嘗試，只在附錄呈現。詳見 [LLD 的識別與恢復](LLD.md#識別與恢復)。
 
 只留重建報告與判定可比性所需的設定、原始量測、分數及原因碼。禁止保存登入資料、提示全文、對話、完整環境、工具輸出及未過濾的例外。Harbor 暫存與日誌須在真實登入前通過殘留檢查。
 
-Harbor 的 trial 目錄是暫存區：驗收正常完成的 trial（不論 reward 是 1、0 或部分分數）讀出結果、掃描後刪除；答錯是模型的結果，不是框架的問題，分數已記在資料庫。執行出問題的 trial（Harbor 例外、agent 出錯或逾時、取消、驗收未產生 reward）在掃描確認沒有憑證後保留，放在 `evaluation/.eval-run/retained-trials/`，資料庫記下路徑，供除錯使用；其中的 `exception.txt`、`trial.log` 可能含 agent 的輸出，只供本機查看，不納入報告或匯出。保留的目錄不作為進度判斷依據，可隨時手動刪除。掃描未通過時一律刪除並記為 `blocked:credential_isolation`。
+Harbor 的 trial 目錄是暫存區：驗收正常完成的 trial（不論 reward 是 1、0 或部分分數）讀出結果、掃描後刪除；答錯是模型的結果，不是框架的問題，分數已記在結果紀錄。執行出問題的 trial（Harbor 例外、agent 出錯或逾時、取消、驗收未產生 reward）在掃描確認沒有憑證後保留，放在 `evaluation/.eval-run/retained-trials/`，結果紀錄的 `observed.retained_trial` 記下目錄名稱，供除錯使用；其中的 `exception.txt`、`trial.log` 可能含 agent 的輸出，只供本機查看，不納入報告或匯出。保留的目錄不作為進度判斷依據，可隨時手動刪除。掃描未通過時一律刪除並記為 `blocked:credential_isolation`。

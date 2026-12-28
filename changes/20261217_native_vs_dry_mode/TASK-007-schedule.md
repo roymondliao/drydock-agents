@@ -15,9 +15,7 @@ depends_on: [TASK-011]
 
 ## 實作範圍
 
-分兩段。第一段足以逐家跑完整份題單，先做；第二段等第一段的真實批次跑過，再決定是否需要。
-
-### 第一段：依序執行的批次
+### 依序執行的批次
 
 **選題與來源**
 
@@ -37,9 +35,11 @@ depends_on: [TASK-011]
 
 答錯、逾時與單題執行失敗不停止，繼續下一個。
 
+**紀錄**。`plan.json` 記錄評測版本（`evaluation/pyproject.toml` 的 version），報告一併列出。執行出問題並保留原始檔案時，結果的 `observed.retained_trial` 記錄 `retained-trials/` 下的目錄名稱。
+
 **續跑**。原命令加 `--resume`：
 
-- 已有結果的不重跑。harness、模型、effort、CLI 版本、Runtime 或題單與原批次不同時拒絕。
+- 已有結果的不重跑。harness、模型、effort、CLI 版本、評測版本、Runtime 或題單與原批次不同時拒絕。
 - 上次中斷時已送出但沒有結果的標為 `unknown`，不重送。
 - `rate_limited` 與 `login_unavailable` 沒有可判定的結果，續跑時以下一個序號重新執行，原紀錄保留。主報告採第一筆不屬於這兩種原因的結果，因此不會挑選成績。
 
@@ -56,10 +56,10 @@ depends_on: [TASK-011]
 
 額度訊息依實際字串：Codex `hit your usage limit`、agy `Individual quota reached`，以及 Claude Code 的 `hit your … limit`、`usage limit reached`、三家的 `rate limit`、`429`、`RESOURCE_EXHAUSTED`。登入訊息沿用 Drydock 各家 `error_handler.py` 的規則。原始訊息仍不離開容器。
 
-### 第二段：雙槽與 SQLite（暫緩）
+### 不做與暫緩
 
-- 同時跑兩個容器會互搶 CPU 與網路，影響耗時比較。只有依序執行太慢時才做，並依 [雙槽與持久化](LLD.md#雙槽與持久化) 驗證。
-- 第一段沿用現有的 JSON 紀錄，已有原子寫入、批次鎖與續跑狀態。需要雙槽或跨批次查詢時再改用 SQLite。
+- **不做同時執行**：理由見 [以題目與模式排程](SYSTEM_DESIGN.md#以題目與模式排程)。
+- **SQLite 暫緩**：現有 JSON 紀錄已有原子寫入、批次鎖與續跑狀態，需要跨批次查詢時再採用，設計見 [LLD](LLD.md#sqlite-持久化暫緩)。
 
 ## 驗收
 
@@ -87,4 +87,5 @@ LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked pytest -q tests/unit/test_sche
 - amd64 Runtime 重建為 `e2b745df…`，邊界檢查六項通過，無殘留容器。
 - 十五題預檢第一次擋下 `regex-chess`：官方 Dockerfile 的 `pip install chess` 沒有固定版本，`harbor lint` 因此失敗。題目使用官方已建好的映像並固定 digest，這項寫法建議不影響執行，因此把 lint 從派工前檢查移除，只留給自行轉換的題目。
 - 移除 lint 後重跑：離線測試 `138 passed`，兩個平台的邊界檢查各六項通過，Codex 十五題（三十次）預檢全部通過，耗時 31 秒，沒有送出模型請求，無殘留容器。
+- 加入評測版本與保留目錄的紀錄後再次重跑：離線測試 `139 passed`，兩個平台的邊界檢查各六項通過，Codex 十五題預檢全部通過，無殘留容器。
 - 待驗：真實批次。

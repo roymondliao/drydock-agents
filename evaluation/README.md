@@ -195,11 +195,11 @@ Host 的 uv 只安裝評測工具。Terminal-Bench 由容器內共用 Runtime �
 
 事先固定題號、選題方法與排除原因。優先挑選 CPU 可跑、不需額外付費服務、可在指定資源內完成的原題。題目若需要無法提供的權限或不相容的環境，列出受阻原因。禁止根據效果替換題目。HumanEval 與 Terminal-Bench 分開統計。
 
-## 映像與並行規劃
+## 映像與執行順序
 
 第一版採用[共用 Runtime Image 唯讀掛載](../changes/20261217_native_vs_dry_mode/SYSTEM_DESIGN.md#共用-runtime-image-mount)。Terminal-Bench 沿用原題官方映像，每對共用相同的 Task 與 Runtime digest，容器逐次重建。真實批次一次只執行一個 trial。
 
-以題目為主，按題序交替 Native／Dry 優先模式及輪替 harness 順序。本機最多兩個執行槽、兩個評測容器，另依資源降載。同一 harness 或認證來源一次一筆，其他家可動態補位。可調成單槽模式，兩種設定分開統計。每筆保存、每題彙整、每對比較。
+依題單順序執行，一次只跑一個 trial，同一題的兩個模式接連執行，先後逐題交替。不同時執行的原因見[排程設計](../changes/20261217_native_vs_dry_mode/SYSTEM_DESIGN.md#以題目與模式排程)。每次完成即保存並更新報告。
 
 ## Harbor 如何呼叫 Drydock
 
@@ -213,7 +213,7 @@ Host 的 uv 只安裝評測工具。Terminal-Bench 由容器內共用 Runtime �
 
 ## 比較與報告
 
-固定 harness 與模型版本、推理強度、權限、工作目錄初始內容、資源與逾時。記錄原生組的規則、skills、MCP、plugins 與實際可辨識的載入差異。每次全新 session，按題號交替 Native 先行與 Dry 先行，記錄實際並行負載。
+固定 harness 與模型版本、推理強度、權限、工作目錄初始內容、資源與逾時。記錄原生組的規則、skills、MCP、plugins 與實際可辨識的載入差異。每次全新 session，按題號交替 Native 先行與 Dry 先行。
 
 - 用 sandbox 內同一單調時鐘，從啟動被測命令前到程序結束、完整輸出收妥。含 Drydock 的預檢及結果處理。環境建置、登入與 verifier 另計。
 - 記錄輸入、快取讀取、未快取輸入、輸出、總 tokens。快取讀取已含於正規化後的輸入。未快取輸入為輸入減快取讀取，總量為輸入加輸出。記錄原生欄位來源。只在全新單輪時採用 session 累計值，agy 推定欄位須註明。缺值為 N/A。工具呼叫數與原生回報費用可選，不能換算成訂閱扣額。
