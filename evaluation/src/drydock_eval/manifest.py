@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 MANIFEST_SCHEMA = 2
-MANIFEST_SHA256 = "7e370e28efbe3d0eb1999a296e075eaefe4eb4689dbdc06bc59483fd646266ea"
+MANIFEST_SHA256 = "60061602c7340f6531727ee5f5c3cc06b79e72b6f14a4a488d7e59dac4dc912a"
 MANIFEST_PATH = Path(__file__).resolve().parents[2] / "manifests" / "v1.json"
 _REQUIRED_STR_FIELDS: tuple[str, ...] = (
     "task",

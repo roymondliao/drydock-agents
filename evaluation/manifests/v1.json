@@ -8,7 +8,7 @@
     },
     "humaneval": {
       "acquisition": "adapter",
-      "url": "https://github.com/openai/human-eval",
+      "url": "https://raw.githubusercontent.com/openai/human-eval/b9453e8f1865df0a0057a1383767caa400acfbcf/data/HumanEval.jsonl.gz",
       "sha256": "b796127e635a67f93fb35c04f4cb03cf06f38c8072ee7cee8833d7bee06979ef",
       "adapter_version": "1"
     }
@@ -118,51 +118,51 @@
       "suite": "humaneval",
       "ordinal": 1,
       "task": "HumanEval/0",
-      "revision": "b9453e8f1865df0a0057a1383767caa400acfbcf",
-      "source_sha256": "ecfd26113a92d2137eedc8c036cb375b15f9ca5b5f9b7d8ce8ec48af28950d34",
-      "verifier_sha256": "791458a53402434f50698418c76887cf4085c7d1a2453b4da493237c50ef96c5",
+      "revision": "sha256:a6f33c6d0d444906a0a56f9b8d54cde6e66804becbb05029a6eda0980a47e440",
+      "source_sha256": "206cd98d25406ca3974bdb8f4805e7fc5009d944157b4aef43934167c2a5b082",
+      "verifier_sha256": "98828b2f5549febc70b2b81a47893ce22e395fb12a9757ba3505d43953daa5b7",
       "platform": "linux/arm64",
-      "peak": 1
+      "peak": 2
     },
     {
       "suite": "humaneval",
       "ordinal": 2,
       "task": "HumanEval/33",
-      "revision": "b9453e8f1865df0a0057a1383767caa400acfbcf",
-      "source_sha256": "85a01490d7938475112a42e02dff787354b1fa20fda1b224183e47f5d898f263",
-      "verifier_sha256": "a3312b9a049a706dd982a490282df9a7aea24defd68a8f74f3538c76e2aaefd3",
+      "revision": "sha256:1964d7a8b9d1cc4756e6f4a688e26f0ff97e873ba7dd4d86a4a36542c991684e",
+      "source_sha256": "520bf73286e5bc7bd24be703f97559a631a0057a8482a37af7ca68d7e6dc05af",
+      "verifier_sha256": "eb38bf041aa6c9a827877ea4822d479ed776be26392b26ab01e24c2053ca25eb",
       "platform": "linux/arm64",
-      "peak": 1
+      "peak": 2
     },
     {
       "suite": "humaneval",
       "ordinal": 3,
       "task": "HumanEval/66",
-      "revision": "b9453e8f1865df0a0057a1383767caa400acfbcf",
-      "source_sha256": "180be1175fd4764c691040e57591999d0836c42f6833a8da0b1417cf616a9beb",
-      "verifier_sha256": "b4070be2953c9340eed279afea505fc164fcb3d050889fc9d712e8caa60ac39c",
+      "revision": "sha256:7c0c785fa32e1bf86d43911a5915e94e09098f020bcdfdc66baafe30d1b8c3e5",
+      "source_sha256": "884bb0a430eb550fba56e31f79f06720901db8a8f4ac9f2f31eb37d7954a3a97",
+      "verifier_sha256": "e6c84ef7c75989809ec57929f0fae345f2afb8e522e5e16d562510ea208888bd",
       "platform": "linux/arm64",
-      "peak": 1
+      "peak": 2
     },
     {
       "suite": "humaneval",
       "ordinal": 4,
       "task": "HumanEval/99",
-      "revision": "b9453e8f1865df0a0057a1383767caa400acfbcf",
-      "source_sha256": "7ebdcf45dafd01d3204573b86fc8c83b4175fcb1214fe42f498f42830fffc3a3",
-      "verifier_sha256": "335d47c0d505521cf7ab7f93901f8bdbb9f182eeccb971a0b3aaf34bd247972a",
+      "revision": "sha256:860d092b135cece7f0940be3929173f2671a376bce89d9bcfd889dcc69bb1097",
+      "source_sha256": "af6378c46b1be0ef885b6a7c63a2003ccf148ffd5a6a4132333733e7488e260a",
+      "verifier_sha256": "ded78c58a8de788571df0e90615c44f1238b6a82f1ba0bccfa1ed900e317bafa",
       "platform": "linux/arm64",
-      "peak": 1
+      "peak": 2
     },
     {
       "suite": "humaneval",
       "ordinal": 5,
       "task": "HumanEval/132",
-      "revision": "b9453e8f1865df0a0057a1383767caa400acfbcf",
-      "source_sha256": "32fd22eab9314f08d903d61ba836f6ef980cbe49a5b6bedc6ff066a48aa71944",
-      "verifier_sha256": "1c37bdaf21efd227e08840b37ce6d741eb8ebc5275e50c97fa4ba66c05139743",
+      "revision": "sha256:82462e2c80ea1c3c0cac1722c6e9613041d79e296b1a30da20322d405d2e0d9e",
+      "source_sha256": "1c9330a3d92adfa0f2a962214f949dbfc0bdf14c1f384c2471ecf7330feb0566",
+      "verifier_sha256": "eab2bf7c6cd913db2dcf42356383a8dc43604fc2551e1cfcf9fd8863d29a4a6b",
       "platform": "linux/arm64",
-      "peak": 1
+      "peak": 2
     }
   ]
 }

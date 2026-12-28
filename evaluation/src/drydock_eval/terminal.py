@@ -19,6 +19,7 @@ from .images import (
     MOUNT,
     SANDBOX,
     prepare_terminal,
+    runtime_tag,
     validate_image_ref,
     verify_task_source,
 )
@@ -450,9 +451,8 @@ async def execute(
     with attempt(
         label, fault if proof else None, None if proof else outcome, live=live
     ) as root:
-        prepared = prepare_terminal(
-            row, source, root / row["task"], task, label, wiring, hosts
-        )
+        dest = root / row["task"].replace("/", "-").lower()
+        prepared = prepare_terminal(row, source, dest, task, label, wiring, hosts)
         identity = dict(
             label=label,
             live=live,
@@ -644,19 +644,14 @@ async def smoke(
     source: Path,
     task: str,
     backend: str,
-    runtime: str,
+    runtime: str | None,
     *,
     wiring=False,
     fault=None,
     prove=False,
 ):
-    manifest = load_manifest()
-    (row,) = [
-        r
-        for r in manifest["tasks"]
-        if r["task"] == task
-        and manifest["suites"][r["suite"]]["acquisition"] == "registry"
-    ]
+    (row,) = [r for r in load_manifest()["tasks"] if r["task"] == task]
+    runtime = runtime or runtime_tag(row["platform"])
     with exclusive(row["peak"]):
         try:
             images = preflight(row, source, runtime)

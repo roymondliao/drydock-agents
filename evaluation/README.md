@@ -31,7 +31,7 @@ uv run --locked python -m drydock_eval report --campaign demo
 
 ## 無憑證 Docker 驗收
 
-從 evaluation/ 執行。Terminal-Bench 以 smoke --docker 取代舊 run --sandbox，僅啟動替身。下載、建置、TLS 探測和原題 verifier 需要網路。兩模式依題序逐一執行，分別產生新容器。每次最多有 main 和 Harbor egress sidecar。只有 image store 支援 containerd 且 Compose 支援 image mount 時才可執行。
+從 evaluation/ 執行。兩個題庫都用 `smoke --docker` 啟動替身。下載、建置、TLS 探測和原題 verifier 需要網路。兩模式依題序逐一執行，分別產生新容器。每次最多有 main 和 Harbor egress sidecar。只有 image store 支援 containerd 且 Compose 支援 image mount 時才可執行。
 
 ```sh
 export LITELLM_LOCAL_MODEL_COST_MAP=True
@@ -54,7 +54,7 @@ smoke_pair regex-log codex
 smoke_pair multi-source-data-merger agy
 ```
 
-建置使用固定 digest 的 uv，從 repo 根目錄的 uv.lock 匯出非開發相依套件並核對雜湊，再以 --no-deps 安裝 wheel。每次都執行 docker build，沿用 Docker 快取。Runtime 標籤為 `drydock-eval:<evaluation 版本>-<arch>`。`init`、`smoke`、`run` 的 `--runtime` 預設使用目前版本的 amd64 標籤，例如 `drydock-eval:0.1.0-amd64`。邊界紀錄、配對與結果使用解析後的不可變 digest。官方題目採共享 verifier，因此 lint 只忽略 shared-verifier。
+建置使用固定 digest 的 uv，從 repo 根目錄的 uv.lock 匯出非開發相依套件並核對雜湊，再以 --no-deps 安裝 wheel。每次都執行 docker build，沿用 Docker 快取。Runtime 標籤為 `drydock-eval:<evaluation 版本>-<arch>`。`init` 預設使用 amd64。`smoke` 和 `run --live` 省略 `--runtime` 時依題單平台選用目前版本的標籤。邊界紀錄、配對與結果使用解析後的不可變 digest。官方題目採共享 verifier，因此 lint 只忽略 shared-verifier。
 
 **變更 `sandbox/` 內的 Runtime 檔案後，請重新執行上方 `bash sandbox/build.sh amd64` 或對應平台的建置命令，並使用新映像。** 預檢依 `versions.json` 核對 CLI 版本，每筆結果記錄 Runtime digest。執行時不比對 repo 檔案與映像內副本的位元組。若本機缺少題目映像，依錯誤提示執行 `docker pull --platform <platform> <image>`。
 
@@ -76,11 +76,31 @@ uv run --locked python -m drydock_eval smoke --docker --boundary \
 
 依序建立獨立 Trial，涵蓋正常、可寫層外洩、Host 輸出外洩、錯誤、逾時與模擬取消。正常案例檢查 sudo、setuid、封包 mark、未列主機、偽造 SNI，以及映像、可寫層與日誌。TLS 使用 Runtime 的 certifi，以 example.com 作對照。兩個反例分別在容器 `/tmp` 與 Host trial 目錄直接寫入假值，驗證可寫層與 Host 掃描都能抓到殘留。預期每個案例印出 boundary passed，最後回傳 passed=true。
 
-全部通過才寫入被忽略的 `.eval-run/boundary/`。Runtime digest、平台、Harbor 或 Docker Engine 版本、安全設定指紋變動時須重跑。live 使用紀錄中的不可變 Runtime 引用，缺少匹配紀錄時回報 blocked:credential_isolation。通過仍須滿足訂閱與正式主機清單等條件，目前支援 Claude Code、Codex 與 agy 各自的 `polyglot-c-py` 單對測試，須經授權。
+全部通過才寫入被忽略的 `.eval-run/boundary/`。Runtime digest、平台、Harbor 或 Docker Engine 版本、安全設定指紋變動時須重跑。live 使用紀錄中的不可變 Runtime 引用，缺少匹配紀錄時回報 blocked:credential_isolation。通過仍須滿足訂閱與正式主機清單等條件，目前支援 Claude Code、Codex 與 agy 各自在題單內選一題跑一對，須經授權。
 
 預檢失敗且尚未派工時會釋放租約。派工中斷或失敗後用 `uv run --locked python -m drydock_eval smoke --docker --recover` 回收已退出程序留下的容器、sidecar 和暫存區。檢查失敗會保留租約，禁止全域 prune。
 
-舊 HumanEval 測試獨立使用 `bash sandbox/build.sh humaneval` 和 `run --sandbox --suite humaneval`，尚待 adapter 任務接入。
+## HumanEval 題目準備與驗收
+
+從 `evaluation/` 執行。先把[固定版本的壓縮檔](https://raw.githubusercontent.com/openai/human-eval/b9453e8f1865df0a0057a1383767caa400acfbcf/data/HumanEval.jsonl.gz) 存到 `.eval-run/sources/humaneval/HumanEval.jsonl.gz`。轉換器會核對 SHA-256，只產生題單內的五題並列印雜湊。輸出目錄必須尚未存在。已有相同版本的題目時可跳過轉換。
+
+```sh
+he=.eval-run/sources/humaneval
+uv run --locked python adapters/humaneval/run_adapter.py --source "$he/HumanEval.jsonl.gz" --output "$he/tasks"
+for task in "$he"/tasks/humaneval-*; do
+    uv run --locked harbor lint "$task"
+done
+docker build --platform linux/arm64 -t drydock-eval-humaneval:1 "$he/tasks/humaneval-0/environment"
+bash sandbox/build.sh arm64
+task="$he/tasks/humaneval-0"
+uv run --locked python -m drydock_eval smoke --docker --task HumanEval/0 --source "$task" --harness claude --wiring
+uv run --locked python -m drydock_eval smoke --docker --task HumanEval/0 --source "$task" --harness claude
+uv run --locked python -m drydock_eval smoke --docker --task HumanEval/0 --source "$task" --boundary
+```
+
+五題共用題目映像。建置內容只有 `environment/`。Harbor 在 agent 清理後才放入測試，並在同一容器評分，所以範本只略過 `shared-verifier` 檢查。參考解只供容器內的 oracle 使用。禁止在主機執行模型答案。
+
+答案須為 `/app/completion.py`，以 UTF-8 原樣接在 prompt 後，最多 1 MiB。評分程序以非 root 身分執行，限時 10 秒。缺檔、連結、格式錯誤、答錯、提前退出或逾時得 0，評分器故障則不寫分數。arm64 邊界檢查六項通過並取得授權後，可在下方單對指令使用 `--suite humaneval --task HumanEval/0 --source "$task"`。
 
 ## 評測專用認證
 
@@ -163,7 +183,7 @@ Host 的 uv 只安裝評測工具。Terminal-Bench 由容器內共用 Runtime �
 1. 每題每種模式從相同乾淨映像啟動獨立環境。安裝兩組共用的原生 CLI、Drydock 和計時器，記錄版本。原題環境無法安全安裝工具時先列為不相容。
 2. 在 agent 身分下執行。Native 直接使用各家非互動介面，Dry 透過既有 dry-worker start，指定 backend、JSON 輸出及容器內的任務根目錄作為 --worktree。原題內容透過 stdin 或資料檔送入，不拼接 shell。兩組收到相同的任務路徑與交付要求，保留工具本身的封裝差異。
 3. --worktree 授予存取，不會切換 Drydock 的起始 cwd。驗證兩組都能讀取原題、在指定路徑寫入產物、執行必要命令並由 verifier 取得產物。不可只讀取乾淨副本就當作完成，不能把參考解或驗證腳本交給 agent。
-4. 程序退出後收集計時、退出碼及標準化用量，將必要數值交給 Harbor 的 AgentContext 和本地報告。執行原生 verifier，獨立記錄分數與驗證時間。HumanEval 可先獨立跑同一對啟動器，使用原題評分，不需另造終端題。
+4. 程序退出後收集計時、退出碼及標準化用量，將必要數值交給 Harbor 的 AgentContext 和本地報告。執行原生 verifier，獨立記錄分數與驗證時間。HumanEval 和 Terminal-Bench 都透過 Harbor Trial 執行。
 5. 首次只選一題一家，兩模式依序執行，只用訂閱登入。若要沿用於雙槽報告，保留雙槽上限並記錄實際無重疊。禁止掛載整個主機家目錄或複製日常憑證到映像和日誌。若某家登入無法隔離、會自動改走付費 API，或必須放寬工具權限，停止該組並記錄原因。
 
 ## 比較與報告

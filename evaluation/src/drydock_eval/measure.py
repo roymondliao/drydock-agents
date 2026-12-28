@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 SCHEMA_VERSION = 1
-RUN_KINDS = frozenset({"fixture", "sandbox", "live"})
+RUN_KINDS = frozenset({"fixture", "live"})
 MODES = frozenset({"native", "dry"})
 HARNESSES = frozenset({"claude", "codex", "agy"})
 QUALIFYING_OUTCOMES = frozenset(

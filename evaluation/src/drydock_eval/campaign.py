@@ -1,4 +1,4 @@
-"""Execute a frozen selection. Live execution is restricted to one Claude pair."""
+"""Execute a frozen selection. Live execution is restricted to one pair."""
 
 import asyncio
 from collections import defaultdict
@@ -19,7 +19,7 @@ def stamp():
 
 async def run_selected(args) -> int:
     store = CampaignStore(args.results_dir, args.campaign)
-    kind = "sandbox" if args.sandbox else "live" if args.live else "fixture"
+    kind = "live" if args.live else "fixture"
     m = load_manifest()
     all_trials = expand(m, args.campaign)
     rows = {(r["suite"], r["task"]): r for r in m["tasks"]}
@@ -40,15 +40,6 @@ async def run_selected(args) -> int:
             raise StoreError("Unknown pair")
     elif args.mode or (not args.all_selected and len(selected) != 2):
         raise StoreError("Select one pair or --all-selected")
-    if kind == "sandbox" and (
-        not args.source or len({t.pair_id for t in selected}) != 1
-    ):
-        raise StoreError("Sandbox requires a single pair and --source")
-    if (
-        kind == "sandbox"
-        and m["suites"][selected[0].suite]["acquisition"] == "registry"
-    ):
-        raise StoreError("Use smoke --docker with a pinned runtime")
     with store.write_lock():
         if store.exists() != bool(args.resume or args.rerun):
             raise StoreError("Use --resume only for an existing campaign")
@@ -83,32 +74,16 @@ async def run_selected(args) -> int:
                 states[key] = "unknown"
         store.save_plan(plan)
         pinned = dict(prev.pairs) if prev else {}
-        digests = {}
-        if kind == "sandbox":
-            from .terminal import docker
-
-            first = selected[0]
-            if first.harness == "claude":
-                from .humaneval import load_problem
-
-                digests[first.suite] = docker(
-                    "image", "inspect", "--format", "{{.Id}}", "drydock-eval:human-v1"
-                )
-                load_problem(args.source, m, rows[first.suite, first.task])
         order = sum(len(v) for v in history.values())
         status = 0
         active: set[str] = set()
         overlaps = defaultdict(set)
 
         async def execute(t: TrialSpec):
-            nonlocal order, status
+            nonlocal order
             key = trial_key(t)
             row = rows[t.suite, t.task]
-            if kind == "sandbox" and t.harness != "claude":
-                states[key] = "blocked"
-                status = 3
-                return ExecResult("blocked", reason="unsupported_image")
-            digest = digests.get(t.suite, "fixture:local")
+            digest = "fixture:local"
             fp = compute_fingerprint(
                 dict(
                     manifest=MANIFEST_SHA256,
@@ -152,23 +127,15 @@ async def run_selected(args) -> int:
                 overlaps[other].add(key)
             active.add(key)
             try:
-                data: dict
-                if kind == "sandbox":
-                    from .capacity import exclusive
-                    from .humaneval import execute as human
-
-                    with exclusive(row["peak"]):
-                        data = human(args.source, row, t.mode, digest)
-                else:
-                    await asyncio.sleep(0)
-                    data = dict(
-                        reward=1,
-                        input=16,
-                        cached=3,
-                        output=7,
-                        container_id=f"fixture-{seq}",
-                        elapsed_ns=1_000_000_000,
-                    )
+                await asyncio.sleep(0)
+                data: dict = dict(
+                    reward=1,
+                    input=16,
+                    cached=3,
+                    output=7,
+                    container_id=f"fixture-{seq}",
+                    elapsed_ns=1_000_000_000,
+                )
                 passed = data["reward"] == 1
                 outcome = "passed" if passed else "failed_verification"
                 r = TrialResult(

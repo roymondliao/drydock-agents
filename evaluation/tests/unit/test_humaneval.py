@@ -1,117 +1,129 @@
+import asyncio
+from contextlib import nullcontext
 import gzip
+import hashlib
 import json
-from pathlib import Path
+import runpy
 import subprocess
-import tempfile
-import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock
 
-from drydock_eval import humaneval
+import pytest
+
+from adapters.humaneval.adapter import convert
+from drydock_eval import terminal
+from drydock_eval.images import runtime_tag
+from drydock_eval.manifest import load_manifest
+
+PROBLEM = {
+    "task_id": "HumanEval/0",
+    "prompt": "def f():\n    # '\"\\\n",
+    "canonical_solution": "    return 'a\\\\b'\n",
+    "test": "\n\ndef check(candidate):\n    assert candidate() == 'a\\\\b'\n",
+    "entry_point": "f",
+}
 
 
-class HumanEvalTests(unittest.TestCase):
-    def test_load_problem_and_checksums(self) -> None:
-        rec = {
-            "task_id": "HumanEval/0",
-            "prompt": "def add(a, b):\n",
-            "entry_point": "add",
-            "test": "def check(fn):\n    assert fn(1, 2) == 3\n",
-            "canonical_solution": "    return a + b\n",
-        }
-        raw = (json.dumps(rec) + "\n").encode("utf-8")
-        with tempfile.TemporaryDirectory() as tmp:
-            gz = Path(tmp) / "HumanEval.jsonl.gz"
-            gz.write_bytes(gzip.compress(raw))
-            digest = humaneval._sha256(gz.read_bytes())
-            manifest = {"suites": {"humaneval": {"sha256": digest}}}
-            row = {
-                "suite": "humaneval",
-                "task": "HumanEval/0",
-                "source_sha256": humaneval._sha256(raw),
-                "verifier_sha256": humaneval._sha256(rec["test"].encode("utf-8")),
-                "cpus": 1,
-                "memory_mb": 512,
-                "platform": "linux/arm64",
-            }
-            prob = humaneval.load_problem(gz, manifest, row)
-            self.assertEqual(
-                (prob.task_id, prob.entry_point, prob.memory_mb),
-                ("HumanEval/0", "add", 512),
-            )
-            self.assertFalse(hasattr(prob, "canonical_solution"))
-            for bad_m, bad_r in (
-                ({"suites": {"humaneval": {"sha256": "0" * 64}}}, row),
-                (manifest, {**row, "source_sha256": "0" * 64}),
-                (manifest, {**row, "verifier_sha256": "0" * 64}),
-            ):
-                with self.assertRaises(ValueError):
-                    humaneval.load_problem(gz, bad_m, bad_r)
+@pytest.fixture
+def source(tmp_path):
+    path = tmp_path / "data.gz"
+    path.write_bytes(gzip.compress(json.dumps(PROBLEM).encode() + b"\n"))
+    manifest = load_manifest()
+    manifest["tasks"] = manifest["tasks"][-5:-4]
+    manifest["suites"]["humaneval"]["sha256"] = hashlib.sha256(
+        path.read_bytes()
+    ).hexdigest()
+    return path, manifest
 
-    def test_read_completion_rules(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            work, outside = Path(tmp) / "work", Path(tmp) / "outside.py"
-            work.mkdir()
-            outside.write_bytes(b"    return 0\n")
-            with self.assertRaises(FileNotFoundError):
-                humaneval.read_completion(work)
-            for payload in (
-                b"    return a + b\n",
-                b"    return (\n",
-                b"```python\n    return 1\n```\n",
-                b"import os; os.abort()\n",
-            ):
-                (work / "completion.py").write_bytes(payload)
-                self.assertEqual(humaneval.read_completion(work), payload)
-            with self.assertRaises(ValueError):
-                humaneval.read_completion(work, max_bytes=4)
-            (work / "completion.py").unlink()
-            (work / "completion.py").symlink_to(outside)
-            with self.assertRaises(ValueError):
-                humaneval.read_completion(work)
 
-    def test_verify_pass_fail_timeout_infra(self) -> None:
-        prob = humaneval.Problem(
-            "HumanEval/0",
-            "def f():\n",
-            "f",
-            "def check(c): assert c() == 1\n",
-            1,
-            2048,
-            "linux/arm64",
-        )
-        digest = "python@sha256:" + "a" * 64
-        with patch("drydock_eval.humaneval.subprocess.run") as run:
-            run.return_value = subprocess.CompletedProcess([], 0, b"", b"")
-            res = humaneval.verify(prob, b"    return 1\n", digest, 10)
-            self.assertEqual(
-                (res.passed, res.status, res.timeout_source, res.cleaned),
-                (True, "passed", None, True),
-            )
-            cmd = run.call_args.args[0]
-            self.assertTrue(
-                {
-                    "--rm",
-                    "--network",
-                    "none",
-                    "--memory",
-                    "--cpus",
-                    "--read-only",
-                    digest,
-                }.issubset(cmd)
-            )
-            self.assertIn(b"    return 1\n", run.call_args.kwargs["input"])
-            for rc, expected in ((1, "failed"), (125, "infra_error")):
-                run.return_value = subprocess.CompletedProcess([], rc, b"", b"err")
-                self.assertEqual(
-                    humaneval.verify(prob, b"```python\n", digest, 10).status, expected
-                )
-            run.side_effect = [
-                subprocess.TimeoutExpired(cmd, 10),
-                subprocess.CompletedProcess([], 0, "", ""),
-            ]
-            tres = humaneval.verify(prob, b"    while True: pass\n", digest, 10)
-            self.assertEqual(
-                (tres.passed, tres.status, tres.timeout_source, tres.cleaned),
-                (False, "timeout", "verifier", True),
-            )
-            self.assertEqual(run.call_args_list[-1].args[0][:3], ["docker", "rm", "-f"])
+@pytest.fixture
+def task(tmp_path, source):
+    path, manifest = source
+    convert(path, tmp_path / "tasks", manifest)
+    return tmp_path / "tasks/humaneval-0"
+
+
+def test_convert(source, tmp_path):
+    path, manifest = source
+    root = tmp_path / "first"
+    hashes = convert(path, root, manifest)
+    assert hashes == convert(path, tmp_path / "second", manifest)
+    assert list(hashes) == ["HumanEval/0"]
+    task = root / "humaneval-0"
+    for item in task.rglob("*"):
+        mode = 0o755 if item.is_dir() or item.suffix == ".sh" else 0o644
+        assert item.stat().st_mode & 0o777 == mode
+    instruction = (task / "instruction.md").read_bytes()
+    assert instruction.endswith(PROBLEM["prompt"].encode())
+    assert PROBLEM["test"].encode() not in instruction
+    assert PROBLEM["canonical_solution"].encode() not in instruction
+    assert (task / "tests/prompt.txt").read_bytes() == PROBLEM["prompt"].encode()
+    assert (task / "tests/test.txt").read_bytes() == PROBLEM["test"].encode()
+    oracle = (task / "solution/solve.sh").read_bytes()
+    assert PROBLEM["canonical_solution"].encode() in oracle
+    with pytest.raises(FileExistsError):
+        convert(path, root, manifest)
+    manifest["tasks"][0]["task"] = "HumanEval/999"
+    with pytest.raises(ValueError, match="missing task"):
+        convert(path, tmp_path / "missing", manifest)
+    path.write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="SHA-256"):
+        convert(path, tmp_path / "invalid", manifest)
+
+
+@pytest.mark.parametrize(
+    ("answer", "reward"),
+    [
+        (PROBLEM["canonical_solution"].encode(), 1),
+        (b"    return None", 0),
+        (b"    return (", 0),
+        (b"```python\n    return None\n```", 0),
+        (b"    import sys; sys.exit(0)", 0),
+        (b"    import os; os._exit(0)", 0),
+        (b"    while True: pass", 0),
+        (b"\xff", 0),
+        (None, 0),
+    ],
+)
+def test_score(task, answer, reward, monkeypatch):
+    score = runpy.run_path(str(task / "tests/score.py"))["score"]
+    completion = task / "completion.py"
+    if answer is not None:
+        completion.write_bytes(answer)
+    if answer == b"    while True: pass":
+        run = subprocess.run
+
+        def short_timeout(*args, **kwargs):
+            assert kwargs["timeout"] == 10
+            kwargs["timeout"] = 0.2
+            return run(*args, **kwargs)
+
+        monkeypatch.setattr(subprocess, "run", short_timeout)
+    assert score(completion) == reward
+
+
+def test_invalid_files_and_broken_scorer(task):
+    score = runpy.run_path(str(task / "tests/score.py"))["score"]
+    assert score(task) == 0
+    valid = task / "valid"
+    valid.write_bytes(PROBLEM["canonical_solution"].encode())
+    link = task / "link"
+    link.symlink_to(valid)
+    assert score(link) == 0
+    large = task / "large"
+    large.write_bytes(valid.read_bytes() + b" " * 2**20)
+    assert score(large) == 0
+    (task / "tests/test.txt").unlink()
+    with pytest.raises(FileNotFoundError):
+        score(valid)
+
+
+def test_smoke_platform(task, monkeypatch):
+    preflight = Mock(return_value=("image", "runtime"))
+    monkeypatch.setattr(terminal, "exclusive", lambda peak: nullcontext())
+    monkeypatch.setattr(terminal, "preflight", preflight)
+    monkeypatch.setattr(terminal, "check_tools", Mock())
+    execute = AsyncMock(side_effect=[{"container_id": "a"}, {"container_id": "b"}])
+    monkeypatch.setattr(terminal, "execute", execute)
+    asyncio.run(terminal.smoke(task, "HumanEval/0", "claude", None))
+    assert preflight.call_args.args[2] == runtime_tag("linux/arm64")
+    assert execute.await_count == 2

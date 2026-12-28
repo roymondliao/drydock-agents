@@ -79,15 +79,15 @@ class ClaudeTest(unittest.TestCase):
         self.login.mkdir(mode=0o700)
         (self.login / ".credentials.json").write_bytes(b"fake-secret")
 
-    def invoke(self, *flags):
+    def invoke(self, *flags, suite="terminal-bench-2.1", task="polyglot-c-py"):
         return main(
             [
                 "run",
                 "--live",
                 "--suite",
-                "terminal-bench-2.1",
+                suite,
                 "--task",
-                "polyglot-c-py",
+                task,
                 "--harness",
                 "claude",
                 "--source",
@@ -644,11 +644,24 @@ class ClaudeTest(unittest.TestCase):
             check=True,
         )
 
+    def test_humaneval_live_pair(self):
+        self.prepare()
+        self.execute.side_effect = [
+            dict(container_id=mode, elapsed_ns=100, reward=1)
+            for mode in ("native", "dry")
+        ]
+        result = self.invoke(suite="humaneval", task="HumanEval/0")
+        self.assertEqual(result, 0)
+        self.resolve.assert_called_once_with(runtime_tag("linux/arm64"), "linux/arm64")
+        self.assertEqual(self.execute.await_count, 2)
+        self.assertIn("HumanEval/0", self.store.report_path.read_text())
+
     def test_tags(self):
         for args in (
-            ["init", "--harness", "claude"],
             ["smoke", "--docker", "--boundary"],
             ["run", "--live", "--campaign", "pair"],
         ):
-            self.assertEqual(_build_parser().parse_args(args).runtime, runtime_tag())
+            self.assertIsNone(_build_parser().parse_args(args).runtime)
+        init = _build_parser().parse_args(["init", "--harness", "claude"])
+        self.assertEqual(init.runtime, runtime_tag())
         self.assertEqual(runtime_tag("linux/arm64"), "drydock-eval:0.1.0-arm64")

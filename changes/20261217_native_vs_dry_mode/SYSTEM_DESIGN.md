@@ -46,7 +46,7 @@ flowchart TD
 [Harbor Task](https://docs.harborframework.com/tasks/overview) 是執行器的輸入，也是 Harbor 統一題庫的方式：每題一個目錄，含 `task.toml`、`instruction.md`、`environment/`、`tests/` 與 `solution/`。Dataset 是以 `org/name` 加內容 digest 固定的一組 task。外部題庫由 adapter 一次轉成 task 目錄。evaluation 沿用這套格式與工具，不另建 dataset 管理命令。題單可分頁，排程與報告不假設固定題數。
 
 - **Terminal-Bench** 以 `harbor download terminal-bench/terminal-bench-2-1@5` 取得，核對各題 digest 與題單一致。沿用官方指令、工作目錄、使用者、服務、資源限制與 verifier。將原映像引用解析並固定到相同內容的 digest。缺少預建映像時依官方規格建置並核對結果，不添加評測工具層。
-- **HumanEval** 依 [Harbor Adapters](https://github.com/harbor-framework/adapters) 的目錄慣例撰寫 adapter（`adapter.py`、`run_adapter.py`、`templates/`），範本參考 HumanEval 風格的 [evoeval](https://github.com/harbor-framework/adapters/tree/main/src/evoeval)。Harbor 沒有原版 HumanEval adapter。產生的 `instruction.md` 含原 prompt 與固定交付指示，`solution/solve.sh` 放原參考解，只供 oracle 驗收。與 evoeval 唯一刻意的差異是 [Separate Verifier](https://docs.harborframework.com/tasks/separate-verifier)：evoeval 在 Agent 容器內跑測試，這裡只傳遞 `/app/completion.py` 到不含 Runtime 與登入資料的 verifier，原始測試、entry point 與評分腳本只在 verifier 端。報告標註為代理操作下的子集，不能視為官方完整 pass@1。
+- **HumanEval** 依 [Harbor Adapters](https://github.com/harbor-framework/adapters) 的目錄慣例撰寫 adapter（`adapter.py`、`run_adapter.py`、`templates/`），範本參考 HumanEval 風格的 [evoeval](https://github.com/harbor-framework/adapters/tree/main/src/evoeval)。Harbor 沒有原版 HumanEval adapter。產生的 `instruction.md` 含原 prompt 與固定交付指示，`solution/solve.sh` 放原參考解，只供 oracle 驗收。與 evoeval 相同，在 Agent 容器內跑測試：agent 程序與登入資料先清除，Harbor 才放入測試。評分腳本以非 root 子程序執行原樣的 `/app/completion.py`，確認測試跑到最後才給分，細節見 [TASK-008](TASK-008-humaneval.md)。報告標註為代理操作下的子集，不能視為官方完整 pass@1。
 - **新題庫** 優先沿用原生 Harbor 格式，否則依 Harbor Adapters 的做法轉換。若無法保留原題測試或隔離限制，標為受阻。
 - **檢查**：Terminal-Bench 與 adapter 產物都以 `harbor lint` 檢查格式，再由 evaluation 核對 digest 與題單一致。不一致時停止，不自動更新題單。
 
@@ -144,8 +144,7 @@ HumanEval 共用兩種啟動策略，每題只取一份 completion，預先固�
 
 | 容器 | 名稱 |
 | --- | --- |
-| Terminal-Bench trial | `drydock-eval-<32 碼 ID>__env-main-1`，網路代理為 `…__env-harbor-docker-egress-control-sidecar-1`；`__env` 之後由 Harbor 命名 |
-| HumanEval | `drydock-eval-humaneval-agent-<ID>`、`drydock-eval-humaneval-verify-<ID>` |
+| 題目 trial（兩個題庫相同） | `drydock-eval-<32 碼 ID>__env-main-1`，網路代理為 `…__env-harbor-docker-egress-control-sidecar-1`；`__env` 之後由 Harbor 命名 |
 | `init` 登入與 `--check` | `drydock-eval-login-<harness>-<ID>`、`drydock-eval-check-<harness>-<ID>` |
 
 Native 與 Dry 是不同 trial、不同容器，各自只建立該模式的目錄。以下路徑都在容器內，`/home/agent` 是容器內 agent 帳號的家目錄。以 Codex 為例，Native 用原生預設的 `/home/agent/.codex/`，Dry 用 `/home/agent/.drydock-agents/codex/`，由 Drydock 設定 `CODEX_HOME`。Claude Code 與 agy 依各自的原生位置與 [profiles.py](../../src/drydock_agents/core/profiles.py) 的對應目錄，細節在 TASK-004（Claude Code）、TASK-006（agy）實測。兩邊設定由同一份範本產生，登入資料從同一個唯讀來源複製。

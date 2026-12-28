@@ -34,7 +34,7 @@ def _build_parser() -> argparse.ArgumentParser:
     action.add_argument("--fault", choices=("error", "timeout"))
     smoke.add_argument("--task")
     smoke.add_argument("--source", type=Path)
-    smoke.add_argument("--runtime", default=runtime_tag())
+    smoke.add_argument("--runtime")
     smoke.add_argument("--harness", choices=("claude", "codex", "agy"))
 
     doctor = subparsers.add_parser(
@@ -42,7 +42,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     doctor.add_argument("--harness", required=True, choices=("claude", "codex", "agy"))
     run_p = subparsers.add_parser("run", help="Run an evaluation campaign")
-    run_p.add_argument("--runtime", default=runtime_tag())
+    run_p.add_argument("--runtime")
     run_p.add_argument("--model", help="Model for both modes (required for --live)")
     run_p.add_argument("--effort", help="Effort for both modes (live only)")
     run_p.add_argument("--campaign", required=True)
@@ -58,7 +58,6 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--mode", choices=("native", "dry"))
     mode_group = run_p.add_mutually_exclusive_group(required=True)
     mode_group.add_argument("--fixture", action="store_true")
-    mode_group.add_argument("--sandbox", action="store_true")
     mode_group.add_argument("--live", action="store_true")
 
     plan = subparsers.add_parser(
@@ -100,7 +99,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 0
             if args.boundary:
                 args.harness = args.harness or "claude"
-            if not all((args.source, args.task, args.harness, args.runtime)):
+            if not all((args.source, args.task, args.harness)):
                 return 2
             pair = asyncio.run(
                 smoke(

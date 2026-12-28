@@ -14,7 +14,7 @@ from time import monotonic_ns
 from . import proof, terminal
 from .doctor import load_backend
 from .campaign import stamp
-from .images import SANDBOX
+from .images import SANDBOX, runtime_tag
 from .login import _login_dir, PORTABLE
 from .manifest import MANIFEST_SHA256
 from .measure import TrialResult, Usage, compute_fingerprint
@@ -235,8 +235,8 @@ def offline_checks():
 async def run_pair(args, store, manifest, selected, rows):
     if (
         args.harness not in ("claude", "codex", "agy")
-        or args.task != "polyglot-c-py"
-        or manifest["suites"][args.suite]["acquisition"] != "registry"
+        or len(selected) != 2
+        or not args.task
         or (
             args.all_selected
             or args.resume
@@ -248,7 +248,7 @@ async def run_pair(args, store, manifest, selected, rows):
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", args.model)
         )
     ):
-        raise StoreError("Specify one polyglot-c-py pair, --source and --model")
+        raise StoreError("Specify one task pair, --source and --model")
     row = rows[args.suite, args.task]
     platform = row["platform"]
     states = {}
@@ -284,7 +284,7 @@ async def run_pair(args, store, manifest, selected, rows):
         except Blocked as error:
             return blocked(str(error))
         try:
-            runtime = terminal.resolve(args.runtime, platform)
+            runtime = terminal.resolve(args.runtime or runtime_tag(platform), platform)
             proof.require_record(runtime, platform)
         except Exception:
             return blocked(proof.BLOCKED)

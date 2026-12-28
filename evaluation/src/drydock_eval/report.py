@@ -260,8 +260,6 @@ def render_campaign_report(snapshot: CampaignSnapshot) -> str:
             lines.append(
                 "Isolation / live gate blocked: " + snapshot.plan["blocked_reason"]
             )
-        if snapshot.run_kind == "sandbox":
-            lines.append("Synthetic CLI. No model or subscription results.")
     for group in summaries:
         lines.extend(
             [
