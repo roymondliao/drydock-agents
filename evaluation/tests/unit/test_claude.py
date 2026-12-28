@@ -55,7 +55,7 @@ class ClaudeTest(unittest.TestCase):
         )
         self.record = self.enterContext(patch.object(live.proof, "require_record"))
         self.enterContext(
-            patch.object(terminal, "exclusive", return_value=nullcontext())
+            patch.object(live.capacity, "shared", return_value=nullcontext())
         )
         self.enterContext(
             patch.object(terminal, "preflight", return_value=("task", REF))

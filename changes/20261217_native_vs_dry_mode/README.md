@@ -44,7 +44,7 @@ Drydock 透過專用 profile 和各家 harness 的啟動設定減少不必要的
 
 - **共用工具**。保留每題原始環境。按平台與相依性準備一份含 Claude Code、Codex、agy、Drydock、Python 和計時工具的 Runtime Image。每個 Agent 容器將它唯讀掛載至 `/opt/drydock-eval`。同一配對須核對題目與 Runtime 兩個 digest，各自建立全新容器、工作區與 session。
 - **統一題庫介面**。Terminal-Bench 沿用 Harbor Task。HumanEval 按需轉換並保留原測試與單份 completion 規則。新增題庫共用同一個 Harbor Trial 執行器。15 題是 v1 樣本，題數、配對數與報告分組均由題單決定。
-- **依序執行**。一次只跑一個 trial，同一題的 Native 與 Dry 接連執行，先後逐題交替。同一家的兩個模式共用一份登入，更新後舊的 token 會失效，不能同時使用。不同家同時執行會互搶 CPU 與網路，影響耗時比較，因此也不採用。
+- **排程**。同一批一次只跑一個 trial，同一題的 Native 與 Dry 接連執行，先後逐題交替。同一家的兩個模式共用一份登入，更新後舊的 token 會失效，不能同時使用。不同家可以各開一批同時執行，全機最多兩個 trial，並在每筆結果記錄當時同時執行的 harness。
 - **恢復**。每次完成即保存進度與原始量測。Ctrl+C 停止新派工，等當次驗收與清理完成後結束。續跑不重送可能已消耗額度的試次。
 
 詳見[映像管理](SYSTEM_DESIGN.md#共用-runtime-image-mount)、[排程](SYSTEM_DESIGN.md#以題目與模式排程)及[驗證紀錄](VALIDATION.md#runtime-掛載驗證)。
@@ -93,4 +93,4 @@ Native 使用可重建的評測設定，Dry 使用其專用 profile。記錄兩�
 | E7 | 中斷後不重複執行完成項目。重跑另存紀錄，設定變更不會混入舊配對。 |
 | E8 | 每家、每個題庫都列出結果或受阻項目、實際執行數與限制。受阻項目不標為通過，未完成的配對不產生節省率。 |
 | E9 | 同一配對的 Task 和 Runtime digest 各自一致，容器 ID 不同。核對唯讀 image mount、平台、版本及原題語意。缺少支援或掛載錯誤時不啟動模型。 |
-| E10 | 一次只執行一個 trial。跨程序、限流與中斷時不會同時派工或重送。 |
+| E10 | 同一家一次只執行一個 trial，不同家同時執行時全機最多兩個。跨程序、限流與中斷時不超額、不重送，重疊有紀錄。 |

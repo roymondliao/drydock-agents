@@ -19,6 +19,7 @@
 | [TASK-005](TASK-005-codex.md) | TASK-011 | S2：Codex 接上同一條路徑，報告新增一列 | E3、E4、E5 |
 | [TASK-006](TASK-006-agy.md) | TASK-011 | S3：agy 接上同一條路徑，或記錄登入不可攜的受阻原因 | E3、E4、E5 |
 | [TASK-007](TASK-007-schedule.md) | TASK-011 | S4：依序跑完整題單、中斷續跑、額度用完時停止，部分報告可重建；SQLite 暫緩 | E7、E10 |
+| [TASK-012](TASK-012-parallel-harnesses.md) | TASK-007 | 不同 harness 的批次可同時執行，全機最多兩個 trial，並記錄重疊 | E10 |
 | [TASK-008](TASK-008-humaneval.md) | TASK-011 | S5：HumanEval adapter 接上同一條路徑，報告新增題庫分組 | E3、E9 |
 | [TASK-009](TASK-009-report.md) | TASK-007、TASK-008 | S6：完整 45 對與六組比較、驗收清單 | E5、E6、E7、E8、E10 |
 

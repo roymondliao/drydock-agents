@@ -168,7 +168,8 @@ def batch(tmp_path, monkeypatch):
     folder = live._login_dir(False)
     assert folder
     (folder / ".credentials.json").write_bytes(b"fake-batch-credential")
-    monkeypatch.setattr(terminal, "exclusive", lambda peak: nullcontext())
+    monkeypatch.setattr(live.capacity, "shared", lambda peak, harness: nullcontext())
+    monkeypatch.setattr(live.capacity, "neighbours", lambda harness: set())
     monkeypatch.setattr(live.proof, "require_record", Mock())
     monkeypatch.setattr(terminal, "resolve", Mock(side_effect=lambda tag, arch: tag))
     monkeypatch.setattr(
@@ -203,6 +204,20 @@ def batch(tmp_path, monkeypatch):
         )
 
     return run, store
+
+
+def test_overlap_recorded(batch, monkeypatch):
+    run, store = batch
+    # Another batch is seen before the first trial and after the second one.
+    seen = iter([{"codex"}, set(), set(), {"agy"}])
+    monkeypatch.setattr(
+        live.capacity, "neighbours", lambda harness: set(next(seen, set()))
+    )
+    assert run() == 0
+    results = sorted(store.load_snapshot().results, key=lambda r: r.order)
+    assert [r.overlaps for r in results[:3]] == [["codex"], ["agy"], []]
+    report = store.report_path.read_text()
+    assert report.count("overlap=codex") == report.count("overlap=agy") == 1
 
 
 def test_live_batch(batch):

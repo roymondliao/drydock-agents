@@ -345,6 +345,9 @@ def render_campaign_report(snapshot: CampaignSnapshot) -> str:
                         _fmt_num(_extract_metric(result, "elapsed_s")) + "s",
                         counts,
                         u.missing_reason,
+                        result.run_kind == "live"
+                        and result.overlaps
+                        and "overlap=" + ",".join(result.overlaps),
                     ],
                 )
             )

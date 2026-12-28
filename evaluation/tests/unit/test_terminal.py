@@ -54,7 +54,12 @@ class TerminalChecks(unittest.TestCase):
         ):
             self.fail("dispatched")
         self.docker.assert_called_once_with(
-            "ps", "-aq", "--filter", "label=drydock.smoke"
+            "ps",
+            "-a",
+            "--filter",
+            "label=drydock.smoke",
+            "--format",
+            '{{.Label "drydock.smoke"}}',
         )
         self.assertFalse(list((self.root / "leases").glob("*.json")))
 
@@ -306,6 +311,47 @@ class TerminalChecks(unittest.TestCase):
             raise asyncio.CancelledError
         with self.assertRaises(RuntimeError), capacity.exclusive(1):
             self.fail()
+
+    def test_harnesses_share_two_slots(self):
+        def refused(context):
+            with self.assertRaises(RuntimeError), context:
+                self.fail("reserved")
+
+        with capacity.shared(1, "codex"):
+            self.assertEqual(capacity.neighbours("codex"), set())
+            refused(capacity.shared(1, "codex"))
+            refused(capacity.shared(2, "claude"))
+            refused(capacity.exclusive(1))
+            label = "drydock-eval-" + uuid4().hex
+            self.docker.return_value = label
+            refused(capacity.shared(1, "claude"))  # Not from this checkout.
+            (self.root / "trials" / label).mkdir(parents=True)
+            with capacity.shared(1, "claude"):
+                self.assertEqual(capacity.neighbours("codex"), {"claude"})
+                refused(capacity.shared(1, "agy"))
+            self.assertEqual(capacity.neighbours("codex"), set())
+        refused(capacity.shared(1, "claude"))  # Left over: no lease covers it.
+        self.docker.return_value = ""
+        with capacity.exclusive(1):
+            refused(capacity.shared(1, "codex"))
+
+    def test_recovery_waits_for_the_other_batch(self):
+        with self.assertRaises(RuntimeError), capacity.shared(1, "codex"):
+            raise RuntimeError
+        (lease,) = (self.root / "leases").glob("*.json")
+        dead = json.loads(lease.read_text())
+        dead["owner"] = 0x7FFFFFFF
+        lease.write_text(json.dumps(dead))
+        attempt = self.root / "trials" / ("drydock-eval-" + uuid4().hex)
+        attempt.mkdir(parents=True)
+        with capacity.shared(1, "claude"):
+            with self.assertRaisesRegex(RuntimeError, "owner still alive"):
+                capacity.recover_smoke(self.fail)
+        cleaned = []
+        with patch.object(capacity.os, "kill", side_effect=ProcessLookupError):
+            capacity.recover_smoke(cleaned.append)
+        self.assertEqual(cleaned, [attempt])
+        self.assertFalse(list((self.root / "leases").glob("*.json")))
 
     def test_residue(self):
         value = terminal.marker(uuid4().hex)

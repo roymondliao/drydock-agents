@@ -82,14 +82,15 @@ flowchart TD
 
 ## 以題目與模式排程
 
-**一次只執行一個 trial。** 依題單順序逐題執行，同一題的兩個模式接連執行，奇數題 Native 優先，偶數題 Dry 優先。篩選或續跑保留原序號。
+**同一批一次只執行一個 trial。** 依題單順序逐題執行，同一題的兩個模式接連執行，奇數題 Native 優先，偶數題 Dry 優先。篩選或續跑保留原序號。
 
-不同時執行的原因：
+能否同時執行：
 
-- **同一家**：兩個模式共用一份登入。harness 更新登入後，舊的 refresh token 會失效，同時執行會讓其中一方的登入失效。
-- **不同家**：同時執行會互搶 CPU、記憶體與網路，測到的時間差可能來自互搶，而不是模式本身。
+- **同一家不行**：兩個模式共用一份登入。harness 更新登入後，舊的 refresh token 會失效，同時執行會讓其中一方的登入失效。
+- **不同家可以，全機最多兩個 trial**：各家登入互相獨立。選定的題目每題限制 1 CPU、2 GB。各開一個 `run --live` 程序，不另設排程器。
+- **耗時仍可能受影響**：兩個 trial 共用主機 CPU 與網路。每筆結果的 `overlaps` 記錄該 trial 開始與結束時，持有租約的其他 harness，報告標示 `overlap=<harness>`。比較耗時時，單獨執行與同時執行的結果要分開看。只在兩個時間點取樣，另一批若在一個 trial 中途開始並結束，不會留下紀錄。
 
-每個 trial 含 agent 容器與網路 sidecar。整批持有本機租約，其他批次或殘留容器存在時不派工。計時期間不安排會干擾量測的建置。額度用完或登入失效時保留已送出的結果並停止，之後續跑。
+每個 trial 含 agent 容器與網路 sidecar。整批持有本機租約：live 批次占一個名額，替身檢查與邊界檢查占滿兩個，因此不會與 live 同時執行。取得租約前，查詢帶 evaluation 標籤的容器，有任何不屬於使用中租約的容器時不派工。`--recover` 在還有批次執行時拒絕動作，避免誤清別人的容器。計時期間不安排會干擾量測的建置。額度用完或登入失效時保留已送出的結果並停止，之後續跑。
 
 ## Harbor 如何啟動兩種模式
 
@@ -216,7 +217,7 @@ Native 與 Dry 是不同 trial、不同容器，各自只建立該模式的目�
 | `boundary/` | 一次性邊界檢查紀錄 |
 | `sources/` | `harbor download` 下載的原題目錄，例如 `sources/terminal-bench-2-1/<task>/`，只供 `--source` 使用 |
 
-放在 evaluation 專案內，跟著該專案的程式與設定走，根專案不需要知道它。`sources/` 的內容由 manifest 固定版本，執行前以 `source_sha256` 與 `verifier_sha256` 核對，刪除後可重新下載。結果跟著 checkout 走，刪除 worktree 前先匯出需要的報告。租約只存在該 checkout，因此預約前另查 Docker 是否有任何 checkout 留下、帶 evaluation 標籤的容器，有則不派工，避免兩個 checkout 同時占用 Docker。
+放在 evaluation 專案內，跟著該專案的程式與設定走，根專案不需要知道它。`sources/` 的內容由 manifest 固定版本，執行前以 `source_sha256` 與 `verifier_sha256` 核對，刪除後可重新下載。結果跟著 checkout 走，刪除 worktree 前先匯出需要的報告。租約只存在該 checkout，因此預約前另查 Docker 是否有帶 evaluation 標籤、但不屬於本 checkout 使用中租約的容器，有則不派工，避免兩個 checkout 同時占用 Docker。
 
 JSON 紀錄是唯一狀態來源，以原子寫入與批次鎖更新。送出前先記錄派工意圖，每筆結束即保存，進度及部分報告隨時重建。報告只作匯出，不用來推斷是否已派工。SQLite 暫緩，設計保留在 [LLD](LLD.md#sqlite-持久化暫緩)。
 

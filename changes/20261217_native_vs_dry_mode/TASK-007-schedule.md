@@ -58,7 +58,7 @@ depends_on: [TASK-011]
 
 ### 不做與暫緩
 
-- **不做同時執行**：理由見 [以題目與模式排程](SYSTEM_DESIGN.md#以題目與模式排程)。
+- **不同家同時執行**：由 [TASK-012](TASK-012-parallel-harnesses.md) 交付。
 - **SQLite 暫緩**：現有 JSON 紀錄已有原子寫入、批次鎖與續跑狀態，需要跨批次查詢時再採用，設計見 [LLD](LLD.md#sqlite-持久化暫緩)。
 
 ## 驗收

@@ -14,7 +14,7 @@ from contextvars import ContextVar
 from importlib.metadata import version
 from time import monotonic_ns
 
-from . import proof, terminal
+from . import capacity, proof, terminal
 from .doctor import load_backend
 from .campaign import stamp
 from .images import SANDBOX, runtime_tag
@@ -377,7 +377,7 @@ async def run_live(args, store, manifest, selected, rows):
 
         try:
             peak = max(rows[t.suite, t.task]["peak"] for t in selected)
-            with terminal.exclusive(peak):
+            with capacity.shared(peak, args.harness):
                 prepared, errors = preflight(args, manifest, selected, rows)
                 for pair_id, (*_, pair) in prepared.items():
                     if prev and pair_id in prev.pairs and prev.pairs[pair_id] != pair:
@@ -453,6 +453,7 @@ async def dispatch(args, store, selected, plan, prepared, latest, stop):
         plan["attempt"] = attempt
         plan["states"][key] = "dispatching"
         store.save_plan(plan)
+        overlaps = capacity.neighbours(args.harness)
         start = stamp()
         before = monotonic_ns()
         try:
@@ -480,6 +481,7 @@ async def dispatch(args, store, selected, plan, prepared, latest, stop):
             elif str(error) == "cleanup pending":
                 reason = "cleanup_pending"
             data = dict(reason=reason)
+        overlaps |= capacity.neighbours(args.harness)
         cid = data.get("container_id")
         if cid and cid in containers:
             raise Blocked("container_reused")
@@ -529,6 +531,7 @@ async def dispatch(args, store, selected, plan, prepared, latest, stop):
                 run_kind="live",
                 fingerprint=fp,
                 order=order,
+                overlaps=sorted(overlaps),
                 elapsed_ns=elapsed,
                 outcome=outcome,
                 verified=outcome == "passed",

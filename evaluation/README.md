@@ -27,7 +27,7 @@ uv run --locked python -m drydock_eval run --fixture --campaign demo --all-selec
 uv run --locked python -m drydock_eval report --campaign demo
 ```
 
-執行資料集中於 `.eval-run/`（`0700`），租約在 `leases/`，暫存 trial 在 `trials/`，下載的原題在 `sources/`。預約前若 Docker 有任何 checkout 的 `drydock.smoke` 標籤容器（含已停止者），即停止派工並回報 `Capacity unavailable or cleanup pending`。批次資料在 `.eval-run/results/<campaign>/`。使用 `--suite terminal-bench-2.1 --task cancel-async-tasks --harness claude` 取代 `--all-selected` 可先選一對。用原命令加 `--resume` 接續未啟動項目。指定 `--rerun <pair_id> --mode dry` 另存額外嘗試，主報告仍使用首次資料。單對本機 smoke 只支援新批次。
+執行資料集中於 `.eval-run/`（`0700`），租約在 `leases/`，暫存 trial 在 `trials/`，下載的原題在 `sources/`。預約前若 Docker 有 `drydock.smoke` 標籤容器（含已停止者）不屬於本 checkout 執行中的批次，即停止派工並回報 `Capacity unavailable or cleanup pending`。批次資料在 `.eval-run/results/<campaign>/`。使用 `--suite terminal-bench-2.1 --task cancel-async-tasks --harness claude` 取代 `--all-selected` 可先選一對。用原命令加 `--resume` 接續未啟動項目。指定 `--rerun <pair_id> --mode dry` 另存額外嘗試，主報告仍使用首次資料。單對本機 smoke 只支援新批次。
 
 ## 無憑證 Docker 驗收
 
@@ -78,7 +78,7 @@ uv run --locked python -m drydock_eval smoke --docker --boundary \
 
 全部通過才寫入被忽略的 `.eval-run/boundary/`。Runtime digest、平台、Harbor 或 Docker Engine 版本、安全設定指紋變動時須重跑。live 使用紀錄中的不可變 Runtime 引用，缺少匹配紀錄時回報 blocked:credential_isolation。通過仍須滿足訂閱與正式主機清單等條件，目前支援 Claude Code、Codex 與 agy 各自依序執行選定的題目，須經授權。
 
-預檢失敗且尚未派工時會釋放租約。派工中斷或失敗後用 `uv run --locked python -m drydock_eval smoke --docker --recover` 回收已退出程序留下的容器、sidecar 和暫存區。檢查失敗會保留租約，禁止全域 prune。
+預檢失敗且尚未派工時會釋放租約。派工中斷或失敗後用 `uv run --locked python -m drydock_eval smoke --docker --recover` 回收已退出程序留下的容器、sidecar 和暫存區。還有其他批次執行時會拒絕回收。檢查失敗會保留租約，禁止全域 prune。
 
 ## HumanEval 題目準備與驗收
 
@@ -165,7 +165,9 @@ uv run --locked python -m drydock_eval run --live --harness claude --model "$mod
 uv run --locked python -m drydock_eval run --live --harness claude --model "$model" --campaign claude-batch --all-selected --resume
 ```
 
-整批共用機器租約。送出第一個請求前會檢查所有選題，一次列出問題。每題兩個模式接連執行，題庫內奇數題先跑 Native，偶數題先跑 Dry。每次完成都更新報告。答錯、逾時或單次執行失敗會繼續。額度不足、登入失效、憑證掃描或清理失敗會停止。按一次 Ctrl+C 會等當次驗收和存檔完成，第二次才取消。若仍有容器或租約，先依上方說明回收。
+不同 harness 的批次可以在兩個終端機同時執行，全機最多兩批；同一個 harness 一次只能一批。同時執行會共用 CPU 與網路，報告以 `overlap=<harness>` 標示受影響的結果。Docker 檢查（`smoke`）與 live 批次不能同時執行。
+
+送出第一個請求前會檢查所有選題，一次列出問題。每題兩個模式接連執行，題庫內奇數題先跑 Native，偶數題先跑 Dry。每次完成都更新報告。答錯、逾時或單次執行失敗會繼續。額度不足、登入失效、憑證掃描或清理失敗會停止。按一次 Ctrl+C 會等當次驗收和存檔完成，第二次才取消。若仍有容器或租約，先依上方說明回收。
 
 續跑須維持原選題、題單、執行工具、模型、effort、CLI 版本與映像。已送出卻沒有結果的項目標成 `unknown`，不重送。只有 `rate_limited` 和 `login_unavailable` 會用新序號重試，原紀錄保留。主報告採第一筆不屬於這兩種原因的結果，若尚無這種結果則顯示最近一次中斷。其他嘗試列在附錄。
 
@@ -197,9 +199,9 @@ Host 的 uv 只安裝評測工具。Terminal-Bench 由容器內共用 Runtime �
 
 ## 映像與執行順序
 
-第一版採用[共用 Runtime Image 唯讀掛載](../changes/20261217_native_vs_dry_mode/SYSTEM_DESIGN.md#共用-runtime-image-mount)。Terminal-Bench 沿用原題官方映像，每對共用相同的 Task 與 Runtime digest，容器逐次重建。真實批次一次只執行一個 trial。
+第一版採用[共用 Runtime Image 唯讀掛載](../changes/20261217_native_vs_dry_mode/SYSTEM_DESIGN.md#共用-runtime-image-mount)。Terminal-Bench 沿用原題官方映像，每對共用相同的 Task 與 Runtime digest，容器逐次重建。同一批一次只執行一個 trial。
 
-依題單順序執行，一次只跑一個 trial，同一題的兩個模式接連執行，先後逐題交替。不同時執行的原因見[排程設計](../changes/20261217_native_vs_dry_mode/SYSTEM_DESIGN.md#以題目與模式排程)。每次完成即保存並更新報告。
+依題單順序執行，同一題的兩個模式接連執行，先後逐題交替。同時執行的限制見[排程設計](../changes/20261217_native_vs_dry_mode/SYSTEM_DESIGN.md#以題目與模式排程)。每次完成即保存並更新報告。
 
 ## Harbor 如何呼叫 Drydock
 

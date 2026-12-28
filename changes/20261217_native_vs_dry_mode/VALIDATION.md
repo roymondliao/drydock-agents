@@ -141,7 +141,7 @@ PASS: Harbor factory -> DryModeAgent -> Drydock CLI -> fixture -> task file + us
 | E9 映像共用 | 同題同家兩個容器的 Task、Runtime digest 分別相同，容器 ID 相異。確認掛載唯讀、原題設定未變、不同題可重用 Runtime，未產生每題 Hybrid Image。 |
 | E9 不相容 | 模擬 classic store、平台不符、目標路徑衝突、缺 loader、能力不符、Runtime 或 Task digest 漂移。停止受影響配對，不變更主機設定。 |
 | E9 完整接線 | 兩模式都經 Harbor Trial 交付產物，保留原題判分。HumanEval 轉換後測原參考解、無效答案與逾時。獨立 verifier 只取得宣告的 completion。 |
-| E10 容量 | 測兩個 OS 程序與殘留容器，確認一次只有一個 trial 執行。 |
+| E10 容量 | 測多個 OS 程序與殘留容器：不同家可同時執行兩個，同一家、第三個與獨占檢查都被拒絕。 |
 | E7、E10 中斷 | 在準備、派送邊界、執行和驗收時送 Ctrl+C。未啟動者可續跑，已執行者須走完驗收與清理。另測重複 callback、斷電、鎖競爭、磁碟滿及未回收租約。 |
 | E7、E10 限流與恢復 | 限流不自動重送，其他來源可執行。未明且清理已確認可手動追加 #2，#1 仍為未明。改變試次設定時拒絕續跑。 |
 | E6、E8 規模與統計 | 以大量合成題單驗證分頁派工與增量狀態更新。刪除匯出的報告後只靠結果紀錄重建。 |

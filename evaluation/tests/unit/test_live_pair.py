@@ -273,7 +273,7 @@ class LivePairTest(unittest.TestCase):
                 with (
                     patch.object(terminal, "resolve", return_value="runtime"),
                     patch.object(live.proof, "require_record"),
-                    patch.object(terminal, "exclusive", return_value=nullcontext()),
+                    patch.object(live.capacity, "shared", return_value=nullcontext()),
                     patch.object(
                         terminal, "preflight", return_value=("image", "runtime")
                     ),
