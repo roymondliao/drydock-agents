@@ -290,9 +290,6 @@ def preflight(row, source, runtime, cache=None):
             raise RuntimeError("image_mount_unsupported")
         docker("compose", "version")
     verify_task_source(row, source)
-    subprocess.run(
-        ["harbor", "lint", "--ignore", "shared-verifier", str(source)], check=True
-    )
     env = tomllib.loads((source / "task.toml").read_text())["environment"]
     platform = row["platform"]
     image = env["docker_image"]

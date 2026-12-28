@@ -383,7 +383,6 @@ class TerminalChecks(unittest.TestCase):
         (self.root / "task.toml").write_text('[environment]\ndocker_image="test:1"')
         with (
             patch.object(terminal, "verify_task_source"),
-            patch.object(terminal.subprocess, "run") as lint,
             patch.object(terminal, "resolve", return_value=REF),
             patch.object(
                 terminal,
@@ -402,17 +401,12 @@ class TerminalChecks(unittest.TestCase):
             self.assertRaisesRegex(RuntimeError, "collision"),
         ):
             terminal.preflight({"peak": 2, "platform": "linux/amd64"}, self.root, REF)
-        lint.assert_called_once_with(
-            ["harbor", "lint", "--ignore", "shared-verifier", str(self.root)],
-            check=True,
-        )
         self.assertIn("test ! -e " + MOUNT, docker.call_args.args[-1])
 
     def test_missing_task_image(self):
         (self.root / "task.toml").write_text('[environment]\ndocker_image="test:1"')
         with (
             patch.object(terminal, "verify_task_source"),
-            patch.object(terminal.subprocess, "run"),
             patch.object(
                 terminal,
                 "docker",

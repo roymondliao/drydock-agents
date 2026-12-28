@@ -40,8 +40,8 @@ uv run --locked harbor download terminal-bench/terminal-bench-2-1@5 -o "$sources
 runtime=$(bash sandbox/build.sh amd64 | tail -1)
 arm=$(bash sandbox/build.sh arm64 | tail -1)
 docker image inspect "$runtime" "$arm" --format '{{.Architecture}} {{.RepoDigests}}'
-for t in cancel-async-tasks regex-log multi-source-data-merger; do
-    uv run --locked harbor lint --ignore shared-verifier "$sources/terminal-bench-2-1/$t"
+for t in cancel-async-tasks circuit-fibsqrt distribution-search large-scale-text-editing log-summary-date-ranges \
+    multi-source-data-merger polyglot-c-py polyglot-rust-c regex-chess regex-log; do
     docker pull --platform linux/amd64 "alexgshaw/$t:20251031"
 done
 smoke_pair() {
@@ -54,7 +54,7 @@ smoke_pair regex-log codex
 smoke_pair multi-source-data-merger agy
 ```
 
-建置使用固定 digest 的 uv，從 repo 根目錄的 uv.lock 匯出非開發相依套件並核對雜湊，再以 --no-deps 安裝 wheel。每次都執行 docker build，沿用 Docker 快取。Runtime 標籤為 `drydock-eval:<evaluation 版本>-<arch>`。`init` 預設使用 amd64。`smoke` 和 `run --live` 省略 `--runtime` 時依題單平台選用目前版本的標籤。邊界紀錄、配對與結果使用解析後的不可變 digest。官方題目採共享 verifier，因此 lint 只忽略 shared-verifier。
+建置使用固定 digest 的 uv，從 repo 根目錄的 uv.lock 匯出非開發相依套件並核對雜湊，再以 --no-deps 安裝 wheel。每次都執行 docker build，沿用 Docker 快取。Runtime 標籤為 `drydock-eval:<evaluation 版本>-<arch>`。`init` 預設使用 amd64。`smoke` 和 `run --live` 省略 `--runtime` 時依題單平台選用目前版本的標籤。邊界紀錄、配對與結果使用解析後的不可變 digest。官方題目不跑 `harbor lint`，派工前只核對內容與題單記錄的版本相同。
 
 **變更 `sandbox/` 內的 Runtime 檔案後，請重新執行上方 `bash sandbox/build.sh amd64` 或對應平台的建置命令，並使用新映像。** 預檢依 `versions.json` 核對 CLI 版本，每筆結果記錄 Runtime digest。執行時不比對 repo 檔案與映像內副本的位元組。若本機缺少題目映像，依錯誤提示執行 `docker pull --platform <platform> <image>`。
 
@@ -98,7 +98,7 @@ uv run --locked python -m drydock_eval smoke --docker --task HumanEval/0 --sourc
 uv run --locked python -m drydock_eval smoke --docker --task HumanEval/0 --source "$task" --boundary
 ```
 
-五題共用題目映像。建置內容只有 `environment/`。Harbor 在 agent 清理後才放入測試，並在同一容器評分，所以範本只略過 `shared-verifier` 檢查。參考解只供容器內的 oracle 使用。禁止在主機執行模型答案。
+`harbor lint` 檢查題目寫法，只用在自己轉換的題目，轉換後執行一次即可。五題共用題目映像。建置內容只有 `environment/`。Harbor 在 agent 清理後才放入測試，並在同一容器評分，所以範本只略過 `shared-verifier` 檢查。參考解只供容器內的 oracle 使用。禁止在主機執行模型答案。
 
 答案須為 `/app/completion.py`，以 UTF-8 原樣接在 prompt 後，最多 1 MiB。評分程序以非 root 身分執行，限時 10 秒。缺檔、連結、格式錯誤、答錯、提前退出或逾時得 0，評分器故障則不寫分數。arm64 邊界檢查六項通過並取得授權後，可在下方單對指令使用 `--suite humaneval --task HumanEval/0 --source "$task"`。
 

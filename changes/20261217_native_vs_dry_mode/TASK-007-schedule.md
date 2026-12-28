@@ -84,4 +84,7 @@ LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked pytest -q tests/unit/test_sche
 - 離線測試 `138 passed`，pre-commit 通過。
 - Review 補充：live 批次在獨立 session 執行。終端機的 Ctrl+C 會送給整個前景程序組，否則當次 trial 的 docker 指令會一起中斷。額度判斷不接受單獨出現的 `429`，須與狀態碼或錯誤字樣相連。
 - arm64 Runtime 重建為 `eda2e9eb…`，邊界檢查六項通過，無殘留容器。
-- 待驗：amd64 重建與邊界檢查、十五題預檢、真實批次。
+- amd64 Runtime 重建為 `e2b745df…`，邊界檢查六項通過，無殘留容器。
+- 十五題預檢第一次擋下 `regex-chess`：官方 Dockerfile 的 `pip install chess` 沒有固定版本，`harbor lint` 因此失敗。題目使用官方已建好的映像並固定 digest，這項寫法建議不影響執行，因此把 lint 從派工前檢查移除，只留給自行轉換的題目。
+- 移除 lint 後重跑：離線測試 `138 passed`，兩個平台的邊界檢查各六項通過，Codex 十五題（三十次）預檢全部通過，耗時 31 秒，沒有送出模型請求，無殘留容器。
+- 待驗：真實批次。

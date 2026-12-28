@@ -15,7 +15,7 @@ depends_on: [TASK-002]
 
 ## 實作範圍
 
-- 依 [題單和計畫](LLD.md#題單和計畫) 精簡 v1.json：移除已在 `task.toml` 的資源、映像、網路與時限欄位，改由 `task.toml` 讀取。題目以 `harbor download` 取得，以 `harbor lint` 與 digest 核對。
+- 依 [題單和計畫](LLD.md#題單和計畫) 精簡 v1.json：移除已在 `task.toml` 的資源、映像、網路與時限欄位，改由 `task.toml` 讀取。題目以 `harbor download` 取得，以 digest 核對。
 - 依 [容器契約](LLD.md#容器與執行契約) 準備選中的原題，移除固定首題限制。依 [Runtime 內容](SYSTEM_DESIGN.md#共用-runtime-image-mount) 交付可重建的三家共用 Runtime Image（版本清單、Dockerfile 與 `images.py`）、工具校驗、計時器及唯讀掛載預檢。依 [PoC 紀錄](VALIDATION.md#runtime-掛載驗證) 重播三個環境，分開記錄 CLI 啟動與實際功能。核對差異、實際映像、工作目錄、使用者、服務及限制。只用無憑證建置內容與替身。加入容器內共同計時器。
 - 每次嘗試單一 Harbor Trial、獨立容器及暫存區。固定替身提交可辨識產物，跑原 verifier 並讀 reward，允許原題判失敗。另用無模型接線案例證明正向驗收。
 - 依 [每輪的安全檢查](SYSTEM_DESIGN.md#每輪的安全檢查) 建立容器邊界：同一個非 root agent 帳號（Harbor `[agent] user`）、`no-new-privileges`、Docker 預設 seccomp 且不加 capability，題目目錄在 Agent 階段前改為該帳號擁有。每輪只以 `docker inspect` 核對這些設定，不跑探測。Agent 結束後結束該帳號所有程序並刪除 `/home/agent`，才開始驗收。

@@ -332,7 +332,6 @@ def test_reuse_image_checks(tmp_path, monkeypatch):
     monkeypatch.setattr(
         terminal, "docker", Mock(return_value="io.containerd.snapshotter.v1")
     )
-    monkeypatch.setattr(terminal.subprocess, "run", Mock())
     cache = {}
     for row in load_manifest()["tasks"][-5:]:
         terminal.preflight(row, tmp_path, "runtime", cache)

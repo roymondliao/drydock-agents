@@ -48,7 +48,7 @@ flowchart TD
 - **Terminal-Bench** 以 `harbor download terminal-bench/terminal-bench-2-1@5` 取得，核對各題 digest 與題單一致。沿用官方指令、工作目錄、使用者、服務、資源限制與 verifier。將原映像引用解析並固定到相同內容的 digest。缺少預建映像時依官方規格建置並核對結果，不添加評測工具層。
 - **HumanEval** 依 [Harbor Adapters](https://github.com/harbor-framework/adapters) 的目錄慣例撰寫 adapter（`adapter.py`、`run_adapter.py`、`templates/`），範本參考 HumanEval 風格的 [evoeval](https://github.com/harbor-framework/adapters/tree/main/src/evoeval)。Harbor 沒有原版 HumanEval adapter。產生的 `instruction.md` 含原 prompt 與固定交付指示，`solution/solve.sh` 放原參考解，只供 oracle 驗收。與 evoeval 相同，在 Agent 容器內跑測試：agent 程序與登入資料先清除，Harbor 才放入測試。評分腳本以非 root 子程序執行原樣的 `/app/completion.py`，確認測試跑到最後才給分，細節見 [TASK-008](TASK-008-humaneval.md)。報告標註為代理操作下的子集，不能視為官方完整 pass@1。
 - **新題庫** 優先沿用原生 Harbor 格式，否則依 Harbor Adapters 的做法轉換。若無法保留原題測試或隔離限制，標為受阻。
-- **檢查**：Terminal-Bench 與 adapter 產物都以 `harbor lint` 檢查格式，再由 evaluation 核對 digest 與題單一致。不一致時停止，不自動更新題單。
+- **檢查**：兩個題庫都由 evaluation 核對 digest 與題單一致。`harbor lint` 檢查的是題目寫法，只在 adapter 轉換後執行一次。官方題目原樣使用、不重新建置映像，寫法建議不該阻擋執行。不一致時停止，不自動更新題單。
 
 ## 共用 Runtime Image Mount
 
