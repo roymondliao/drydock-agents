@@ -79,11 +79,13 @@ def exclusive(peak: int):
     )
 
 
-def shared(peak: int, harness: str):
-    """Hold one of two container slots. Batches of one harness share a login."""
-    return reserve(
-        store.RUN_ROOT / "leases", harness, harness, peak=peak, containers=True
-    )
+def shared(harness: str):
+    """Hold one of two trial slots. Batches of one harness share a login.
+
+    A slot covers the task container and its network proxy, so the `peak` of the
+    task list, which counts containers, is not the cost.
+    """
+    return reserve(store.RUN_ROOT / "leases", harness, harness, containers=True)
 
 
 def neighbours(harness: str) -> set[str]:

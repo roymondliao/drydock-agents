@@ -317,26 +317,25 @@ class TerminalChecks(unittest.TestCase):
             with self.assertRaises(RuntimeError), context:
                 self.fail("reserved")
 
-        with capacity.shared(1, "codex"):
+        with capacity.shared("codex"):
             self.assertEqual(capacity.neighbours("codex"), set())
-            refused(capacity.shared(1, "codex"))
-            refused(capacity.shared(2, "claude"))
+            refused(capacity.shared("codex"))
             refused(capacity.exclusive(1))
             label = "drydock-eval-" + uuid4().hex
             self.docker.return_value = label
-            refused(capacity.shared(1, "claude"))  # Not from this checkout.
+            refused(capacity.shared("claude"))  # Not from this checkout.
             (self.root / "trials" / label).mkdir(parents=True)
-            with capacity.shared(1, "claude"):
+            with capacity.shared("claude"):
                 self.assertEqual(capacity.neighbours("codex"), {"claude"})
-                refused(capacity.shared(1, "agy"))
+                refused(capacity.shared("agy"))
             self.assertEqual(capacity.neighbours("codex"), set())
-        refused(capacity.shared(1, "claude"))  # Left over: no lease covers it.
+        refused(capacity.shared("claude"))  # Left over: no lease covers it.
         self.docker.return_value = ""
         with capacity.exclusive(1):
-            refused(capacity.shared(1, "codex"))
+            refused(capacity.shared("codex"))
 
     def test_recovery_waits_for_the_other_batch(self):
-        with self.assertRaises(RuntimeError), capacity.shared(1, "codex"):
+        with self.assertRaises(RuntimeError), capacity.shared("codex"):
             raise RuntimeError
         (lease,) = (self.root / "leases").glob("*.json")
         dead = json.loads(lease.read_text())
@@ -344,7 +343,7 @@ class TerminalChecks(unittest.TestCase):
         lease.write_text(json.dumps(dead))
         attempt = self.root / "trials" / ("drydock-eval-" + uuid4().hex)
         attempt.mkdir(parents=True)
-        with capacity.shared(1, "claude"):
+        with capacity.shared("claude"):
             with self.assertRaisesRegex(RuntimeError, "owner still alive"):
                 capacity.recover_smoke(self.fail)
         cleaned = []

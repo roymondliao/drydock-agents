@@ -376,8 +376,7 @@ async def run_live(args, store, manifest, selected, rows):
             return 3
 
         try:
-            peak = max(rows[t.suite, t.task]["peak"] for t in selected)
-            with capacity.shared(peak, args.harness):
+            with capacity.shared(args.harness):
                 prepared, errors = preflight(args, manifest, selected, rows)
                 for pair_id, (*_, pair) in prepared.items():
                     if prev and pair_id in prev.pairs and prev.pairs[pair_id] != pair:

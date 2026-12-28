@@ -161,7 +161,7 @@ PASS: Harbor factory -> DryModeAgent -> Drydock CLI -> fixture -> task file + us
 | E7 | 通過（離線） | 續跑、重跑另存與設定變更拒絕皆有離線測試。 | 真實批次沒有中斷過 |
 | E8 | 部分 | 六組中四組各題完成，共 60 次。 | agy 兩組共 30 次，訂閱額度用完，待恢復 |
 | E9 | 通過 | 派工時核對 Task 與 Runtime digest、平台與唯讀掛載，真實配對的容器 ID 皆不同。 | 無 |
-| E10 | 部分 | 離線測試與 Docker 接線確認兩家可同時執行，同一家與第三個被拒絕。 | 兩家的真實批次同時執行 |
+| E10 | 通過 | Codex 與 Claude Code 的真實批次同時執行，重疊紀錄與實際時間一致；同一家與第三個被拒絕，見 [TASK-012](TASK-012-parallel-harnesses.md)。 | 無 |
 
 ## 實作前要處理的差距
 

@@ -162,13 +162,16 @@ def mocked(function) -> Any:
     return function
 
 
+REAL_SHARED = live.capacity.shared
+
+
 @pytest.fixture
 def batch(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     folder = live._login_dir(False)
     assert folder
     (folder / ".credentials.json").write_bytes(b"fake-batch-credential")
-    monkeypatch.setattr(live.capacity, "shared", lambda peak, harness: nullcontext())
+    monkeypatch.setattr(live.capacity, "shared", lambda harness: nullcontext())
     monkeypatch.setattr(live.capacity, "neighbours", lambda harness: set())
     monkeypatch.setattr(live.proof, "require_record", Mock())
     monkeypatch.setattr(terminal, "resolve", Mock(side_effect=lambda tag, arch: tag))
@@ -218,6 +221,19 @@ def test_overlap_recorded(batch, monkeypatch):
     assert [r.overlaps for r in results[:3]] == [["codex"], ["agy"], []]
     report = store.report_path.read_text()
     assert report.count("overlap=codex") == report.count("overlap=agy") == 1
+
+
+def test_two_batches_of_the_real_task_list_run_together(batch, monkeypatch, tmp_path):
+    run, store = batch
+    monkeypatch.setattr(live.capacity.store, "RUN_ROOT", tmp_path / "run")
+    monkeypatch.setattr(live.capacity, "docker", Mock(return_value=""))
+    monkeypatch.setattr(live.capacity, "shared", REAL_SHARED)
+    with REAL_SHARED("codex"):
+        assert run() == 0
+        assert len(store.load_snapshot().results) == 30
+        with REAL_SHARED("agy"), pytest.raises(RuntimeError, match="Capacity"):
+            with REAL_SHARED("claude"):
+                pass
 
 
 def test_live_batch(batch):
