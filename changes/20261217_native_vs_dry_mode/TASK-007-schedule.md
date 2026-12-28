@@ -88,4 +88,5 @@ LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked pytest -q tests/unit/test_sche
 - 十五題預檢第一次擋下 `regex-chess`：官方 Dockerfile 的 `pip install chess` 沒有固定版本，`harbor lint` 因此失敗。題目使用官方已建好的映像並固定 digest，這項寫法建議不影響執行，因此把 lint 從派工前檢查移除，只留給自行轉換的題目。
 - 移除 lint 後重跑：離線測試 `138 passed`，兩個平台的邊界檢查各六項通過，Codex 十五題（三十次）預檢全部通過，耗時 31 秒，沒有送出模型請求，無殘留容器。
 - 加入評測版本與保留目錄的紀錄後再次重跑：離線測試 `139 passed`，兩個平台的邊界檢查各六項通過，Codex 十五題預檢全部通過，無殘留容器。
-- 待驗：真實批次。
+- 開跑前發現 Dry 受 Drydock 每輪預設 900 秒限制，時限較長的四題（`regex-chess`、`circuit-fibsqrt`、`distribution-search`、`large-scale-text-editing`）會比 Native 提早中止。改為固定傳入 `--timeout-s 14400`，由 Harbor 依題目時限中止兩個模式。修正後離線測試 `139 passed`，兩個平台的邊界檢查各六項通過，HumanEval/0 接線配對兩模式 reward 1，Codex 十五題預檢（`gpt-6.1-terra`、`max`）全部通過，無殘留容器。
+- 待驗：真實批次（Codex、`gpt-6.1-terra`、effort `max`，批次名稱 `codex-gpt-6-1-terra-max`）。

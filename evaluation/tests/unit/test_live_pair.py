@@ -131,6 +131,11 @@ class LivePairTest(unittest.TestCase):
             self.assertEqual(
                 "--worktree" in dry_argv(h, "/app", "model", "high"), h != "codex"
             )
+            argv = dry_argv(h, "/app", "model", "high")
+            # Drydock accepts 900 + 300n; the longest official task has 12000 s.
+            limit = int(argv[argv.index("--timeout-s") + 1])
+            self.assertGreater(limit, 12000)
+            self.assertEqual((limit - 900) % 300, 0)
             self.assertIn(
                 {
                     "codex": "danger-full-access",

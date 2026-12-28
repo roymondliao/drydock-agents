@@ -103,7 +103,7 @@ result = await trial.run()
 ### 派工與驗收
 
 - 兩模式均在 `install` 檢查實際容器 ID、Task 映像身分與 Runtime 掛載的類型、來源、目的地和 `RW=false`。比對相同平台的已解析映像，區分 registry manifest digest、平台子映像及容器實際 image ID，不能將不同種類的 ID 直接比較。無法核對則先停止。
-- `agent.py` 的 NativeAgent 執行原生 CLI，DryModeAgent 用 JSON stdin 呼叫 `dry-worker start`。兩者共用容器內單調計時器與任務時限。兩者對 stdin 傳入相同的題目和同一句路徑說明。各家 backend 定義宣告 Dry 是否帶 `--worktree`（Codex 不帶，Claude Code 與 agy 暫時帶）及 Native 輸出格式（Codex 為 JSONL），`agent.py` 不寫死。核對 `--worktree` 授權（有帶時）、實際 cwd、工具版本、模型及 effort。逾時清理程序群組，環境故障與驗證器逾時另列。
+- `agent.py` 的 NativeAgent 執行原生 CLI，DryModeAgent 用 JSON stdin 呼叫 `dry-worker start`。兩者共用容器內單調計時器與任務時限。Drydock 每輪預設限時 900 秒，會讓時限較長的題目提早結束，因此 DryModeAgent 固定傳入 `--timeout-s 14400`，高於所有題目時限，兩模式都由 Harbor 依題目時限中止。兩者對 stdin 傳入相同的題目和同一句路徑說明。各家 backend 定義宣告 Dry 是否帶 `--worktree`（Codex 不帶，Claude Code 與 agy 暫時帶）及 Native 輸出格式（Codex 為 JSONL），`agent.py` 不寫死。核對 `--worktree` 授權（有帶時）、實際 cwd、工具版本、模型及 effort。逾時清理程序群組，環境故障與驗證器逾時另列。
 - HumanEval 改為依 [Harbor Adapters](https://github.com/harbor-framework/adapters) 目錄慣例的 adapter，範本參考 evoeval。產生 `instruction.md`、`task.toml`、`environment/`、`tests/test.sh` 與只供 oracle 的 `solution/solve.sh`。答案為原樣 UTF-8 的 `/app/completion.py`，不擷取 Markdown、不重排縮排、不自動修補。評分在同一容器內、agent 清理後執行，規則見 [TASK-008](TASK-008-humaneval.md)。不得在 Host 執行生成內容。
 - 完成後核對實際 reward，再移除執行資源。共用環境的 verifier 必須證明任務與測試均無法讀取認證。獨立 verifier 只允許原題宣告的交付資料。回收失敗保留租約並停止受影響的派工。
 

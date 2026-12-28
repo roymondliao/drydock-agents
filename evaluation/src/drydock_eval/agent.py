@@ -104,6 +104,11 @@ def _live_result(agent, data, context):
         raise RuntimeError(data["reason"])
 
 
+# Far above any task limit, so Harbor's task timeout ends both modes alike.
+# Drydock's own default of 900 s would cut Dry Mode short on longer tasks.
+DRY_TIMEOUT_S = 14400
+
+
 def dry_argv(backend, worktree, model_name, effort=None):
     args = [
         "dry-worker",
@@ -113,6 +118,8 @@ def dry_argv(backend, worktree, model_name, effort=None):
         "--json",
         "--input-format",
         "json",
+        "--timeout-s",
+        str(DRY_TIMEOUT_S),
     ]
     if load_backend(backend).DRY_WORKTREE:
         args.extend(["--worktree", worktree])
