@@ -1,7 +1,7 @@
 ---
 id: TASK-003
 title: 以 Harbor 驗證單題雙模式與容器回收
-status: in_progress
+status: done
 depends_on: [TASK-002]
 ---
 
@@ -81,3 +81,7 @@ LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked python -m unittest checks.chec
 掃描通過的失敗 trial 移至私有 retained-trials 目錄並輸出路徑。成功、掃描失敗及邊界檢查的預期故障不留存。離線測試涵蓋權限、取消與恢復時忽略留存目錄，63 項通過，pre-commit 通過。
 
 2026-12-25 Reviewer 以 `polyglot-c-py` 重播：接線配對（reward 1）未留存；error 反例留存 `retained-trials/<trial>/`，權限 `0700`，含 `exception.txt`、`trial.log`、`result.json`、`verifier/ctrf.json`、`verifier/reward.txt`，路徑印在輸出中；`--recover` 清除租約但不動留存目錄；替身配對兩模式 reward 0 皆留存。
+
+### 結案
+
+2026-12-28：arm64 Runtime 以 HumanEval 題目完成接線、替身配對與邊界檢查（見 [TASK-008](TASK-008-humaneval.md)）。真實登入的配對見 TASK-004 至 006。上方「未重跑」的項目已由這些紀錄補齊。

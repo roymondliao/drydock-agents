@@ -1,7 +1,7 @@
 ---
 id: TASK-006
 title: agy 接上同一條路徑或記錄受阻（S3）
-status: in_progress
+status: done
 depends_on: [TASK-011]
 ---
 
@@ -39,3 +39,13 @@ depends_on: [TASK-011]
 cd evaluation
 LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked pytest -q tests/unit/test_agy.py
 ```
+
+## Review 後驗證紀錄
+
+2026-12-28 真實配對 `agy-second`（`polyglot-c-py`、`gemini-helium-medium`、CLI 1.6.3，僅供流程驗證）：
+
+- 兩個不同容器，Task 與 Runtime digest 相同，權限拒絕皆為 0，兩模式 reward 1，無殘留容器。Native 27.36 秒，Dry 45.57 秒。CLI 沒有回報實際模型，報告只列要求的模型。
+- Native 期間更新的登入已寫回 Host，Dry 接著使用成功。
+- 前一次 `agy-first` 失敗的原因是 `www.googleapis.com` 被擋，已修正。
+
+撤銷登入的方式見 `evaluation/README.md` 的「評測結束後撤銷登入」。Google 端的移除步驟尚未實測，待評測結束後由使用者操作。

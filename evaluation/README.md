@@ -136,6 +136,16 @@ Codex 與 agy 使用相同的指令，把 `claude` 換成 `codex` 或 `agy`：
 
 Codex 使用 Host 已安裝的 `codex`，以暫時的 `CODEX_HOME` 登入，不會讀取或改動 `~/.codex`，也不需要在帳號啟用裝置代碼登入。agy 在容器內的 tmpfs 登入。兩家都只有上表的檔案會存到 Host。Codex 的檢查只讀取本機檔案；agy 的檢查會連線向 Google 確認。
 
+### 評測結束後撤銷登入
+
+只刪除 `~/.drydock-eval/` 的檔案，不會讓已發出的登入失效。撤銷由使用者操作：
+
+- **Claude Code**：在 claude.ai 的 Settings > Account >「Where you're logged in」登出評測用的那一筆（[官方說明](https://support.claude.com/en/articles/10310342-how-do-i-log-out-of-all-active-sessions)）。
+- **Codex**：[官方文件](https://learn.chatgpt.com/docs/auth)只說明 `codex logout` 會清除登入。有[使用者回報](https://github.com/openai/codex/issues/22577)它會讓其他機器的 Codex 也登出，執行前先確認能接受重新登入。
+- **agy**：[官方文件](https://antigravity.google/docs/cli/reference/)的 `agy logout` 只清除本機登入。Google 端須到帳戶的第三方連結頁面移除 Antigravity，這會連同日常使用的 agy 一起撤銷。這項取自社群說明，尚未實測。
+
+撤銷後再刪除 `~/.drydock-eval/` 對應的資料夾。
+
 ### 單對驗證
 
 取得授權並通過上述邊界驗證後，指定模型與題號執行。`--source` 只供單題覆寫預設目錄。`--effort` 為選填，兩模式使用同一個值；省略時兩模式都維持 CLI 預設。`$sources` 是前面 `harbor download` 的輸出目錄。此命令會消耗訂閱額度，依序執行 Native 與 Dry，不重試。`doctor --harness claude` 只檢查本機條件。Codex 與 agy 把 `--harness`、`--model` 與 `--campaign` 換成對應的值。

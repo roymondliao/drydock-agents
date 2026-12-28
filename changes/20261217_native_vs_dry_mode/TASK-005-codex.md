@@ -1,7 +1,7 @@
 ---
 id: TASK-005
 title: Codex 接上同一條路徑（S2）
-status: in_progress
+status: done
 depends_on: [TASK-011]
 ---
 
@@ -35,3 +35,13 @@ depends_on: [TASK-011]
 cd evaluation
 LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked pytest -q tests/unit/test_codex.py
 ```
+
+## Review 後驗證紀錄
+
+- 2026-12-27 真實配對 `codex-first`（`polyglot-c-py`、`gpt-6.3-astra`、CLI 0.179.0，僅供流程驗證）：兩個不同容器，Task 與 Runtime digest 相同，兩模式 reward 1，Native 44.24 秒，Dry 49.16 秒。CLI 沒有回報實際模型，報告只列要求的模型。
+- 2026-12-28 斷網、假登入，在 arm64 Runtime 由真實 Drydock 與 Codex 啟動，取得實際參數與工作目錄後以 `codex app-server` 的 `config/read` 讀取生效設定。兩模式皆為 `danger-full-access`、`never`、`web_search=disabled`。題目目錄放入會改變這三項的 `.codex/config.toml`：Native 有看到但標為停用，Dry 從自己的私有目錄啟動，沒有看到。
+- 這項檢查以一次性方式完成，沒有加進每次執行的流程：設定由固定範本產生，CLI 版本固定，派工前已比對。升級 Codex 版本時重做。
+- 2026-12-28 登入更新與寫回，以 `codex app-server` 的 `account/read`（`refreshToken: true`）觸發，不呼叫模型，走正式的打包、清理與寫回程式：
+  - 先以假登入與容器內的假更新伺服器測試，確認真實 Codex 寫出的檔案欄位不變，兩模式皆寫回成功。
+  - 再以真實登入依序更新 Native 與 Dry：兩次都換發新的 refresh token 並寫回 Host，權限維持 `0600`，沒有暫存檔殘留。Dry 使用 Native 寫回後的登入再次更新成功，新的 access token 可查詢用量。
+  - 這項測試使用獨立容器，沒有經過 Harbor 的網路白名單。更新所用的 `auth.openai.com` 已在白名單內。

@@ -1,7 +1,7 @@
 ---
 id: TASK-004
 title: Claude Code 端到端首對（S1）
-status: in_progress
+status: done
 depends_on: [TASK-003, TASK-010]
 ---
 
@@ -36,3 +36,13 @@ depends_on: [TASK-003, TASK-010]
 cd evaluation
 LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked pytest -q tests/unit/test_claude.py
 ```
+
+## Review 後驗證紀錄
+
+2026-12-27 真實配對 `claude-third`（`polyglot-c-py`、`sonnet`、CLI 2.1.357，僅供流程驗證，不列入正式結果）：
+
+- 兩個不同容器，Task 與 Runtime digest 相同，實際模型皆為 `claude-sonnet-5-6`，權限拒絕皆為 0，兩模式 reward 1。
+- Native 34.55 秒，Dry 27.65 秒。Dry 的用量分不出一般輸入與建立快取，標為 `dry_cache_split_unavailable`。
+- 登入在 Native 更新後寫回 Host，Dry 接著使用更新後的登入成功。
+
+撤銷登入的方式見 `evaluation/README.md` 的「評測結束後撤銷登入」。
