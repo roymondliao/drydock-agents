@@ -4,6 +4,7 @@ import json
 import tarfile
 import os
 import pwd
+import re
 import shutil
 import socket
 import ssl
@@ -29,11 +30,7 @@ def require(ok):
 def processes():
     for proc in Path("/proc").glob("[0-9]*"):
         try:
-            # A zombie has exited; PID 1 of some task images never reaps it.
-            if (
-                proc.stat().st_uid == UID
-                and "\nState:\tZ" not in (proc / "status").read_text()
-            ):
+            if proc.stat().st_uid == UID:
                 yield int(proc.name)
         except FileNotFoundError, ProcessLookupError:
             pass
@@ -105,10 +102,22 @@ def clean_tmpfs():
             sweep(path)
 
 
+def running(pid):
+    # PID 1 of some task images never reaps, so exited processes can remain.
+    # The leader may be a zombie while other threads still run: check them all.
+    for task in Path(f"/proc/{pid}/task").glob("*/status"):
+        try:
+            if not re.search(r"^State:\t[ZX]", task.read_text(), re.MULTILINE):
+                return True
+        except FileNotFoundError, ProcessLookupError:
+            pass
+    return False
+
+
 def clean(backend=None, mode=None):
     for _ in range(100):
         pids = list(processes())
-        if not pids:
+        if not any(map(running, pids)):
             break
         for pid in pids:
             try:
@@ -116,7 +125,7 @@ def clean(backend=None, mode=None):
             except ProcessLookupError:
                 pass
         time.sleep(0.02)
-    require(not list(processes()))
+    require(not any(map(running, processes())))
     credentials = refreshed_credentials(mode, backend) if backend else b""
     for item in HOME.iterdir():
         if item.is_symlink() or not item.is_dir():
@@ -125,7 +134,7 @@ def clean(backend=None, mode=None):
             shutil.rmtree(item)
     HOME.chmod(0)
     os.chown(HOME, 0, 0)
-    require(not list(processes()) and not any(HOME.iterdir()))
+    require(not any(map(running, processes())) and not any(HOME.iterdir()))
     if backend:
         clean_tmpfs()
     if credentials:

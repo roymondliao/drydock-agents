@@ -107,7 +107,6 @@ class LivePairTest(unittest.TestCase):
                 "1.6.3",
                 [
                     "oauth2.googleapis.com",
-                    "www.googleapis.com",
                     "cloudcode-pa.googleapis.com",
                     "daily-cloudcode-pa.googleapis.com",
                 ],

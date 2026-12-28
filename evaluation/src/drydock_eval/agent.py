@@ -71,6 +71,9 @@ async def _dispatch(agent, environment, args, payload):
 
                 try:
                     refreshed = boundary(cid, "clean", agent.backend, agent.name())
+                    if not refreshed:
+                        # Refreshed tokens are unknown, so no scan can clear them.
+                        raise RuntimeError
                     save_login(refreshed, agent.backend)
                 except Exception:
                     agent.cleanup_failed = True
