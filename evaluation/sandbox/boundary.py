@@ -105,25 +105,27 @@ def clean_tmpfs():
 def running(pid):
     # PID 1 of some task images never reaps, so exited processes can remain.
     # The leader may be a zombie while other threads still run: check them all.
-    for task in Path(f"/proc/{pid}/task").glob("*/status"):
-        try:
-            if not re.search(r"^State:\t[ZX]", task.read_text(), re.MULTILINE):
+    # Match bytes: text mode turns a "\r" in the process name into a new line.
+    try:
+        for task in Path(f"/proc/{pid}/task").iterdir():
+            status = (task / "status").read_bytes()
+            if not re.search(rb"^State:\t[ZX]", status, re.MULTILINE):
                 return True
-        except FileNotFoundError, ProcessLookupError:
-            pass
+    except FileNotFoundError, ProcessLookupError:
+        return Path(f"/proc/{pid}").exists()
     return False
 
 
 def clean(backend=None, mode=None):
     for _ in range(100):
         pids = list(processes())
-        if not any(map(running, pids)):
-            break
         for pid in pids:
             try:
                 os.kill(pid, 9)
             except ProcessLookupError:
                 pass
+        if not any(map(running, pids)):
+            break
         time.sleep(0.02)
     require(not any(map(running, processes())))
     credentials = refreshed_credentials(mode, backend) if backend else b""

@@ -71,6 +71,20 @@ def sent_credentials(harness="claude"):
             return stream.read()
 
 
+TOKEN_FIELDS = {
+    "claude": ("claudeAiOauth", "accessToken", "refreshToken"),
+    "codex": ("tokens", "id_token", "access_token", "refresh_token"),
+    "agy": ("token", "access_token", "refresh_token"),
+}
+
+
+def require_tokens(data, harness):
+    group, *names = TOKEN_FIELDS[harness]
+    tokens = json.loads(data)[group]
+    if any(not isinstance(tokens[n], str) or not tokens[n].strip() for n in names):
+        raise ValueError("unreadable login")
+
+
 def save_login(data, harness="claude"):
     name = credential_name(harness)
     collect_secrets(needles.get(), data, name)

@@ -317,6 +317,18 @@ class LivePairTest(unittest.TestCase):
                 )
                 self.assertIn("denials=2", store.report_path.read_text())
 
+    def test_unreadable_login(self):
+        good = {
+            "claude": b'{"claudeAiOauth":{"accessToken":"a","refreshToken":"b"}}',
+            "codex": b'{"tokens":{"id_token":"a","access_token":"b","refresh_token":"c"}}',
+            "agy": b'{"token":{"access_token":"a","refresh_token":"b"}}',
+        }
+        for harness, data in good.items():
+            live.require_tokens(data, harness)
+            for bad in (b"", b"{", b"[]", b"{}", data.replace(b'"b"', b"null")):
+                with self.assertRaises((ValueError, KeyError, TypeError)):
+                    live.require_tokens(bad, harness)
+
     def test_tmpfs_cleanup(self):
         clean = runpy.run_path(str(SANDBOX / "boundary.py"))["clean_tmpfs"]
         with tempfile.TemporaryDirectory() as root:
