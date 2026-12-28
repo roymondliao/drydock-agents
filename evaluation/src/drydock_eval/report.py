@@ -24,6 +24,9 @@ class MetricSummary:
     dry_median: float | None
     savings_pct_median: float | None
     ratio_n: int
+    native_total: float | None
+    dry_total: float | None
+    dry_lower: int
 
 
 @dataclass(frozen=True)
@@ -88,10 +91,30 @@ def _compute_metric_summary(
         dry_median=statistics.median(dry_vals) if dry_vals else None,
         savings_pct_median=statistics.median(pcts) if pcts else None,
         ratio_n=len(pcts),
+        native_total=sum(native_vals) if native_vals else None,
+        dry_total=sum(dry_vals) if dry_vals else None,
+        dry_lower=sum(d < n for n, d in zip(native_vals, dry_vals, strict=True)),
     )
 
 
-def summarize_snapshot(snapshot: CampaignSnapshot) -> list[GroupSummary]:
+def comparable(native: TrialResult, dry: TrialResult) -> bool:
+    return (
+        native.fingerprint == dry.fingerprint
+        and native.task_id == dry.task_id
+        and native.image_digest == dry.image_digest
+        and native.model == dry.model
+        and native.effort == dry.effort
+        and native.versions == dry.versions
+        and native.cleaned
+        and dry.cleaned
+        and native.outcome in QUALIFYING_OUTCOMES
+        and dry.outcome in QUALIFYING_OUTCOMES
+    )
+
+
+def summarize_snapshot(
+    snapshot: CampaignSnapshot, *, combined: bool = False
+) -> list[GroupSummary]:
     """Compute grouped quality and performance summaries from primary attempts."""
     for res in snapshot.results:
         if res.run_kind != snapshot.run_kind:
@@ -101,7 +124,7 @@ def summarize_snapshot(snapshot: CampaignSnapshot) -> list[GroupSummary]:
 
     grouped: dict[tuple[str, str], list[TrialResult]] = defaultdict(list)
     for res in snapshot.primary_results():
-        grouped[(res.harness, res.suite)].append(res)
+        grouped[(res.harness, "all" if combined else res.suite)].append(res)
 
     summaries: list[GroupSummary] = []
     for harness, suite in sorted(grouped):
@@ -139,23 +162,7 @@ def summarize_snapshot(snapshot: CampaignSnapshot) -> list[GroupSummary]:
             pair_modes = by_pair[pair_id]
             native = pair_modes.get("native")
             dry = pair_modes.get("dry")
-            if (
-                native is None
-                or dry is None
-                or native.fingerprint != dry.fingerprint
-                or (
-                    native.task_id,
-                    native.image_digest,
-                    native.model,
-                    native.effort,
-                    native.versions,
-                )
-                != (dry.task_id, dry.image_digest, dry.model, dry.effort, dry.versions)
-                or not native.cleaned
-                or not dry.cleaned
-                or native.outcome not in QUALIFYING_OUTCOMES
-                or dry.outcome not in QUALIFYING_OUTCOMES
-            ):
+            if native is None or dry is None or not comparable(native, dry):
                 incomplete += 1
                 continue
             if native.outcome == "passed" and dry.outcome == "passed":

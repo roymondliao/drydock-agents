@@ -1,7 +1,7 @@
 ---
 id: TASK-009
 title: 完整批次與最終報告（S6）
-status: todo
+status: in_progress
 depends_on: [TASK-007, TASK-008]
 ---
 
@@ -19,6 +19,8 @@ depends_on: [TASK-007, TASK-008]
 - 完整離線替身與部分批次都需可重算。禁止把缺值補零、跨設定湊對或將任務次數當請求數。
 - 更新安裝、預覽、doctor、單對試跑、恢復與報告步驟。整理 E1–E10 各項證據及未放行原因，不發布或上傳。
 
+- 跨批次合併、`--format` 與 `--output` 依[合併報告與匯出](LLD.md#合併報告與匯出)。文件與 E1–E10 證據由主 agent 整理，worker 只實作程式與測試。
+
 ## 驗收
 
 在 `evaluation/` 預覽選題可用 `uv run --locked python -m drydock_eval plan --campaign preview --suite terminal-bench-2.1`。
@@ -33,3 +35,13 @@ depends_on: [TASK-007, TASK-008]
 cd evaluation
 LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked pytest -q tests/unit/test_report.py
 ```
+
+## Review 後驗證紀錄
+
+2026-12-29：
+
+- `export.py` 提供合併與匯出，離線測試 `155 passed`，pre-commit 通過。
+- 以 `claude-sonnet-5-6-medium` 與 `codex-gpt-6-1-terra-max` 兩個真實批次合併：通過率、時間與 tokens 總和和另一支獨立計算的腳本一致，agy 列為 30 次未執行。交換批次順序結果相同，兩個批次原有的 `report.md` 逐位元不變，批次紀錄沒有變動。
+- agy 1.6.3 的 `--print-timeout` 在 Runtime 內實測預設為 `0s`（等到執行完成），Native 不會比題目時限提早中止，不需調整。
+- 各項驗收證據見 [E1–E10 證據](VALIDATION.md#e1e10-證據)。
+- 待驗：agy 的十五題（三十次）。訂閱額度已用完，待額度恢復並經使用者授權後執行，再重新產生最終報告。

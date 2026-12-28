@@ -58,6 +58,11 @@ def _ensure_private_dir(path: Path) -> None:
 
 def _atomic_write_text(path: Path, text: str) -> None:
     _ensure_private_dir(path.parent)
+    atomic_replace_text(path, text)
+
+
+def atomic_replace_text(path: Path, text: str) -> None:
+    """Replace a file without creating or chmodding its parent."""
     tmp_path: Path | None = None
     try:
         with NamedTemporaryFile(

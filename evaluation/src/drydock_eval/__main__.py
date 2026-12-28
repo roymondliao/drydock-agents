@@ -71,7 +71,9 @@ def _build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--slots", type=int, choices=(1, 2))
 
     rep_p = subparsers.add_parser("report", help="Rebuild report from stored JSON")
-    rep_p.add_argument("--campaign", required=True)
+    rep_p.add_argument("--campaign", required=True, action="append")
+    rep_p.add_argument("--format", choices=("markdown", "json", "csv"))
+    rep_p.add_argument("--output", type=Path)
     rep_p.add_argument("--results-dir", type=Path, default=storage.RUN_ROOT / "results")
     return parser
 
@@ -139,7 +141,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.suite not in load_manifest()["suites"]:
                 print(f"Unknown --suite: {args.suite}", file=sys.stderr)
                 return 2
-        validate_campaign(args.campaign)
+        if args.command != "report":
+            validate_campaign(args.campaign)
         if args.command == "plan":
             from .manifest import load_manifest, MANIFEST_SHA256
             from .plan import expand, summarize
@@ -178,7 +181,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 0
         if args.command == "report":
-            report_path, _ = rebuild_report(args.results_dir, args.campaign)
+            if len(args.campaign) > 1 or args.format or args.output:
+                from .export import ExportError, export_report
+
+                try:
+                    content = export_report(
+                        args.results_dir,
+                        args.campaign,
+                        args.format or "markdown",
+                        args.output,
+                    )
+                except ExportError as exc:
+                    print(exc, file=sys.stderr)
+                    return 2
+                print(content, end="")
+                return 0
+            report_path, _ = rebuild_report(args.results_dir, args.campaign[0])
             print(f"Report written to {report_path}")
             return 0
 

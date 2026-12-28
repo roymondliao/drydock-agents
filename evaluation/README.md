@@ -180,6 +180,17 @@ uv run --locked python -m drydock_eval run --live --harness claude --model "$mod
 
 首次 Docker 驗收使用唯一的假憑證字串，檢查 Host 來源未變、一般可寫層與匯出的日誌及產物無該字串、失敗及取消後沒有殘留資源。再以可信任的最小環境逐家驗證登入、更新及下一次啟動。每家都要記錄 Native 和 Dry 的結果，無法確認時標記受阻。
 
+### 合併報告與匯出
+
+每家各跑一個批次，再合併成一份報告。只讀取已保存的結果，不補跑、不連網。省略 `--output` 時輸出到終端機，`--format` 可為 `markdown`（預設）、`json` 或 `csv`。
+
+```sh
+uv run --locked python -m drydock_eval report --campaign claude-batch --campaign codex-batch --output report.md
+uv run --locked python -m drydock_eval report --campaign claude-batch --campaign codex-batch --format csv --output trials.csv
+```
+
+沒有批次的 harness 會列為 `Pending`，補跑後重新執行即可。評測版本或題單不同，或同一家的同一題庫出現在兩個批次時，拒絕合併。只指定一個 `--campaign` 且不帶其他選項時，重建該批次目錄內的 `report.md`。
+
 ## 在 Harbor 中指定 Dry Mode
 
 首題由評測端將**指向衍生映像的本地單題副本**交給 Harbor，依 [Custom agents](https://docs.harborframework.com/agents/custom-agents) 指定 `drydock_eval.agent:DryModeAgent`、backend、容器內 worktree 和已映射的模型。直接指定上游 dataset 和題號會選到原始環境，無法保證使用已準備的映像。正式入口與檢查順序見 [LLD](../changes/20261217_native_vs_dry_mode/LLD.md)。
