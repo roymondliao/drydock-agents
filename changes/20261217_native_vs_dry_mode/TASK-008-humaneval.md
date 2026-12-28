@@ -1,7 +1,7 @@
 ---
 id: TASK-008
 title: HumanEval 接上同一條路徑（S5）
-status: in_progress
+status: done
 depends_on: [TASK-011]
 ---
 
@@ -70,4 +70,5 @@ LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked pytest -q tests/unit/test_huma
 - 五題在題目映像內評分：參考解與重寫整個函式的答案 reward 1；錯誤答案、缺檔、Markdown 圍欄、`sys.exit(0)`、`os._exit(0)`、嘗試改寫 reward 檔皆為 0；無限迴圈 10 秒逾時為 0。
 - 完整 Harbor Trial：`HumanEval/0` 接線配對兩模式 reward 1；`HumanEval/132` 替身配對兩模式 reward 0（替身不作答）；皆為不同容器、RW=false、無殘留。
 - arm64 邊界檢查六項通過，紀錄寫入。
-- 待驗：真實模型配對。
+- 2026-12-28 真實配對 `codex-humaneval-first`（`HumanEval/0`、`gpt-6.3-astra`、CLI 0.179.0，僅供流程驗證，不列入正式結果）：兩個不同容器，題目映像與 arm64 Runtime 相同，兩模式 reward 1，Native 9.99 秒，Dry 13.46 秒，用量皆有紀錄，無殘留容器。
+- 尚未以真實模型執行：Claude Code 與 agy 的 HumanEval，以及其餘四題。
