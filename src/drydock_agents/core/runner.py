@@ -22,6 +22,7 @@ from drydock_agents.core.errors import (
     field_path,
 )
 from drydock_agents.core.execution import _await_cleanup, run_process
+from drydock_agents.core.profile_lock import shared
 from drydock_agents.core.profiles import profile_diagnostic, select_profile
 from drydock_agents.core.redaction import (
     redact_authorization_headers,
@@ -200,6 +201,15 @@ class Runner:
                 select_profile(
                     result, create=self.host == "mcp" and discovery.enabled is not None
                 )
+                assert result.config_dir is not None
+                try:
+                    # Registered first, so it is released after every native
+                    # process and the browser channel have been cleaned up.
+                    await cleanup.enter_async_context(shared(Path(result.config_dir)))
+                except OSError as exc:
+                    raise WorkerError(
+                        profile_diagnostic("worker_profile_unavailable", result)
+                    ) from exc
                 result.version = await discovery.version(result.executable, task=result)
                 workspace = (
                     resume_workspace(self.settings.workspace_root, resume.workspace)

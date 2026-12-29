@@ -23,10 +23,14 @@ repos:
     - id: name-tests-test
       args: ['--pytest-test-first']
       # These scripts drive subprocesses and protocol checks outside pytest collection.
-      exclude: ^tests/(fixtures/(retention/[^/]+|browser_dispatch|browser_probe|browser_site|cli_entry|entry|profile_worker|stdio_tap|worker)|integration/(codex_acceptance|codex_worker_acceptance|host_plugin_acceptance|plugin_distribution_acceptance|recovery_acceptance|session_acceptance|tasks_stdio))\.py$
+      exclude: ^evaluation/tests/fixtures/|^evaluation/adapters/[^/]+/templates/|^tests/(fixtures/(retention/[^/]+|browser_dispatch|browser_probe|browser_site|cli_entry|entry|profile_worker|stdio_tap|worker)|integration/(codex_acceptance|codex_worker_acceptance|host_plugin_acceptance|plugin_distribution_acceptance|recovery_acceptance|session_acceptance|tasks_stdio))\.py$
     - id: check-merge-conflict
     - id: check-added-large-files
       args: ['--maxkb=50000']
+- repo: https://github.com/gitleaks/gitleaks
+  rev: v8.30.1
+  hooks:
+    - id: gitleaks
 - repo: https://github.com/astral-sh/ruff-pre-commit
   rev: v0.15.5
   hooks:
@@ -40,8 +44,15 @@ repos:
   rev: v1.2.0
   hooks:
     - id: ty
+      name: ty (drydock-agents)
       always_run: false
+      files: ^(?!evaluation/)
       exclude: *design_skills
+    - id: ty
+      name: ty (evaluation)
+      always_run: false
+      files: ^evaluation/
+      args: [--directory, evaluation, --locked]
 - repo: https://github.com/pappasam/toml-sort
   rev: v0.24.2
   hooks:

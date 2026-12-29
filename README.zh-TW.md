@@ -55,6 +55,17 @@ printf '%s\n' '修正登入按鈕並驗證瀏覽器測試。' |
 
 MCP 使用 `browser: true`、絕對路徑 `workspace_access.worktree` 與同一個 `test_argv` 陣列。續接沿用結果中的 backend、session ID 和 workspace，並提供本輪測試選項。專案可以使用 host loopback 上既有服務。從 `browser_test.attempts` 檢查每次的退出碼、日誌和產物，需讓 Drydock 列出本次產物時將檔案寫到 `DRY_WORKER_BROWSER_ARTIFACTS`。[CLI](plugins/drydock-agents/skills/dry-worker/reference/cli.md#browser-tests) · [MCP](plugins/drydock-agents/skills/dry-worker/reference/mcp.md#browser-tests) · [host 執行與回收](changes/20261203_worker_browser_e2e/LLD.md#host-執行與產物)
 
+### 清理舊的 worker 對話
+
+Worker 的對話會保留在專用 profile，供之後續接。要移除舊對話時，在自己的終端手動執行 `cleanup`。派工不會觸發這項清理，MCP 也沒有清理工具。
+
+```sh
+dry-worker cleanup --older-than 30d --dry-run
+dry-worker cleanup --backend claude --older-than 30d
+```
+
+每次都必須提供 `--older-than`。未加 `--dry-run` 時，會先顯示預覽並詢問一次，確認後才刪除。省略 `--backend` 會處理所有已啟用的 worker。刪除後無法續接。Drydock 無法鎖住原生 CLI，清理期間請勿用它們操作這些專用 profile。[清理規則與退出碼](docs/Worker-Profiles.md#清理舊對話)
+
 ## 手動設定 MCP
 
 ### 從已安裝的 Drydock 載入 Claude Code skill

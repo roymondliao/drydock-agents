@@ -198,7 +198,9 @@ async def _run_process(
         _exchange(process, payload, command.accept_input, command.exchange_input)
     )
     try:
-        await asyncio.shield(io)
+        # The reaper below owns the I/O result, including EOF during cancellation.
+        # wait() leaves io running without shield() logging its exception a second time.
+        await asyncio.wait({io})
     finally:
         output = await _await_cleanup(
             asyncio.create_task(_reap_and_capture(process, io, on_exit))

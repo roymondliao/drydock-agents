@@ -3,17 +3,30 @@ import json
 import os
 import signal
 import sys
+import time
 from collections.abc import Callable
+from dataclasses import replace
 from enum import StrEnum
+from types import FrameType
 from typing import Annotated
 
 import typer
 from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
+from typer._click import Context
 from typer._click.exceptions import NoArgsIsHelpError, UsageError
+from typer.core import TyperCommand
 
-from drydock_agents.adapters import BACKENDS
+from drydock_agents.adapters import BACKENDS, CLEANERS
+from drydock_agents.core.cleanup import (
+    CleanupReport,
+    Window,
+    parse_window,
+    run_cleanup,
+    select_backends,
+)
+from drydock_agents.core.cleanup import Status as CleanupStatus
 from drydock_agents.core.discovery import Discovery
 from drydock_agents.core.errors import (
     Diagnostic,
@@ -28,6 +41,7 @@ from drydock_agents.core.issue_logs import (
     add_report_update,
     create_report,
 )
+from drydock_agents.core.profile_lock import AccountProfiles
 from drydock_agents.core.runner import Runner
 from drydock_agents.core.schemas import (
     TIMEOUT_SECONDS,
@@ -45,6 +59,7 @@ from drydock_agents.core.settings import (
     load_enabled_backends,
     update_enabled_backends,
 )
+from drydock_agents.interfaces.cleanup_display import CleanupDisplay
 from drydock_agents.interfaces.worker_display import backend_progress
 
 app = typer.Typer(
@@ -542,6 +557,113 @@ def report_issue(ctx: typer.Context) -> None:
 def report_issue_add() -> None:
     """Append an update to an existing local bug report from stdin JSON."""
     _run_report_command(add_report_update)
+
+
+class _CleanupCommand(TyperCommand):
+    """Show a correct example with every usage error of this command."""
+
+    def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
+        try:
+            return super().parse_args(ctx, args)
+        except UsageError as exc:
+            exc.ctx = exc.ctx or ctx  # The option parser may not set it.
+            problem = f"{exc.message.rstrip('.')}. " if exc.message else ""
+            exc.message = (
+                f"{problem}For example: dry-worker cleanup --older-than 7d --dry-run"
+            )
+            raise
+
+
+async def _cleanup(
+    window: Window, selected: tuple[str, ...], display: CleanupDisplay, dry_run: bool
+) -> CleanupReport:
+    loop = asyncio.get_running_loop()
+    task = asyncio.current_task()
+    assert task is not None
+
+    def interrupt(signum: int, frame: FrameType | None) -> None:
+        # asyncio.run() raises on a second Ctrl+C, which would lose the report.
+        task.cancel()
+
+    # The loop's own handler makes Ctrl+C wake the loop even when the signal
+    # arrives just before the loop waits. Cancelling directly, not in a loop
+    # callback, lets confirm() see a Ctrl+C from while the preview was printed.
+    loop.add_signal_handler(signal.SIGINT, lambda: None)
+    signal.signal(signal.SIGINT, interrupt)
+    try:
+        report = await run_cleanup(
+            window,
+            selected,
+            cleaners=CLEANERS,
+            profiles=AccountProfiles(),
+            ui=display,
+            dry_run=dry_run,
+        )
+    finally:
+        loop.remove_signal_handler(signal.SIGINT)  # Restores the default handler.
+    if task.cancelling():  # Ctrl+C arrived after the last check in run_cleanup.
+        while task.cancelling():
+            task.uncancel()
+        report = replace(report, status=CleanupStatus.INTERRUPTED)
+    return report
+
+
+@app.command(
+    cls=_CleanupCommand,
+    short_help=(
+        "Permanently delete old worker conversations. "
+        "Requires --older-than, for example 7d."
+    ),
+    epilog="\n\n".join(
+        (
+            "Examples:",
+            "dry-worker cleanup --older-than 7d --dry-run",
+            "dry-worker cleanup --backend claude --older-than 30d --dry-run",
+            "dry-worker cleanup --backend claude --older-than 30d",
+        )
+    ),
+)
+def cleanup(
+    older_than: str = typer.Option(
+        ...,
+        "--older-than",
+        metavar="<Nd>",
+        help=(
+            "A positive whole number followed by d. For example, 7d means strictly "
+            "older than 7 x 24 hours. There is no default. Required even with --dry-run."
+        ),
+    ),
+    backend: str | None = typer.Option(
+        None,
+        "--backend",
+        help=(
+            "Limit cleanup to codex, claude, or agy. Omit to check all enabled backends."
+        ),
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Preview matching conversations without deleting them.",
+    ),
+) -> None:
+    """Permanently delete worker conversations older than the specified age.
+
+    Only the dedicated worker profiles are cleaned. A preview is shown first, and
+    deletion starts only after you confirm it in an interactive terminal. Deleted
+    conversations cannot be resumed.
+    """
+    started_ns = time.time_ns()
+
+    def operation() -> int:
+        guard_recursion()
+        window = parse_window(older_than, started_ns)
+        selected = select_backends(backend, CLEANERS)
+        display = CleanupDisplay(out, err)
+        report = asyncio.run(_cleanup(window, selected, display, dry_run))
+        display.show_result(report)
+        return report.exit_code
+
+    _command(operation, False)
 
 
 @app.command()

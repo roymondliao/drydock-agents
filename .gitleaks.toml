@@ -1,0 +1,22 @@
+# Gitleaks settings for the pre-commit hook.
+
+# Fake `curl -u` credentials that exercise Drydock's secret redaction.
+[[allowlists]]
+targetRules = ["curl-auth-user"]
+paths = [
+  '''^changes/20261208_secret_redaction_handler/''',
+  '''^tests/integration/test_worker_io\.py$''',
+  '''^tests/unit/test_claude\.py$''',
+  '''^tests/unit/test_redaction\.py$'''
+]
+
+# Keep the default rules.
+[extend]
+useDefault = true
+
+# The defaults cover Anthropic API and admin keys, not subscription OAuth tokens.
+[[rules]]
+id = "anthropic-oauth-token"
+description = "Claude subscription OAuth access or refresh token"
+regex = '''\b(sk-ant-o(?:at|rt)01-[A-Za-z0-9_\-]{20,})'''
+keywords = ["sk-ant-oat01", "sk-ant-ort01"]

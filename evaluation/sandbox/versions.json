@@ -1,0 +1,20 @@
+{
+  "python": "3.14.8",
+  "claude": {
+    "version": "2.1.357",
+    "url": "https://claude.ai/install.sh",
+    "sha256": "2c5506d110560bf618bbe88f678f2c2a0047c86a9c6585fc84976120b1de0b44",
+    "amd64": "13a0a73b1ffac5dd027d6ae91715fe2d23f5c64d6a48ddf70b7012f9ece5dc62"
+  },
+  "codex": {
+    "version": "0.179.0",
+    "url": "https://chatgpt.com/codex/install.sh",
+    "sha256": "a1b306ce2341477eb7d1394055936020e2e1e2889ef02381b2265b57b37b991d"
+  },
+  "agy": {
+    "version": "1.6.3",
+    "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/{version}/agy_cli_linux_{arch}.tar.gz",
+    "amd64": "1896de6a1430d1d3d2441dacba76750fa1c525186acb7bdba4fd1a17d727417d",
+    "arm64": "5706f8bdf8214035790e93fd4c334a330c139fe1b1812ec56eb41c0d322e6fac"
+  }
+}
