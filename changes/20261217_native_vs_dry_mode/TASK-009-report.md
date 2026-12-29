@@ -1,7 +1,7 @@
 ---
 id: TASK-009
 title: 完整批次與最終報告（S6）
-status: in_progress
+status: done
 depends_on: [TASK-007, TASK-008]
 ---
 
@@ -45,4 +45,14 @@ LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked pytest -q tests/unit/test_repo
 - agy 1.6.3 的 `--print-timeout` 在 Runtime 內實測預設為 `0s`（等到執行完成），Native 不會比題目時限提早中止，不需調整。
 - 各項驗收證據見 [E1–E10 證據](VALIDATION.md#e1e10-證據)。
 - 依使用者決定調整報告：移除中位數與「幾題較省」，以通過率、未快取輸入、輸出與時間為主，快取、輸入與總量列為參考，差異一律為 Dry 減 Native。只改報告呈現，沒有更動任何執行紀錄。離線測試 `156 passed`，pre-commit 通過。
-- 待驗：agy 的十五題（三十次）。訂閱額度已用完，待額度恢復並經使用者授權後執行，再重新產生最終報告。
+- agy 正式批次 `agy-gemini-helium-medium`（09:44–10:33，單獨執行）：三十次都有結果且已清理，每對使用不同容器、相同的 Task 與 Runtime digest，權限拒絕皆為 0，總和與獨立計算一致。agy 沒有回報實際模型，報告只列要求的模型。
+
+正式結果，共 45 對、90 次，全部通過。差異為 Dry 減 Native，負值代表 Dry 用得較少：
+
+| Harness | 通過率（Native／Dry） | 未快取輸入 | 輸出 | 時間 | 快取讀取（參考） |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Claude Code（`claude-sonnet-5-6`、medium） | 15/15、15/15 | −41.38% | −2.26% | −24.60% | −52.41% |
+| Codex（`gpt-6.1-terra`、max） | 15/15、15/15 | +15.27% | +5.91% | +1.88% | +10.87% |
+| agy（`gemini-helium-medium`、CLI 預設） | 15/15、15/15 | +11.74% | +2.68% | +36.67% | +53.41% |
+
+每題每模式只執行一次，只代表選定的十五題與乾淨 profile，不能跨家比較。這批題目全部通過，只能說沒有看到能力變差，不能分辨更難的題目上是否有差距。

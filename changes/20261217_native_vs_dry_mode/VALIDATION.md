@@ -156,10 +156,10 @@ PASS: Harbor factory -> DryModeAgent -> Drydock CLI -> fixture -> task file + us
 | E2 | 通過 | `plan` 列出 15 題、45 對、90 次，可縮小到單一配對，不送出請求。 | 無 |
 | E3 | 通過 | 兩個平台的 Runtime 邊界檢查各六項通過，見 [TASK-007](TASK-007-schedule.md)、[TASK-012](TASK-012-parallel-harnesses.md)。 | 無 |
 | E4 | 通過 | 三家的登入、更新寫回，以及 Dry 使用更新後的登入都已實測，見 [TASK-004](TASK-004-claude.md)、[TASK-005](TASK-005-codex.md)、[TASK-006](TASK-006-agy.md)。 | 撤銷登入由使用者在評測結束後操作 |
-| E5 | 通過 | Codex 與 Claude Code 都完成兩個題庫的真實配對，時間與用量皆有紀錄。 | 無 |
+| E5 | 通過 | 三家都完成兩個題庫的真實配對，時間與用量皆有紀錄。 | 無 |
 | E6 | 通過 | 離線測試涵蓋所列情況，真實批次的報告重算後逐位元相同，見 [TASK-009](TASK-009-report.md)。 | 無 |
 | E7 | 通過（離線） | 續跑、重跑另存與設定變更拒絕皆有離線測試。 | 真實批次沒有中斷過 |
-| E8 | 部分 | 六組中四組各題完成，共 60 次。 | agy 兩組共 30 次，訂閱額度用完，待恢復 |
+| E8 | 通過 | 六組各題完成，共 45 對、90 次，沒有受阻或未執行的項目，見 [TASK-009](TASK-009-report.md)。 | 無 |
 | E9 | 通過 | 派工時核對 Task 與 Runtime digest、平台與唯讀掛載，真實配對的容器 ID 皆不同。 | 無 |
 | E10 | 通過 | Codex 與 Claude Code 的真實批次同時執行，重疊紀錄與實際時間一致；同一家與第三個被拒絕，見 [TASK-012](TASK-012-parallel-harnesses.md)。 | 無 |
 
