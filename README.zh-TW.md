@@ -16,11 +16,13 @@ Drydock 在私有工作目錄中，以專用 profile 啟動 Claude Code、Codex 
 uv tool install 'git+https://github.com/roymondliao/drydock-agents.git'
 uv tool update-shell
 # 若上一步更新了 PATH，請開啟新的終端再繼續
+dry-worker --version
 dry-worker init
+dry-worker init --check
 dry-worker backends --json
 ```
 
-在 `init` 用方向鍵移動、空白鍵勾選、Enter 確認。每個 worker 的設定存放在 `~/.drydock-agents/<backend>/`；需要登入時，由使用者完成該 CLI 的原生授權。同一個 OS 帳號下的 CLI 與 MCP 共用已保存的選擇。[Worker profile 與首次設定](docs/Worker-Profiles.md)
+在 `init` 用方向鍵移動、空白鍵勾選、Enter 確認。每個 worker 的設定存放在 `~/.drydock-agents/<backend>/`；需要登入時，由使用者完成該 CLI 的原生授權。`init --check` 會列出已啟用的 worker 是否已登入，不更動任何設定；加上 `--backend codex` 只檢查一家。同一個 OS 帳號下的 CLI 與 MCP 共用已保存的選擇。[Worker profile 與首次設定](docs/Worker-Profiles.md)
 
 ### 使用 Vercel Skills 安裝派工 skill
 

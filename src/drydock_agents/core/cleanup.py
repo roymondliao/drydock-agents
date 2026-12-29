@@ -375,12 +375,12 @@ def interval_end_ns(seconds: int, precision_seconds: int = 1) -> int:
     return (seconds + precision_seconds) * NS_PER_SECOND - 1
 
 
-def _usage_error(reason: str, setting: str) -> WorkerError:
+def _usage_error(reason: str, setting: str, command: str = "cleanup") -> WorkerError:
     return WorkerError(
         diagnostic(
             "invalid_cli_usage",
             reason=reason,
-            command="dry-worker cleanup",
+            command=f"dry-worker {command}",
             field=setting,
         )
     )
@@ -408,13 +408,15 @@ def parse_window(raw: str, started_ns: int) -> Window:
 
 
 def select_backends(
-    requested: str | None, supported: Collection[str]
+    requested: str | None, supported: Collection[str], command: str = "cleanup"
 ) -> tuple[str, ...]:
     """Use the named backend even when it is disabled, or the enabled list."""
     if requested is not None:
         if requested not in supported:
             raise _usage_error(
-                f"--backend must be one of: {', '.join(supported)}.", "--backend"
+                f"--backend must be one of: {', '.join(supported)}.",
+                "--backend",
+                command,
             )
         return (requested,)
     selected = load_enabled_backends(supported, override=os.environ.get(BACKENDS_ENV))
@@ -423,6 +425,7 @@ def select_backends(
             "No backends are enabled. Name one with --backend, "
             f"choosing from: {', '.join(supported)}.",
             "--backend",
+            command,
         )
     return selected
 

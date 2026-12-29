@@ -48,6 +48,11 @@ class Adapter(Protocol):
     @property
     def login_args(self) -> tuple[str, ...]: ...
 
+    @property
+    def login_status_args(self) -> tuple[str, ...]:
+        """Native command that exits 0 when signed in and 1 when not."""
+        ...
+
     def command(
         self, task: TaskResult, cwd: Path, *, session_id: str | None = None
     ) -> tuple[Command, dict]: ...
