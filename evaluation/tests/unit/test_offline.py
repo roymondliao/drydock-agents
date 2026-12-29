@@ -178,10 +178,7 @@ class TestOfflineTask001(unittest.TestCase):
             self.assertEqual(summary.non_qualifying["dry"].get("rate_limited"), 1)
             elapsed = next(m for m in summary.metrics if m.name == "elapsed_s")
             self.assertEqual(elapsed.n, 3)
-            self.assertEqual(elapsed.native_median, 10.0)
-            self.assertEqual(elapsed.dry_median, 8.0)
-            self.assertEqual(elapsed.savings_pct_median, -15.0)
-            self.assertEqual(elapsed.ratio_n, 2)
+            self.assertEqual((elapsed.native_total, elapsed.dry_total), (30.0, 39.0))
 
     def test_zero_missing_invalid_usage_and_failure(self) -> None:
         backend = FixtureBackend()

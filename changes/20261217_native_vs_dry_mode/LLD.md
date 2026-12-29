@@ -169,9 +169,9 @@ Callback 依 execution ID 與合法前置階段做條件更新，重複事件無
 | `outcome, stage, reason_code, exit_code, reward, verified` | `passed / failed_verification / failed_execution / timeout` 進品質分母。`infra_error / rate_limited / unknown / cancelled` 及未啟動項分列。驗證器故障屬 infra_error。CLI 完成不等於 passed。 |
 | `usage.input, cached, output, scope, precision, source, missing_reason` | 按[各家用量口徑](SYSTEM_DESIGN.md#計算口徑)正規化，來源分 round 或全新單輪 session。負值、快取超界或未知欄位只排除受影響指標及其衍生值。缺值用 null。 |
 
-按批次、harness、題庫分組。雙側都可判定才列雙通過、單通過或雙失敗，其餘列不完整。每項效能指標只取雙通過、同條件且該項皆有效的配對。未快取為 input 減 cached，總量為 input 加 output。列樣本數、兩側中位數、逐題百分比中位數及其獨立分母。各題 `100 × (N − D) / N`，N 為 0 僅略過比例。先計算再顯示時取兩位小數。報告按固定題序、harness、模式與序號輸出，避免使用當下時間，重算須逐位元相同。
+按批次、harness、題庫分組。雙側都可判定才列雙通過、單通過或雙失敗，其餘列不完整。每項效能指標只取雙通過、同條件且該項皆有效的配對。未快取為 input 減 cached，總量為 input 加 output。列樣本數、兩側總和，不列中位數或較省的題數。逐題比例為 `100 × (D − N) / N`，N 為 0 僅略過比例。先計算再顯示時取兩位小數。報告按固定題序、harness、模式與序號輸出，避免使用當下時間，重算須逐位元相同。
 
-固定案例中，三題時間為 (10, 8)、(20, 30)、(0, 1) 秒。兩組中位數為 10 和 8 秒，有效節省率為 20% 和 −50%，中位數 −15%。若再加一題只有 Native 通過，時間樣本數仍為 3，品質分母各為 4（假設 Dry 驗收失敗）。若另一題限流，另列且不增加該模式分母。
+固定案例中，三題時間為 (10, 8)、(20, 30)、(0, 1) 秒。兩組總和為 30 和 39 秒，逐題差異為 −20%、+50%，第三題留空。若再加一題只有 Native 通過，時間樣本數仍為 3，品質分母各為 4（假設 Dry 驗收失敗）。若另一題限流，另列且不增加該模式分母。
 
 ### 合併報告與匯出
 
@@ -190,9 +190,9 @@ Callback 依 execution ID 與合法前置階段做條件更新，重複事件無
 
 - `settings`：每批次一筆，含批次名稱、harness、模型、effort、CLI 版本、evaluation 版本、受阻原因、Runtime digest（依平台可能有多個，去重排序）。
 - `coverage`：固定列出題單的六個 harness × 題庫組合，各含 `recorded / blocked / deferred / unknown / pending` 的試次數與額外重跑數。沒有批次的組合全數列為 `pending`，不省略。
-- `groups`：每個有紀錄的 harness × 題庫一筆，另加每家一筆 `suite = "all"` 彙總兩個題庫。內容為既有 `GroupSummary` 的欄位，每項指標再加上兩側總和 `native_total / dry_total`，以及 Dry 較低的配對數 `dry_lower`。取樣規則與中位數相同（雙通過且兩側皆有值）。`all` 由配對重新計算，不得把兩個題庫的中位數再平均。
+- `groups`：每個有紀錄的 harness × 題庫一筆，另加每家一筆 `suite = "all"` 彙總兩個題庫。內容為既有 `GroupSummary` 的欄位，每項指標再加上兩側總和 `native_total / dry_total`。只計雙通過且兩側皆有值的配對。`all` 由配對重新計算。
 - `trials`：每次嘗試一筆，`primary` 標示是否為計分的那一次。只輸出白名單欄位：批次、harness、題庫、題號、模式、嘗試序號、`primary`、模型、effort、實際模型、結果、`reason_code`、reward、秒數、六項用量（input、cached、uncached、cache_creation、output、total）、缺值原因、`permission_denials`、`overlaps`、`cleaned`、UTC 起訖。
 
-**格式**。JSON 為上述四個鍵加 `schema_version` 與 `run_kind`，缺值為 `null`。CSV 只含 `trials`，缺值為空欄位，`overlaps` 以 `;` 連接，文字欄位若以 `=`、`+`、`-`、`@` 開頭則前置 `'`，避免試算表當成公式。Markdown 依序為設定、覆蓋、總覽（每家一列：通過率、時間與 tokens 的總和、逐題中位數、Dry 較低的配對數，沒有結果的家也列出）、各項指標、分題庫摘要、逐題明細（每題一列，Native 與 Dry 並排）、重跑紀錄與判讀限制。節省率為正代表 Dry 較省，欄名須寫明。
+**格式**。JSON 為上述四個鍵加 `schema_version` 與 `run_kind`，缺值為 `null`。CSV 只含 `trials`，缺值為空欄位，`overlaps` 以 `;` 連接，文字欄位若以 `=`、`+`、`-`、`@` 開頭則前置 `'`，避免試算表當成公式。Markdown 依序為設定、覆蓋、總覽（每家一列：通過率，以及未快取輸入、輸出、時間三項的總和與差異百分比，沒有結果的家也列出）、各項指標（另列快取、輸入與總量，標示為參考）、分題庫摘要、逐題明細（每題一列，三項主要指標的 Native 與 Dry 並排）、重跑紀錄與判讀限制。差異一律為 Dry 減 Native，負值代表 Dry 用得較少。
 
-**判讀限制**固定寫入 Markdown：每題每模式只計一次嘗試，單題差異不能下結論。兩種模式都使用乾淨 profile，數字代表經由 Drydock 的影響，不代表相對日常設定的節省。各家的模型和 effort 不同，不能跨家比較總量。時間總和易受少數長題影響，應與逐題中位數一併判讀。
+**判讀限制**固定寫入 Markdown：每題每模式只計一次嘗試，單題差異不能下結論。兩種模式都使用乾淨 profile，數字代表經由 Drydock 的影響，不代表相對日常設定的節省。結果只代表選定的題目，換一批題目，差異幅度可能不同。各家的模型和 effort 不同，不能跨家比較總量。快取、輸入與總量只供參考。時間總和易受少數長題影響，應與逐題結果一併判讀。

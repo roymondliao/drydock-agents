@@ -25,7 +25,7 @@ depends_on: [TASK-007, TASK-008]
 
 在 `evaluation/` 預覽選題可用 `uv run --locked python -m drydock_eval plan --campaign preview --suite terminal-bench-2.1`。
 
-- 以 90 筆替身及部分紀錄各產生六組，含整家受阻。驗證 LLD 三題時間案例的中位數為 10 秒、8 秒與 −15%，並檢查快取、單側缺值、逾時、限流及分母為零。
+- 以 90 筆替身及部分紀錄各產生六組，含整家受阻。驗證 LLD 三題時間案例的總和為 30 秒與 39 秒，並檢查快取、單側缺值、逾時、限流及分母為零。
 - 改變資料列插入順序重算仍逐位元相同。注入重跑、跨批次、設定變更、未知 schema、假密鑰與聊天內容，確認拒絕衝突且不洩漏。報告期間沒有模型、Docker 或網路操作。
 - E5 至少一家有兩題庫真實配對才可通過。完整 90 筆正式執行經使用者授權後進行，不屬於自動驗收。
 
@@ -44,4 +44,5 @@ LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked pytest -q tests/unit/test_repo
 - 以 `claude-sonnet-5-6-medium` 與 `codex-gpt-6-1-terra-max` 兩個真實批次合併：通過率、時間與 tokens 總和和另一支獨立計算的腳本一致，agy 列為 30 次未執行。交換批次順序結果相同，兩個批次原有的 `report.md` 逐位元不變，批次紀錄沒有變動。
 - agy 1.6.3 的 `--print-timeout` 在 Runtime 內實測預設為 `0s`（等到執行完成），Native 不會比題目時限提早中止，不需調整。
 - 各項驗收證據見 [E1–E10 證據](VALIDATION.md#e1e10-證據)。
+- 依使用者決定調整報告：移除中位數與「幾題較省」，以通過率、未快取輸入、輸出與時間為主，快取、輸入與總量列為參考，差異一律為 Dry 減 Native。只改報告呈現，沒有更動任何執行紀錄。離線測試 `156 passed`，pre-commit 通過。
 - 待驗：agy 的十五題（三十次）。訂閱額度已用完，待額度恢復並經使用者授權後執行，再重新產生最終報告。

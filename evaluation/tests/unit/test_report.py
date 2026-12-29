@@ -1,4 +1,4 @@
-"""Offline report tests covering 90-trial, partial, rerun, and median rules."""
+"""Offline report tests covering 90-trial, partial, rerun, and total rules."""
 
 from __future__ import annotations
 
@@ -143,7 +143,7 @@ class ReportTests(unittest.TestCase):
         self.assertIn("Fixture run", md)
         self.assertNotIn("## Appendix: Reruns", md)
 
-    def test_lld_percentage_medians_missing_and_zero_baseline(self) -> None:
+    def test_lld_totals_missing_and_zero_baseline(self) -> None:
         sec = 1_000_000_000
         cases = (
             ("p1", 5 * sec, 5 * sec, _usage(100, 0, 10), _usage(80, 0, 10)),
@@ -156,12 +156,13 @@ class ReportTests(unittest.TestCase):
             for mode, ns, u in (("native", n_ns, n_u), ("dry", d_ns, d_u))
         ]
         metrics = {m.name: m for m in summarize_snapshot(_snap(results))[0].metrics}
-        self.assertEqual((metrics["elapsed_s"].n, metrics["elapsed_s"].ratio_n), (3, 3))
-        self.assertEqual(metrics["elapsed_s"].native_median, 10.0)
-        self.assertEqual(metrics["elapsed_s"].dry_median, 8.0)
-        self.assertEqual(metrics["elapsed_s"].savings_pct_median, 15.0)
-        self.assertEqual((metrics["cached"].n, metrics["cached"].ratio_n), (3, 2))
-        self.assertEqual((metrics["input"].n, metrics["input"].ratio_n), (2, 2))
+        self.assertEqual(
+            [metrics[k].n for k in ("elapsed_s", "cached", "input")], [3, 3, 2]
+        )
+        self.assertEqual(
+            (metrics["elapsed_s"].native_total, metrics["elapsed_s"].dry_total),
+            (35.0, 30.0),
+        )
 
     def test_partial_independent_denominators_and_blocked_harness(self) -> None:
         results = [
@@ -199,9 +200,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(
             (x.native_denom, x.dry_denom, x.both_passed, x.incomplete), (0, 0, 0, 1)
         )
-        self.assertTrue(
-            all(m.n == 0 and m.savings_pct_median is None for m in x.metrics)
-        )
+        self.assertTrue(all(m.n == 0 and m.native_total is None for m in x.metrics))
         md = render_campaign_report(_snap(results))
         self.assertIn("| 0/0 | 0/0 |", md)
         self.assertIn("Non-qualifying outcomes:", md)

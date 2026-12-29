@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import statistics
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,13 +19,8 @@ from drydock_eval.store import CampaignSnapshot, CampaignStore, StoreError
 class MetricSummary:
     name: str
     n: int
-    native_median: float | None
-    dry_median: float | None
-    savings_pct_median: float | None
-    ratio_n: int
     native_total: float | None
     dry_total: float | None
-    dry_lower: int
 
 
 @dataclass(frozen=True)
@@ -74,7 +68,6 @@ def _compute_metric_summary(
 ) -> MetricSummary:
     native_vals: list[float] = []
     dry_vals: list[float] = []
-    pcts: list[float] = []
     for native, dry in both_passed_pairs:
         n_val = _extract_metric(native, metric)
         d_val = _extract_metric(dry, metric)
@@ -82,18 +75,11 @@ def _compute_metric_summary(
             continue
         native_vals.append(n_val)
         dry_vals.append(d_val)
-        if n_val != 0.0:
-            pcts.append(100.0 * (n_val - d_val) / n_val)
     return MetricSummary(
         name=metric,
         n=len(native_vals),
-        native_median=statistics.median(native_vals) if native_vals else None,
-        dry_median=statistics.median(dry_vals) if dry_vals else None,
-        savings_pct_median=statistics.median(pcts) if pcts else None,
-        ratio_n=len(pcts),
         native_total=sum(native_vals) if native_vals else None,
         dry_total=sum(dry_vals) if dry_vals else None,
-        dry_lower=sum(d < n for n, d in zip(native_vals, dry_vals, strict=True)),
     )
 
 
@@ -202,10 +188,10 @@ def summarize_snapshot(
     return summaries
 
 
-def _fmt_num(value: float | None, *, suffix: str = "") -> str:
+def _fmt_num(value: float | None) -> str:
     if value is None:
         return "n/a"
-    return f"{value:.2f}{suffix}"
+    return f"{value:.2f}"
 
 
 def _fmt_int(value: int | None) -> str:
@@ -309,15 +295,14 @@ def render_campaign_report(snapshot: CampaignSnapshot) -> str:
         lines.extend(
             [
                 "",
-                "| Metric | n | Native Median | Dry Median | Savings % Median | Ratio n |",
-                "| --- | --- | --- | --- | --- | --- |",
+                "| Metric | n | Native Total | Dry Total |",
+                "| --- | --- | --- | --- |",
             ]
         )
         for m in group.metrics:
             lines.append(
-                f"| {m.name} | {m.n} | {_fmt_num(m.native_median)} "
-                f"| {_fmt_num(m.dry_median)} | {_fmt_num(m.savings_pct_median, suffix='%')} "
-                f"| {m.ratio_n} |"
+                f"| {m.name} | {m.n} | {_fmt_num(m.native_total)} "
+                f"| {_fmt_num(m.dry_total)} |"
             )
 
     if snapshot.run_kind == "live" and primary:

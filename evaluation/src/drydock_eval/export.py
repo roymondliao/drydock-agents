@@ -269,6 +269,27 @@ def _total(metric: Row, mode: str) -> float | int | None:
     return int(value) if value is not None and metric["name"] != "elapsed_s" else value
 
 
+# What the comparison is judged on; the other token counts are reference only.
+PRIMARY = {
+    "uncached": "uncached input tokens",
+    "output": "output tokens",
+    "elapsed_s": "time (s)",
+}
+REFERENCE = {
+    "cached": "cached input tokens",
+    "input": "input tokens",
+    "total": "total tokens",
+}
+
+
+def _difference(native: float | None, dry: float | None) -> float | None:
+    return 100 * (dry - native) / native if native and dry is not None else None
+
+
+def _difference_label(label: str) -> str:
+    return label.removesuffix(" (s)").capitalize() + " difference (%)"
+
+
 def _overview(harness: str, group: Row, settings: list[Row]) -> Row:
     configs = [
         s for s in settings if s["campaign"] in group.get("campaign", "").split(", ")
@@ -280,34 +301,29 @@ def _overview(harness: str, group: Row, settings: list[Row]) -> Row:
         )
     row.update(_passes(group))
     metrics = {m["name"]: m for m in group.get("metrics", [])}
-    for key, unit, label, lower in (
-        ("elapsed_s", "time (s)", "time", "Dry faster"),
-        ("total", "tokens", "tokens", "Dry fewer tokens"),
-    ):
+    for key, label in PRIMARY.items():
         m = metrics.get(key, {})
-        row["Native " + unit] = _total(m, "native")
-        row["Dry " + unit] = _total(m, "dry")
-        row[f"Median {label} saved (%)"] = m.get("savings_pct_median")
-        row[lower] = f"{m['dry_lower']}/{m['n']}" if m.get("n") else None
+        native, dry = _total(m, "native"), _total(m, "dry")
+        row["Native " + label] = native
+        row["Dry " + label] = dry
+        row[_difference_label(label)] = _difference(native, dry)
     return row
 
 
 def _metrics(group: Row) -> list[str]:
     rows = []
-    for m in group["metrics"]:
+    metrics = {m["name"]: m for m in group["metrics"]}
+    for key, label in (PRIMARY | REFERENCE).items():
+        m = metrics[key]
+        native, dry = _total(m, "native"), _total(m, "dry")
         rows.append(
             {
-                "Metric": "Time (s)"
-                if m["name"] == "elapsed_s"
-                else m["name"].title() + " tokens",
+                "Metric": label.capitalize()
+                + (" (reference)" if key in REFERENCE else ""),
                 "Pairs": m["n"],
-                "Native total": _total(m, "native"),
-                "Dry total": _total(m, "dry"),
-                "Native median": m["native_median"],
-                "Dry median": m["dry_median"],
-                "Median saved (%)": m["savings_pct_median"],
-                "Savings pairs": m["ratio_n"],
-                "Dry lower": m["dry_lower"],
+                "Native total": native,
+                "Dry total": dry,
+                "Difference (%)": _difference(native, dry),
             }
         )
     return _table(rows)
@@ -321,16 +337,11 @@ def _detail(pair: dict[str, TrialRow]) -> Row:
         "Native result": native.get("outcome"),
         "Dry result": dry.get("outcome"),
     }
-    for key, unit, label in (
-        ("elapsed_s", "time (s)", "Time"),
-        ("total", "tokens", "Tokens"),
-    ):
+    for key, label in PRIMARY.items():
         n, d = native.get(key), dry.get(key)
-        row["Native " + unit] = n
-        row["Dry " + unit] = d
-        row[label + " saved (%)"] = (
-            100 * (n - d) / n if first.eligible and n and d is not None else None
-        )
+        row["Native " + label] = n
+        row["Dry " + label] = d
+        row[_difference_label(label)] = _difference(n, d) if first.eligible else None
     notes = []
     for mode, trial in pair.items():
         details = [trial["reason_code"], trial["missing_reason"]]
@@ -370,8 +381,9 @@ def render_markdown(data: Row) -> str:
         [
             "## Harness overview",
             "",
-            "Positive savings mean Dry used less. Totals cover comparable pairs where both "
-            "modes passed and both values were available. Pass rate difference is Dry minus Native.",
+            "Differences are Dry minus Native, so a negative time or token difference means Dry "
+            "used less. Totals cover comparable pairs where both modes passed and both values "
+            "were available.",
             "",
             *_table(
                 [_overview(h, totals.get(h, {}), data["settings"]) for h in harnesses]
@@ -444,8 +456,10 @@ def render_markdown(data: Row) -> str:
             "",
             "- 每題每模式只計一次嘗試，單題差異不能下結論。",
             "- 兩種模式都使用乾淨 profile，數字代表經由 Drydock 的影響，不代表相對日常設定的節省。",
+            "- 結果只代表選定的題目，換一批題目，差異幅度可能不同。",
             "- 各家的模型和 effort 不同，不能跨家比較總量。",
-            "- 時間總和易受少數長題影響，應與逐題中位數一併判讀。",
+            "- 快取讀取每多一輪對話就重複計算一次，計價通常也較低，所以快取、輸入與總量只供參考。",
+            "- 時間總和易受少數長題影響，應與逐題結果一併判讀。",
         ]
     )
     return "\n".join(lines) + "\n"

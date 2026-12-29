@@ -128,15 +128,10 @@ def test_metrics_and_attempts():
     assert suite["elapsed_s"] == dict(
         name="elapsed_s",
         n=3,
-        native_median=10,
-        dry_median=8,
-        savings_pct_median=-15,
-        ratio_n=2,
         native_total=30,
         dry_total=39,
-        dry_lower=1,
     )
-    assert metrics["all"]["elapsed_s"]["native_median"] == 15
+    assert metrics["all"]["elapsed_s"]["n"] > suite["elapsed_s"]["n"]
     assert suite["input"]["n"] == suite["total"]["n"] == 2
     assert suite["output"]["n"] == 3
     assert (
@@ -261,21 +256,37 @@ def test_readable_report():
     assert "gate closed" in md and "\n\n\n" not in md
     overview = md.split("## Harness overview")[1].split("## Metrics")[0]
     assert "| Harness | Model | Effort | Native pass | Dry pass |" in overview
-    assert "| agy |" + " n/a |" * 13 in overview
+    assert "| agy |" + " n/a |" * 14 in overview
     assert (
         "| codex | fixture-model | n/a | 6/6 (100.00%) | 5/6 (83.33%) | -16.67 |"
         in overview
     )
-    assert "| 20.00 | 24.00 | 20.00 | 2/3 | 23 | 34 | 26.09 | 1/2 |" in overview
+    assert "| 13 | 14 | 7.69 | 14 | 21 | 50.00 | 20.00 | 24.00 | 20.00 |" in overview
+    metrics = md.split("## Metrics across suites")[1].split("## Suite")[0]
+    names = [line.split(" | ")[0][2:] for line in metrics.splitlines()[6:12]]
+    assert names == [
+        "Uncached input tokens",
+        "Output tokens",
+        "Time (s)",
+        "Cached input tokens (reference)",
+        "Input tokens (reference)",
+        "Total tokens (reference)",
+    ]
     detail = md.split("## Primary trials")[1].split("## Reruns")[0]
     rows = [line for line in detail.splitlines() if "| passed |" in line]
     assert len(rows) == 6
-    assert rows[0].endswith("| 10.00 | 8.00 | 20.00 | 23 | 17 | 26.09 |  |")
-    assert rows[1].endswith("| n/a | 23 | 17 | n/a | Dry bad |")
-    assert rows[2].endswith("| 20.00 | 23 | n/a | n/a | Dry no input |")
-    assert rows[3].endswith("| n/a | 0 | 17 | n/a |  |")
+    assert rows[0].endswith(
+        "| 13 | 7 | -46.15 | 7 | 7 | 0.00 | 10.00 | 8.00 | -20.00 |  |"
+    )
+    assert rows[1].endswith(
+        "| 13 | 7 | n/a | 7 | 7 | n/a | 10.00 | 8.00 | n/a | Dry bad |"
+    )
+    assert rows[2].endswith(
+        "| 13 | n/a | n/a | 7 | 7 | 0.00 | 10.00 | 8.00 | -20.00 | Dry no input |"
+    )
+    assert rows[3].endswith("| 0 | 7 | n/a | 0 | 7 | n/a | 0.00 | 8.00 | n/a |  |")
     assert rows[4].endswith(
         "| n/a | Dry uncleaned; Dry overlaps other; Not comparable |"
     )
-    assert rows[5].endswith("| n/a | 23 | 17 | n/a | Not comparable |")
+    assert rows[5].endswith("| 7 | 7 | n/a | 10.00 | 8.00 | n/a | Not comparable |")
     assert "eligible" not in json.dumps(data)
