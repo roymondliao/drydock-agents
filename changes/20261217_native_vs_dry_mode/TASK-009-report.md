@@ -47,7 +47,7 @@ LITELLM_LOCAL_MODEL_COST_MAP=True uv run --locked pytest -q tests/unit/test_repo
 - 依使用者決定調整報告：移除中位數與「幾題較省」，以通過率、未快取輸入、輸出與時間為主，快取、輸入與總量列為參考，差異一律為 Dry 減 Native。只改報告呈現，沒有更動任何執行紀錄。離線測試 `156 passed`，pre-commit 通過。
 - agy 正式批次 `agy-gemini-helium-medium`（09:44–10:33，單獨執行）：三十次都有結果且已清理，每對使用不同容器、相同的 Task 與 Runtime digest，權限拒絕皆為 0，總和與獨立計算一致。agy 沒有回報實際模型，報告只列要求的模型。
 
-正式結果，共 45 對、90 次，全部通過。差異為 Dry 減 Native，負值代表 Dry 用得較少：
+正式結果，共 45 對、90 次，全部通過。完整報告見 [REPORT.md](REPORT.md)，由 `report` 命令產生，請勿手動修改。差異為 Dry 減 Native，負值代表 Dry 用得較少：
 
 | Harness | 通過率（Native／Dry） | 未快取輸入 | 輸出 | 時間 | 快取讀取（參考） |
 | --- | --- | ---: | ---: | ---: | ---: |
