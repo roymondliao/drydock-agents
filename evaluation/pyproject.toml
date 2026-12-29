@@ -21,6 +21,14 @@ dependencies = [
 testpaths = ["tests"]
 pythonpath = ["."]
 
+[tool.ty]
+
+[[tool.ty.overrides]]
+include = ["sandbox/boundary.py"]
+
+[tool.ty.overrides.rules]
+unused-ignore-comment = "ignore" # socket.SO_MARK exists only on Linux
+
 # Keep ty scoped to this project instead of inheriting the parent exclusion.
 [tool.ty.src]
 exclude = []
