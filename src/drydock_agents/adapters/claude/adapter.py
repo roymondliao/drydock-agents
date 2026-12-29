@@ -22,6 +22,7 @@ BASE_TOOLS = ("Read", "Grep", "Glob", "Edit", "Write", "Bash")
 
 class ClaudeAdapter(Adapter):
     login_args = ("auth", "login")
+    login_status_args = ("auth", "status")
 
     def command(
         self,

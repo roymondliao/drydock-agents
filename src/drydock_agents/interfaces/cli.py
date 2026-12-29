@@ -35,7 +35,7 @@ from drydock_agents.core.errors import (
     diagnostic,
     validation_error,
 )
-from drydock_agents.core.initialization import initialize_backend
+from drydock_agents.core.initialization import initialize_backend, signed_in
 from drydock_agents.core.issue_logs import (
     ReportError,
     ReportReceipt,
@@ -93,6 +93,30 @@ def options(
     ),
 ) -> None:
     pass
+
+
+async def _check_logins(selected: tuple[str, ...]) -> int:
+    discovery = Discovery(BACKENDS)
+    code = 0
+    for backend in selected:
+        try:
+            state = await signed_in(discovery, backend)
+        except WorkerError as exc:
+            out.print(f"{backend}: could not check")
+            _print_diagnostic(exc.error)
+            state = None
+        else:
+            out.print(
+                f"{backend}: "
+                + {
+                    True: "signed in",
+                    False: "not signed in. Run dry-worker init and choose login.",
+                    None: "could not check. Its native status command gave no clear answer.",
+                }[state]
+            )
+        if not state:
+            code = 1
+    return code
 
 
 def _runner(host: str) -> Runner:
@@ -155,11 +179,35 @@ def _result(result: TaskResult, as_json: bool) -> None:
 
 
 @app.command()
-def init() -> None:
+def init(
+    check: bool = typer.Option(
+        False,
+        "--check",
+        help="Only report whether each enabled worker is signed in.",
+    ),
+    only: str | None = typer.Option(
+        None,
+        "--backend",
+        help="With --check, check only codex, claude, or agy, even if disabled.",
+    ),
+) -> None:
     """Choose enabled backends and set up their native worker profiles."""
 
     def operation() -> int:
         guard_recursion()
+        if check:
+            supported = [
+                name for name, entry in BACKENDS.items() if entry.adapter is not None
+            ]
+            return asyncio.run(_check_logins(select_backends(only, supported, "init")))
+        if only is not None:
+            raise WorkerError(
+                diagnostic(
+                    "invalid_cli_usage",
+                    reason="--backend needs --check.",
+                    command="dry-worker init",
+                )
+            )
         if not sys.stdin.isatty() or not sys.stdout.isatty():
             raise WorkerError(diagnostic("init_requires_terminal"))
         from drydock_agents.interfaces.init_ui import (

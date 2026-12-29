@@ -24,6 +24,7 @@ from drydock_agents.core.schemas import TaskResult, WorkspaceAccess, response_sc
 
 class AgyAdapter(Adapter):
     login_args = ("acp", "--login")
+    login_status_args = ("login", "--status")
 
     def command(
         self,

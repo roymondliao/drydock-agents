@@ -124,6 +124,7 @@ async def _resume_defaults(
 
 class CodexAdapter(Adapter):
     login_args = ("login",)
+    login_status_args = ("login", "status")
 
     def command(
         self,

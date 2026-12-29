@@ -18,10 +18,11 @@ uv tool update-shell
 # If this updates your PATH, open a new terminal before continuing.
 dry-worker --version
 dry-worker init
+dry-worker init --check
 dry-worker backends --json
 ```
 
-In `init`, use the arrow keys to move, Space to select workers, and Enter to confirm. Each worker uses a profile under `~/.drydock-agents/<backend>/`. If sign-in is needed, the worker CLI handles it. The Drydock CLI and MCP server share the saved worker selection for your OS account. [Worker profiles and setup](docs/Worker-Profiles.md)
+In `init`, use the arrow keys to move, Space to select workers, and Enter to confirm. Each worker uses a profile under `~/.drydock-agents/<backend>/`. If sign-in is needed, the worker CLI handles it. `init --check` reports whether each enabled worker is signed in, without changing anything. Add `--backend codex` to check only one. The Drydock CLI and MCP server share the saved worker selection for your OS account. [Worker profiles and setup](docs/Worker-Profiles.md)
 
 ### Upgrade the CLI
 

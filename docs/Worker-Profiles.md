@@ -17,6 +17,10 @@
 
 設定所選 worker 時，選 `login` 開啟該 harness 的授權流程，或接受預設的 `skip` 保存選擇並延後授權。使用無需登入的 Codex 離線 provider 時也可選 `skip`。選 `cancel`、按 Ctrl+C，或設定失敗時，保留原啟用清單與 Drydock 偏好。已完成的原生登入與準備好的私有目錄會保留。各 backend 專節提供原生設定操作。
 
+要確認登入狀態時執行 `dry-worker init --check`。未指定時檢查所有已啟用的 worker；加上 `--backend codex` 只檢查一家，停用的 worker 也可指定。它執行原生狀態命令，列出 `signed in`、`not signed in` 或 `could not check`，不需要互動終端，也不更動設定、不讀取憑證內容或顯示帳號。全部已登入時退出碼為 `0`，有未登入或無法確認的為 `1`，參數有誤或沒有已啟用的 worker 為 `2`。`init` 與派工都不會自動執行這項檢查。
+
+結果來自原生 CLI。登入若已在伺服器端撤銷，仍可能顯示已登入，直到派工時才回報認證失敗。使用無需登入的 Codex provider 時會顯示未登入，不影響派工。
+
 ## CLI 與 MCP 的啟用清單
 
 `init` 將啟用清單與選填偏好原子寫入 OS 帳號的 `~/.drydock-agents/config.toml`。保存時保留其他 TOML 資料值，並可能重新排版或移除註解。也可以直接編輯此檔。

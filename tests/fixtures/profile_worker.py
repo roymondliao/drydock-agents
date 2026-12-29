@@ -61,6 +61,17 @@ if args == ["--version"]:
     raise SystemExit(0)
 with open(os.environ["FIXTURE_TRACE"], "a") as trace:
     trace.write(backend + " " + args[0] + "\n")
+if (
+    args
+    == {
+        "claude": ["auth", "status"],
+        "codex": ["login", "status"],
+        "agy": ["login", "--status"],
+    }[backend]
+):
+    print("Signed in as private@example.org")
+    unclear = os.getenv("FIXTURE_STATUS_UNCLEAR") == backend
+    raise SystemExit(2 if unclear else 0 if auth.exists() else 1)
 expired = bool(os.getenv("FIXTURE_EXPIRED"))
 needs_login = (
     backend in os.getenv("FIXTURE_SETUP_NEEDED", "").split(",") and not auth.exists()
