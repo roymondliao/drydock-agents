@@ -16,6 +16,7 @@ Install `uv` and at least one worker CLI. Make sure the executable you want to u
 uv tool install 'git+https://github.com/roymondliao/drydock-agents.git'
 uv tool update-shell
 # If this updates your PATH, open a new terminal before continuing.
+dry-worker --version
 dry-worker init
 dry-worker backends --json
 ```
@@ -28,6 +29,7 @@ If you installed Drydock with the GitHub URL above, upgrade from the same source
 
 ```sh
 uv tool upgrade drydock-agents
+dry-worker --version
 ```
 
 If you pinned a tag or commit at installation, run `uv tool install` again with the new Git ref. Update any separately installed host plugin through its own installer. [Plugin update instructions](plugins/README.md)

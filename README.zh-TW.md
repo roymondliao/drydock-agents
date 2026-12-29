@@ -16,6 +16,7 @@ Drydock 在私有工作目錄中，以專用 profile 啟動 Claude Code、Codex 
 uv tool install 'git+https://github.com/roymondliao/drydock-agents.git'
 uv tool update-shell
 # 若上一步更新了 PATH，請開啟新的終端再繼續
+dry-worker --version
 dry-worker init
 dry-worker backends --json
 ```

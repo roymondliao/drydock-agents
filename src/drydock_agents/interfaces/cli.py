@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 from enum import StrEnum
+from importlib.metadata import version
 from types import FrameType
 from typing import Annotated
 
@@ -73,6 +74,25 @@ report_issue_app = typer.Typer(
 app.add_typer(report_issue_app, name="report-issue")
 out = Console(highlight=False, markup=False, soft_wrap=True)
 err = Console(stderr=True, highlight=False, markup=False)
+
+
+def _show_version(requested: bool) -> None:
+    if requested:
+        print(f"dry-worker {version('drydock-agents')}")
+        raise typer.Exit
+
+
+@app.callback()
+def options(
+    _version: bool = typer.Option(
+        False,
+        "--version",
+        callback=_show_version,
+        is_eager=True,
+        help="Show the installed Drydock version and exit.",
+    ),
+) -> None:
+    pass
 
 
 def _runner(host: str) -> Runner:
