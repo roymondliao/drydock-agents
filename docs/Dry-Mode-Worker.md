@@ -144,7 +144,7 @@ CLI 與 MCP 共用以下操作語意。Phase 1 提供首輪派工，Phase 2 規�
 
 ### Worker 模型與 reasoning level
 
-首輪與續接各自按欄位採用本輪明確的 `model` 或 `effort`、`~/.drydock-agents/config.toml` 的 backend 偏好、專用 profile 的原生預設。使用原生預設的欄位通常會省略對應參數。Codex 0.178.x 和 0.179.x 續接時會明確傳入專用 profile 中已設定的預設值，避免沿用上一輪的覆寫。舊 runner 設定檔（`DRY_WORKER_CONFIG`）中的 `[backends.<name>]` 仍會忽略。[Drydock 與原生預設](./Worker-Profiles.md)
+首輪與續接各自按欄位採用本輪明確的 `model` 或 `effort`、`~/.drydock-agents/config.toml` 的 backend 偏好、專用 profile 的原生預設。使用原生預設的欄位通常會省略對應參數。Codex 0.178.x 至 0.180.x 續接時會明確傳入專用 profile 中已設定的預設值，避免沿用上一輪的覆寫。舊 runner 設定檔（`DRY_WORKER_CONFIG`）中的 `[backends.<name>]` 仍會忽略。[Drydock 與原生預設](./Worker-Profiles.md)
 
 Phase 1–4 使用原本的日常 profile。[Phase 5](../changes/20261128_phase_05_worker_profiles/LLD.md) 讓每個 backend 使用固定的專用 profile，由使用者在該環境完成原生登入、選擇模型預設並設定必要的權限。CLI 與 MCP 共用此設定。專用 profile 隔離個人客製來源；各 adapter 的逐輪工具設定、workspace 指令與管理政策仍須分別驗證。[設定指引](./Worker-Profiles.md)
 
@@ -156,7 +156,7 @@ Runner 驗證輸入格式與工作期限。Claude 原生決定模型的存取、
 
 隨套件發行的 `adapters/models.toml` 是 `init` 選單的資料來源。`[provider.<backend>]` 記錄來源、查核日期與 CLI 版本，`models` 表列出各原生 ID 的 effort。`effort_unknown_models` 提供 effort 未知但可選用的 ID，空陣列代表已知無可調 effort。手動寫入共用設定的快照外值仍會交給原生 harness 判定。
 
-以下快照供查閱與 adapter 測試使用。Claude Code 的資料取自官方模型文件，Codex 的資料取自本機 0.179.0 的 `codex debug models --bundled`（僅列 `visibility=list`），agy 的資料取自本機 1.6.1 的 `agy models` 帳號查詢。三者分別代表文件支援範圍、CLI 內建目錄和帳號當下可見選項。
+以下快照供查閱與 adapter 測試使用。Claude Code 的資料取自官方模型文件，Codex 的資料取自本機 0.180.0 的 `codex debug models --bundled`（僅列 `visibility=list`），agy 的資料取自本機 1.6.1 的 `agy models` 帳號查詢。三者分別代表文件支援範圍、CLI 內建目錄和帳號當下可見選項。
 
 **Claude Code**
 
@@ -226,9 +226,9 @@ Runner 查詢時逐項偵測 Codex（`codex`）、Claude Code（`claude`）和 A
 
 兩個入口共用 runner 的偵測結果。MCP 提供 `list_backends()`，CLI 提供 `dry-worker backends`。主動查詢時重新偵測，讓長時間執行的 MCP server 能看見既有 `PATH` 裡新安裝或移除的 CLI。`start` 在啟動 worker 前重新確認指定 backend；不可用時回傳 `backend_unavailable`、原因與目前可選的 backend，由呼叫端決定下一步。目前已註冊 Claude、Codex 與 agy 的 adapter。
 
-Harness 的功能版本支援集中在 [`adapters/support.toml`](../src/drydock_agents/adapters/support.toml)，由 discovery 與 adapter 共用判定。`minors` 以 `major.minor` 白名單比對，接受該 minor 的所有 patch；例如 `1.6` 包含 `1.6.0`、`1.6.1`，不包含 `1.7.0`。Codex 逐一列出 `0.172` 至 `0.179`，未列出的 `0.180` 不會自動放行。`platforms` 限定作業系統，`unrestricted = true` 表示該功能不限制版本。這份設定隨套件發行，與模型選單的 `models.toml` 分開維護。
+Harness 的功能版本支援集中在 [`adapters/support.toml`](../src/drydock_agents/adapters/support.toml)，由 discovery 與 adapter 共用判定。`minors` 以 `major.minor` 白名單比對，接受該 minor 的所有 patch；例如 `1.6` 包含 `1.6.0`、`1.6.1`，不包含 `1.7.0`。Codex 逐一列出 `0.172` 至 `0.180`，未列出的 `0.181` 不會自動放行。`platforms` 限定作業系統，`unrestricted = true` 表示該功能不限制版本。這份設定隨套件發行，與模型選單的 `models.toml` 分開維護。
 
-目前 `workspace_access` 支援 Codex `0.172.x` 至 `0.179.x` 和 agy `1.5.x`、`1.6.x`，Claude 不限版本。Browser 支援 macOS 與 Linux 上的 Codex `0.172.x` 至 `0.179.x`、Claude Code `2.1.x` 和 agy `1.5.x`、`1.6.x`。agy 關閉 Web（含省略 `web`）支援 macOS 與 Linux 上的 `1.5.x`、`1.6.x`。其他組合會在交付任務前回報設定錯誤。明確開啟 Web 時沿用原生政策。
+目前 `workspace_access` 支援 Codex `0.172.x` 至 `0.180.x` 和 agy `1.5.x`、`1.6.x`，Claude 不限版本。Browser 支援 macOS 與 Linux 上的 Codex `0.172.x` 至 `0.180.x`、Claude Code `2.1.x` 和 agy `1.5.x`、`1.6.x`。agy 關閉 Web（含省略 `web`）支援 macOS 與 Linux 上的 `1.5.x`、`1.6.x`。其他組合會在交付任務前回報設定錯誤。明確開啟 Web 時沿用原生政策。
 
 升級 harness 後執行 `dry-worker backends --json`，或呼叫 MCP `list_backends()`，讀取 `feature_support.workspace_access` 與 `feature_support.browser`。CLI 表格也會顯示這兩欄。它們表示 CLI 已安裝且版本／平台符合政策，不代表 backend 已啟用、帳號可用或原生權限驗證完成。原生規則與權限檢查仍在派工時執行。
 

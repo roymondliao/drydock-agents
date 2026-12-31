@@ -87,9 +87,9 @@ async def _mcp_override(task: TaskResult, cwd: Path) -> tuple[str, ...]:
 async def _resume_defaults(
     task: TaskResult, cwd: Path, config_args: tuple[str, ...]
 ) -> TaskResult:
-    # Codex 0.178 and 0.179 inherit prior turn overrides on resume. Reapply configured
+    # Codex 0.178–0.180 inherit prior turn overrides on resume. Reapply configured
     # profile defaults only for fields the caller and Drydock left unset.
-    if not (task.version or "").startswith(("0.178.", "0.179.")) or (
+    if not (task.version or "").startswith(("0.178.", "0.179.", "0.180.")) or (
         task.model is not None and task.effort != "backend_default"
     ):
         return task

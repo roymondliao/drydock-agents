@@ -36,7 +36,7 @@ effort = "medium"
 effort = "high"
 ```
 
-CLI 和 MCP 的 `start`／`resume` 各自按欄位依序採用本輪明確值、`[backends.<backend>]` 偏好、專用 profile 的原生預設。一般情況下，沒有 Drydock 偏好時，runner 省略該欄原生參數。Codex 0.178.x 和 0.179.x 續接時會沿用上一輪設定，因此 adapter 會重新讀取並傳入專用 profile 已設定的預設值。若 profile 未設定該欄，仍由 Codex 決定，可能沿用上一輪的值。長駐 MCP 在收到下一次派工時讀取最新偏好，已受理的任務保留當時的值。模型和 effort 的實際支援由原生 harness 決定。原生的登入、權限與 sandbox 由下方專用 profile 設定管理。
+CLI 和 MCP 的 `start`／`resume` 各自按欄位依序採用本輪明確值、`[backends.<backend>]` 偏好、專用 profile 的原生預設。一般情況下，沒有 Drydock 偏好時，runner 省略該欄原生參數。Codex 0.178.x 至 0.180.x 續接時會沿用上一輪設定，因此 adapter 會重新讀取並傳入專用 profile 已設定的預設值。若 profile 未設定該欄，仍由 Codex 決定，可能沿用上一輪的值。長駐 MCP 在收到下一次派工時讀取最新偏好，已受理的任務保留當時的值。模型和 effort 的實際支援由原生 harness 決定。原生的登入、權限與 sandbox 由下方專用 profile 設定管理。
 
 使用 `claude-opus-5-6` 或 `claude-sonnet-5-6` 時，請使用 [Claude Code 2.1.354 或更新版本](https://code.claude.com/docs/en/model-config)。兩者都可選 `low`、`medium`、`high`、`xhigh` 或 `max`。
 
