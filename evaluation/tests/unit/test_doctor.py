@@ -251,7 +251,7 @@ class DrydockCapabilityTest(unittest.TestCase):
     def test_parse_backends_output(self) -> None:
         out = json.dumps(
             [
-                {"backend": "codex", "version": "0.179.0"},
+                {"backend": "codex", "version": "0.180.0"},
                 {"backend": "agy", "version": "1.6.3"},
             ]
         )

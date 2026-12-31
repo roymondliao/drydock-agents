@@ -12,7 +12,7 @@ from drydock_agents.core.schemas import Status, TaskResult, WorkspaceAccess
     [
         (
             "codex",
-            [f"0.{minor}.{patch}" for minor in range(172, 180) for patch in (0, 99)],
+            [f"0.{minor}.{patch}" for minor in range(172, 181) for patch in (0, 99)],
         ),
         ("agy", ["1.5.0", "1.5.21", "1.5.24", "1.5.999", "1.6.0", "1.6.1", "1.6.999"]),
         ("claude", ["2.1.0", "2.1.335", "2.1.336", "2.1.999"]),
@@ -29,7 +29,7 @@ def test_supported_minors_accept_every_patch(backend, versions, feature, platfor
     "backend,version",
     [
         ("codex", "0.171.99"),
-        ("codex", "0.180.0"),
+        ("codex", "0.181.0"),
         ("codex", "1.174.0"),
         ("agy", "1.7.0"),
         ("agy", "2.5.24"),
@@ -65,11 +65,11 @@ def test_unknown_backend_and_feature_fail_closed():
     assert not supports("unknown", "browser", "1.5.24")
     assert not supports("agy", "unknown", "1.5.24")
     assert supported_versions("codex", "workspace_access") == ", ".join(
-        f"0.{minor}.x" for minor in range(172, 180)
+        f"0.{minor}.x" for minor in range(172, 181)
     )
 
 
-@pytest.mark.parametrize("backend,version", [("codex", "0.180.0"), ("agy", "1.7.0")])
+@pytest.mark.parametrize("backend,version", [("codex", "0.181.0"), ("agy", "1.7.0")])
 def test_workspace_adapter_rejects_unlisted_minor(backend, version):
     task = TaskResult(
         backend=backend,

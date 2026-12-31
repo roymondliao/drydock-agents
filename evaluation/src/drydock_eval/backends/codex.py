@@ -9,7 +9,10 @@ from ..doctor import (
     finalize_usage,
 )
 
-HOSTS = {"0.179.0": ["auth.openai.com", "chatgpt.com"]}
+HOSTS = {
+    "0.179.0": ["auth.openai.com", "chatgpt.com"],
+    "0.180.0": ["auth.openai.com", "chatgpt.com"],
+}
 DRY_FLAGS = []
 
 

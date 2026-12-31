@@ -381,7 +381,7 @@ def test_codex_command_has_round_settings_and_preserves_native_policy(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("version", ["0.178.0", "0.179.1"])
+@pytest.mark.parametrize("version", ["0.178.0", "0.179.1", "0.180.0"])
 @pytest.mark.parametrize(
     "model,effort,expected_model,expected_effort",
     [

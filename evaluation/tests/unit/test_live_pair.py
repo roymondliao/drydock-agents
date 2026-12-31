@@ -114,7 +114,7 @@ class LivePairTest(unittest.TestCase):
                     "www.googleapis.com",
                 ],
             ),
-            ("codex", "0.179.0", ["auth.openai.com", "chatgpt.com"]),
+            ("codex", "0.180.0", ["auth.openai.com", "chatgpt.com"]),
             (
                 "claude",
                 "2.1.357",
@@ -257,7 +257,7 @@ class LivePairTest(unittest.TestCase):
         from drydock_eval.__main__ import main
         from drydock_eval.store import CampaignStore
 
-        for h, version in (("codex", "0.179.0"), ("agy", "1.6.3")):
+        for h, version in (("codex", "0.180.0"), ("agy", "1.6.3")):
             with (
                 tempfile.TemporaryDirectory() as root,
                 patch.dict(os.environ, HOME=root),
